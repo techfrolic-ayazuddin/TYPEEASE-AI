@@ -1,0 +1,463 @@
+/**
+ * TypeEase AI - Floating assistant controller (Stage 4).
+ *
+ * Owns the popup state (pure reducer in shared/popup/state.ts), runs the AI provider with cancellation,
+ * places and sizes the popup, and handles dismiss/pin/drag/copy. Electron-specific work is injected
+ * through PopupView and PopupEnvironment, so this class is unit tested without Electron.
+ */
+import { type AIProvider, GenerationCancelledError } from "../ai/types";
+import { AIError, mapError } from "../ai/errors";
+import { detectLanguage } from "../language/detector";
+import { AI_ERROR_COPY } from "../../shared/ai/errors";
+import type { SelectionDetected } from "../../shared/types/helper";
+import type { TextReplaceResult as ApplyResult } from "../helper/protocol";
+import { canRegenerate, popupReducer, type PopupEvent } from "../../shared/popup/state";
+import {
+  INITIAL_POPUP_STATE,
+  POPUP_CARD_WIDTH,
+  POPUP_INSETS,
+  POPUP_MAX_HEIGHT,
+  POPUP_MIN_HEIGHT,
+  type PopupAction,
+  type PopupState,
+} from "../../shared/popup/types";
+import { onForegroundChange, shouldDismissOnPointerDown } from "./dismiss-policy";
+import {
+  type DisplayInfo,
+  type Placement,
+  type Point,
+  type Rect,
+  displayIndexFor,
+  positionPopup,
+  resizeCard,
+} from "../windows/positioning";
+
+export const CLOSE_ANIMATION_MS = 110;
+export const CLOSE_AFTER_COPY_MS = 650;
+/** Keep the Applying spinner up at least this long so a fast Apply does not flicker. */
+export const APPLY_MIN_VISIBLE_MS = 160;
+/** Show "Applied · Ctrl+Z to undo" this long before the popup closes. */
+export const CLOSE_AFTER_APPLY_MS = 1100;
+
+/** Headlines for a blocked or failed Apply (copy in the popup renderer uses these too). */
+const APPLY_MESSAGE: Record<string, string> = {
+  "selection-changed": "Selection changed in the app.",
+  "target-changed": "Target app is no longer active.",
+  "elevated-target": "This app runs as administrator; TypeEase can't edit it.",
+  cancelled: "Apply was interrupted. Try again.",
+  failed: "Couldn't apply here — copied instead.",
+};
+
+/** The popup BrowserWindow, seen by the controller. */
+export interface PopupView {
+  send(state: PopupState): void;
+  /** Apply a placement (physical pixels) and make sure the window is shown without activation. */
+  show(placement: Placement): void;
+  /** Move/resize while visible (physical pixels). */
+  setPlacement(placement: Placement): void;
+  hide(): void;
+  /** True when a physical point is over the popup window. */
+  containsPhysical(point: Point): boolean;
+  /** Window position in DIP (for dragging). */
+  getPositionDip(): Point;
+  setPositionDip(point: Point): void;
+  /** Resize while keeping the top-left corner (after the user moved the popup). */
+  setHeightDip(windowHeight: number): void;
+}
+
+export interface PopupEnvironment {
+  now(): number;
+  displays(): DisplayInfo[];
+  cursorPhysical(): Point;
+  reduceMotion(): boolean;
+  copyText(text: string): Promise<boolean>;
+  /** Stage 6: replace the captured selection with the result, safely, via the native helper. */
+  applyText(capture: SelectionDetected, replacement: string): Promise<ApplyResult>;
+  openMainApp(): void;
+  /** Open the main window at Settings → AI (API key, model). */
+  openSettings(): void;
+  setTimer(callback: () => void, ms: number): unknown;
+  clearTimer(handle: unknown): void;
+}
+
+interface Session {
+  id: number;
+  targetWindow: string | null;
+  shownAt: number;
+  placement: Placement | null;
+  userMoved: boolean;
+  dragging: { startPointer: Point; startWindow: Point } | null;
+  cardHeight: number;
+  retryCapture: (() => void) | null;
+  /** The successful capture (Stage 6: Apply replaces this exact selection). Null for the error state. */
+  capture: SelectionDetected | null;
+  applying: boolean;
+}
+
+export class PopupController {
+  private state: PopupState = INITIAL_POPUP_STATE;
+  private session: Session | null = null;
+  private nextSessionId = 1;
+  private generation: AbortController | null = null;
+  private closeTimer: unknown = null;
+
+  constructor(
+    private readonly view: PopupView,
+    private readonly provider: AIProvider,
+    private readonly env: PopupEnvironment,
+  ) {}
+
+  get current(): PopupState {
+    return this.state;
+  }
+
+  get isVisible(): boolean {
+    return this.state.visible;
+  }
+
+  /** Open (or refresh in place) for a successful capture. */
+  open(capture: SelectionDetected, anchor: Point | null): void {
+    const text = capture.text ?? "";
+    const refresh = this.state.visible && !this.state.closing;
+    this.cancelClose();
+    const session = this.newSession(capture.app?.windowHandle ?? null, refresh);
+    session.capture = capture;
+    const placement = this.placeSession(session, capture.rect ?? null, anchor);
+    // Layer 1 (local, < 5 ms): the badge shows immediately; the AI model may confirm or correct it.
+    const detection = detectLanguage(text);
+    this.dispatch({
+      type: "open",
+      sessionId: session.id,
+      original: text,
+      inputLanguage: detection.language,
+      inputScript: detection.script,
+      languageUncertain: detection.uncertain,
+      variationsAvailable: this.provider.supportsVariations,
+      appName: capture.app?.appName ?? capture.app?.processName ?? null,
+      placement,
+      reduceMotion: this.env.reduceMotion(),
+    });
+    if (this.state.phase === "loading") this.generate();
+  }
+
+  /** Open in the error state (e.g. the selection could not be read). */
+  openError(
+    message: string,
+    anchor: Point | null,
+    targetWindow: string | null,
+    retryCapture: (() => void) | null,
+  ): void {
+    const refresh = this.state.visible && !this.state.closing;
+    this.cancelClose();
+    this.cancelGeneration();
+    const session = this.newSession(targetWindow, refresh);
+    session.retryCapture = retryCapture;
+    const placement = this.placeSession(session, null, anchor);
+    this.dispatch({
+      type: "open-error",
+      sessionId: session.id,
+      message,
+      canRetry: retryCapture !== null,
+      placement,
+      reduceMotion: this.env.reduceMotion(),
+    });
+  }
+
+  handleAction(action: PopupAction): void {
+    if (!this.state.visible) return;
+    switch (action.type) {
+      case "set-mode":
+        if (action.mode === this.state.mode && this.state.variation === null) return;
+        this.dispatch({ type: "set-mode", mode: action.mode });
+        return this.regenerate();
+      case "set-variation":
+        if (!this.state.variationsAvailable) return;
+        this.dispatch({ type: "set-variation", variation: action.variation });
+        return this.regenerate();
+      case "set-output-language":
+        if (action.language === this.state.outputLanguage) return;
+        this.dispatch({ type: "set-output-language", language: action.language });
+        return this.regenerate();
+      case "toggle-changes":
+        return this.dispatch({ type: "toggle-changes" });
+      case "toggle-pin":
+        return this.dispatch({ type: "toggle-pin" });
+      case "copy":
+        return void this.copy();
+      case "apply":
+        return void this.apply();
+      case "retry":
+        if (this.state.retryAt !== null && this.env.now() < this.state.retryAt) return; // Respect retry-after.
+        if (this.session?.retryCapture) return this.session.retryCapture();
+        return this.regenerate();
+      case "close":
+        return this.close();
+      case "open-app":
+        this.close();
+        return this.env.openMainApp();
+      case "open-settings":
+        this.close();
+        return this.env.openSettings();
+      case "resize":
+        return this.resize(action.height);
+      case "drag":
+        return this.drag(action.phase, { x: action.screenX, y: action.screenY });
+    }
+  }
+
+  handlePointerDown(point: Point): void {
+    const session = this.session;
+    if (!session) return;
+    const dismiss = shouldDismissOnPointerDown(
+      {
+        visible: this.state.visible,
+        closing: this.state.closing,
+        pinned: this.state.pinned,
+        dragging: session.dragging !== null,
+        shownAt: session.shownAt,
+        now: this.env.now(),
+      },
+      this.view.containsPhysical(point),
+    );
+    if (dismiss) this.close();
+  }
+
+  handleForegroundChange(windowHandle: string): void {
+    const decision = onForegroundChange(this.state, this.session?.targetWindow ?? null, windowHandle);
+    if (decision === "close") this.close();
+    else if (decision === "invalidate") this.dispatch({ type: "selection-invalid" });
+  }
+
+  /** A new mouse selection appeared somewhere while a pinned popup is open: its selection is stale. */
+  handleNewSelection(): void {
+    if (this.state.visible && this.state.pinned) this.dispatch({ type: "selection-invalid" });
+  }
+
+  close(): void {
+    if (!this.state.visible || this.state.closing) return;
+    this.cancelGeneration();
+    this.dispatch({ type: "closing" });
+    this.cancelClose();
+    this.closeTimer = this.env.setTimer(
+      () => {
+        this.closeTimer = null;
+        this.view.hide();
+        this.session = null;
+        this.dispatch({ type: "hidden" });
+      },
+      this.state.reduceMotion ? 0 : CLOSE_ANIMATION_MS,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+
+  private newSession(targetWindow: string | null, refresh: boolean): Session {
+    this.cancelGeneration();
+    const previous = this.session;
+    this.session = {
+      id: this.nextSessionId++,
+      targetWindow,
+      // A refresh keeps the grace period from the original appearance and the user's position.
+      shownAt: refresh && previous ? previous.shownAt : this.env.now(),
+      placement: refresh && previous?.userMoved ? previous.placement : null,
+      userMoved: refresh && previous ? previous.userMoved : false,
+      dragging: null,
+      cardHeight: refresh && previous ? previous.cardHeight : POPUP_MIN_HEIGHT,
+      retryCapture: null,
+      capture: null,
+      applying: false,
+    };
+    return this.session;
+  }
+
+  /**
+   * Position a (new or refreshed) session and show the window. A refresh keeps a position the user
+   * dragged the popup to (e.g. a pinned popup parked aside while selecting more text); otherwise the
+   * popup follows the new selection.
+   */
+  private placeSession(session: Session, selection: Rect | null, anchor: Point | null): "below" | "above" {
+    if (session.userMoved && session.placement) return "below"; // Stays where the user put it (top-anchored).
+    const placement = this.place(selection, anchor, session.cardHeight);
+    session.placement = placement;
+    this.view.show(placement);
+    return placement.placement;
+  }
+
+  private place(selection: Rect | null, anchor: Point | null, cardHeight: number): Placement {
+    return positionPopup({
+      selection,
+      anchor: anchor ?? this.env.cursorPhysical(),
+      displays: this.env.displays(),
+      card: { width: POPUP_CARD_WIDTH, height: cardHeight },
+      insets: POPUP_INSETS,
+    });
+  }
+
+  private resize(requestedHeight: number): void {
+    const session = this.session;
+    if (!session?.placement) return;
+    const height = Math.round(Math.min(Math.max(requestedHeight, POPUP_MIN_HEIGHT), POPUP_MAX_HEIGHT));
+    if (height === session.cardHeight) return;
+    session.cardHeight = height;
+    if (session.userMoved) {
+      this.view.setHeightDip(height + POPUP_INSETS.top + POPUP_INSETS.bottom);
+      return;
+    }
+    const displays = this.env.displays();
+    const display =
+      displays[displayIndexFor(displays, { x: session.placement.card.x, y: session.placement.card.y })];
+    session.placement = resizeCard(session.placement, display, height, POPUP_INSETS);
+    this.view.setPlacement(session.placement);
+  }
+
+  private drag(phase: "start" | "move" | "end", pointer: Point): void {
+    const session = this.session;
+    if (!session) return;
+    if (phase === "start") {
+      session.dragging = { startPointer: pointer, startWindow: this.view.getPositionDip() };
+      return;
+    }
+    if (!session.dragging) return;
+    const { startPointer, startWindow } = session.dragging;
+    this.view.setPositionDip({
+      x: Math.round(startWindow.x + pointer.x - startPointer.x),
+      y: Math.round(startWindow.y + pointer.y - startPointer.y),
+    });
+    if (phase === "end") {
+      session.dragging = null;
+      session.userMoved = true; // Stays where the user put it until the popup closes (also across refreshes).
+      // From now on the window keeps its top edge when the content height changes.
+      if (this.state.placement !== "below") this.dispatch({ type: "placement", placement: "below" });
+    }
+  }
+
+  private async copy(): Promise<void> {
+    if (this.state.phase !== "result" || !this.state.output || this.state.copied) return;
+    const ok = await this.env.copyText(this.state.output);
+    if (!ok) return;
+    const sessionId = this.state.sessionId;
+    this.dispatch({ type: "copied" });
+    this.cancelClose();
+    this.closeTimer = this.env.setTimer(() => {
+      this.closeTimer = null;
+      if (this.state.sessionId === sessionId) this.close();
+    }, CLOSE_AFTER_COPY_MS);
+  }
+
+  /**
+   * Apply: replace the captured selection with the result through the native helper (all safety checks run
+   * there). The popup never calls Windows APIs. Duplicate clicks while applying are ignored. On a safety
+   * block (selection/target changed, elevated) the result stays with a Copy option; on an outright failure
+   * the result is copied instead. A successful Apply shows the undo hint and closes.
+   */
+  private async apply(): Promise<void> {
+    const session = this.session;
+    if (!session?.capture || this.state.phase !== "result" || !this.state.output) return;
+    if (session.applying || this.state.applyStatus === "applied") return;
+    session.applying = true;
+    const sessionId = this.state.sessionId;
+    this.dispatch({ type: "apply-started" });
+
+    // Keep the Applying indicator visible briefly so a fast result does not flicker.
+    const minVisible = new Promise<void>((resolve) => this.env.setTimer(resolve, APPLY_MIN_VISIBLE_MS));
+    let result: ApplyResult;
+    try {
+      result = await this.env.applyText(session.capture, this.state.output);
+    } catch {
+      result = { outcome: "failed", reason: "helper-error" };
+    }
+    await minVisible;
+    session.applying = false;
+    if (this.state.sessionId !== sessionId || this.state.applyStatus !== "applying") return; // Superseded.
+
+    if (result.outcome === "applied") {
+      this.dispatch({ type: "applied" });
+      this.cancelClose();
+      this.closeTimer = this.env.setTimer(() => {
+        this.closeTimer = null;
+        if (this.state.sessionId === sessionId) this.close();
+      }, CLOSE_AFTER_APPLY_MS);
+      return;
+    }
+
+    if (result.outcome === "failed" || result.outcome === "unsupported") {
+      // Honest failure: copy the result so the user still gets it.
+      await this.env.copyText(this.state.output).catch(() => false);
+      this.dispatch({ type: "apply-failed", message: APPLY_MESSAGE.failed });
+      return;
+    }
+
+    // Safety block: leave the result on screen with a Copy option.
+    this.dispatch({
+      type: "apply-blocked",
+      message: APPLY_MESSAGE[result.outcome] ?? APPLY_MESSAGE.cancelled,
+    });
+  }
+
+  private regenerate(): void {
+    if (!canRegenerate(this.state) || !this.state.original) return;
+    this.generate();
+  }
+
+  private generate(): void {
+    this.cancelGeneration();
+    const controller = new AbortController();
+    this.generation = controller;
+    const sessionId = this.state.sessionId;
+    const request = {
+      text: this.state.original,
+      mode: this.state.mode,
+      variation: this.state.variationsAvailable ? this.state.variation : null,
+      // After the model confirmed the language, later requests (mode/language changes) use its answer.
+      inputLanguage: this.state.inputLanguage,
+      inputScript: this.state.inputScript,
+      languageConfident: !this.state.languageUncertain,
+      outputLanguage: this.state.outputLanguage,
+    };
+    const stillCurrent = () => this.generation === controller && this.state.sessionId === sessionId;
+    // Show the loading state at once (no stale text from a cancelled generation).
+    this.dispatch({ type: "generation-started", note: null });
+
+    void (async () => {
+      try {
+        for await (const event of this.provider.generate(request, controller.signal)) {
+          if (!stillCurrent()) return;
+          if (event.type === "start") this.dispatch({ type: "generation-started", note: event.note });
+          else if (event.type === "language")
+            this.dispatch({ type: "language", language: event.language, script: event.script });
+          else if (event.type === "restart") this.dispatch({ type: "restart" });
+          else if (event.type === "delta") this.dispatch({ type: "delta", text: event.text });
+          else this.dispatch({ type: "done", text: event.text, warning: event.warning ?? null });
+        }
+      } catch (error) {
+        if (error instanceof GenerationCancelledError || !stillCurrent()) return;
+        const failure = error instanceof AIError ? error : mapError(error);
+        const copy = AI_ERROR_COPY[failure.kind];
+        this.dispatch({
+          type: "failed",
+          kind: failure.kind,
+          message: copy.message,
+          canRetry: copy.retry,
+          retryAt: failure.retryAfterMs ? this.env.now() + failure.retryAfterMs : null,
+        });
+      } finally {
+        if (this.generation === controller) this.generation = null;
+      }
+    })();
+  }
+
+  private cancelGeneration(): void {
+    this.generation?.abort();
+    this.generation = null;
+  }
+
+  private cancelClose(): void {
+    if (this.closeTimer !== null) this.env.clearTimer(this.closeTimer);
+    this.closeTimer = null;
+  }
+
+  private dispatch(event: PopupEvent): void {
+    this.state = popupReducer(this.state, event);
+    this.view.send(this.state);
+  }
+}

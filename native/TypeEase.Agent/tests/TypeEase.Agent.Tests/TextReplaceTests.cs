@@ -1,0 +1,139 @@
+using System.Text.Json;
+using TypeEase.Agent.Clipboard;
+using TypeEase.Agent.Ipc;
+using TypeEase.Agent.Replace;
+using TypeEase.Agent.Selection;
+
+namespace TypeEase.Agent.Tests;
+
+public class TextReplaceParamsTests
+{
+    private static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement.Clone();
+
+    private const string Valid = """
+        {"targetWindow":"0x1A2B","expected":"old text here","replacement":"new text here","method":"uia","runtimeId":"7.42.1","sessionId":5,"allowTyping":true,"pasteDelayMs":300}
+        """;
+
+    [Fact]
+    public void ReadsAValidRequest()
+    {
+        var p = ParamsReader.ReadTextReplace(Json(Valid));
+        Assert.Equal((nint)0x1A2B, p.TargetWindow);
+        Assert.Equal("old text here", p.Expected);
+        Assert.Equal("new text here", p.Replacement);
+        Assert.Equal(SelectionMethod.Uia, p.Method);
+        Assert.Equal("7.42.1", p.RuntimeId);
+        Assert.Equal(5, p.SessionId);
+        Assert.True(p.AllowTyping);
+        Assert.Equal(300, p.PasteDelayMs);
+    }
+
+    [Fact]
+    public void RuntimeIdAndPasteDelayAreOptional()
+    {
+        var p = ParamsReader.ReadTextReplace(Json("""
+            {"targetWindow":"0xFF","expected":"a b c","replacement":"d e f","method":"clipboard","sessionId":0,"allowTyping":false}
+            """));
+        Assert.Null(p.RuntimeId);
+        Assert.Equal(300, p.PasteDelayMs); // default
+        Assert.Equal(SelectionMethod.Clipboard, p.Method);
+    }
+
+    [Theory]
+    [InlineData("""{"targetWindow":"not-hex","expected":"a b c","replacement":"d e f","method":"uia","sessionId":1,"allowTyping":true}""")]
+    [InlineData("""{"targetWindow":"0x0","expected":"a b c","replacement":"d e f","method":"uia","sessionId":1,"allowTyping":true}""")]
+    [InlineData("""{"targetWindow":"0x1","expected":"a b c","replacement":"   ","method":"uia","sessionId":1,"allowTyping":true}""")]
+    [InlineData("""{"targetWindow":"0x1","expected":"a b c","replacement":"d e f","method":"voice","sessionId":1,"allowTyping":true}""")]
+    [InlineData("""{"targetWindow":"0x1","expected":"a b c","replacement":"d e f","method":"uia","sessionId":-1,"allowTyping":true}""")]
+    [InlineData("""{"targetWindow":"0x1","expected":"a b c","replacement":"d e f","method":"uia","sessionId":1,"allowTyping":true,"pasteDelayMs":9000}""")]
+    [InlineData("""{"targetWindow":"0x1","expected":"a b c","replacement":"d e f","method":"uia","sessionId":1,"allowTyping":true,"extra":1}""")]
+    [InlineData("""{"targetWindow":"0x1","expected":"a b c","replacement":"d e f","method":"uia","sessionId":1}""")]
+    public void RejectsInvalidRequests(string json)
+    {
+        Assert.Throws<JsonRpcException>(() => ParamsReader.ReadTextReplace(Json(json)));
+    }
+
+    [Fact]
+    public void RejectsMissingParams()
+    {
+        Assert.Throws<JsonRpcException>(() => ParamsReader.ReadTextReplace(null));
+    }
+}
+
+public class NewlineNormalizationTests
+{
+    [Theory]
+    [InlineData("a\nb", "a\r\nb")]
+    [InlineData("a\r\nb", "a\r\nb")]
+    [InlineData("a\rb", "a\r\nb")]
+    [InlineData("a\r\n\nb", "a\r\n\r\nb")]
+    [InlineData("no breaks", "no breaks")]
+    public void NormalizesToCrLf(string input, string expected)
+    {
+        Assert.Equal(expected, ClipboardVault.NormalizeNewlines(input));
+    }
+}
+
+[Collection("clipboard")]
+public class ReplacementClipboardTests(ClipboardFixture fixture)
+{
+    private const uint CfUnicodeText = 13;
+
+    [Fact]
+    public void WriteReplacementTextStoresCrLfTextAndMovesTheSequenceNumber()
+    {
+        var before = ClipboardVault.SequenceNumber;
+        var seq = fixture.Vault.WriteReplacementText("line one\nline two 🙂");
+        Assert.NotEqual(before, seq);
+        Assert.Equal("line one\r\nline two 🙂", fixture.Vault.ReadUnicodeText());
+    }
+
+    [Fact]
+    public void ReplacementTextMarksHistoryAndCloudExclusion()
+    {
+        fixture.Vault.WriteReplacementText("temporary apply text");
+        // The exclusion/history/cloud markers are registered formats present on the clipboard after our write.
+        Assert.True(IsFormatPresent("ExcludeClipboardContentFromMonitorProcessing"));
+        Assert.True(IsFormatPresent("CanIncludeInClipboardHistory"));
+        Assert.True(IsFormatPresent("CanUploadToCloudClipboard"));
+    }
+
+    [Fact]
+    public void RestoreAfterApplyPutsTheUsersClipboardBack()
+    {
+        // The user's original clipboard: a known Unicode text.
+        fixture.Vault.Write([new ClipboardItem(CfUnicodeText, null, ClipboardItemKind.HGlobal, Text("user's original"))]);
+        var snapshot = fixture.Vault.Snapshot();
+
+        // TypeEase sets the replacement, records its own sequence number, then restores.
+        var ourSeq = fixture.Vault.WriteReplacementText("the improved text");
+        var outcome = fixture.Vault.Restore(snapshot, expectedSequence: ourSeq);
+
+        Assert.Equal(RestoreOutcome.Restored, outcome);
+        Assert.Equal("user's original", fixture.Vault.ReadUnicodeText());
+    }
+
+    [Fact]
+    public void ClipboardRaceLeavesTheUsersNewCopyUntouched()
+    {
+        fixture.Vault.Write([new ClipboardItem(CfUnicodeText, null, ClipboardItemKind.HGlobal, Text("original"))]);
+        var snapshot = fixture.Vault.Snapshot();
+        var ourSeq = fixture.Vault.WriteReplacementText("apply text");
+
+        // The user presses Ctrl+C mid-Apply: new content lands on the clipboard, moving the sequence number.
+        fixture.Vault.Write([new ClipboardItem(CfUnicodeText, null, ClipboardItemKind.HGlobal, Text("user copied this during apply"))]);
+
+        // Restore must notice the clipboard is no longer ours and leave the user's copy alone.
+        var outcome = fixture.Vault.Restore(snapshot, expectedSequence: ourSeq);
+        Assert.Equal(RestoreOutcome.SkippedUserChanged, outcome);
+        Assert.Equal("user copied this during apply", fixture.Vault.ReadUnicodeText());
+    }
+
+    private static byte[] Text(string value) => System.Text.Encoding.Unicode.GetBytes(value + "\0");
+
+    private static bool IsFormatPresent(string name)
+    {
+        var id = ClipboardVault.RegisterFormat(name);
+        return Windows.Win32.PInvoke.IsClipboardFormatAvailable(id);
+    }
+}

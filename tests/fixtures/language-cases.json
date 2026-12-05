@@ -1,0 +1,222 @@
+{
+  "description": "Language detection and preservation fixtures (Stage 5). `language`/`script` = expected local detection; `uncertain` = the detector must not claim a language. Live tests reuse `text` and check that the output keeps `preserve` (language) and `script`.",
+  "cases": [
+    {
+      "id": "en-1",
+      "text": "I am not understand this task please explain me again.",
+      "language": "en",
+      "script": "latin"
+    },
+    {
+      "id": "en-2",
+      "text": "Please send me the updated report before the meeting tomorrow.",
+      "language": "en",
+      "script": "latin"
+    },
+    {
+      "id": "en-3",
+      "text": "We have shipped the new dashboard and the team is collecting feedback from customers.",
+      "language": "en",
+      "script": "latin"
+    },
+    {
+      "id": "en-4",
+      "text": "Could you review my pull request when you get a chance?",
+      "language": "en",
+      "script": "latin"
+    },
+    {
+      "id": "en-5",
+      "text": "The weather was lovely, so we walked to the office instead of taking the bus.",
+      "language": "en",
+      "script": "latin"
+    },
+    { "id": "hi-1", "text": "मुझे यह काम समझ नहीं आ रहा है।", "language": "hi", "script": "devanagari" },
+    { "id": "hi-2", "text": "मुझे कल ऑफिस आने में थोड़ा लेट हो सकता है", "language": "hi", "script": "devanagari" },
+    { "id": "hi-3", "text": "कृपया मुझे कल तक रिपोर्ट भेज दीजिए।", "language": "hi", "script": "devanagari" },
+    { "id": "hi-4", "text": "हम अगले हफ्ते नई वेबसाइट लॉन्च करेंगे।", "language": "hi", "script": "devanagari" },
+    {
+      "id": "hi-5",
+      "text": "मैं आज बहुत थका हुआ हूँ, इसलिए जल्दी सो जाऊँगा।",
+      "language": "hi",
+      "script": "devanagari"
+    },
+    {
+      "id": "hinglish-1",
+      "text": "Mujhe kal office aane me thoda late ho sakta hai.",
+      "language": "hinglish",
+      "script": "latin"
+    },
+    {
+      "id": "hinglish-2",
+      "text": "Sir, maine website ka frontend complete kar diya hai but backend integration abhi pending hai.",
+      "language": "hinglish",
+      "script": "latin",
+      "terms": ["website", "frontend", "backend", "integration"]
+    },
+    {
+      "id": "hinglish-3",
+      "text": "Kya aap mujhe kal tak report bhej sakte ho?",
+      "language": "hinglish",
+      "script": "latin"
+    },
+    {
+      "id": "hinglish-4",
+      "text": "Yaar aaj bahut kaam hai, main shaam ko call karta hoon.",
+      "language": "hinglish",
+      "script": "latin"
+    },
+    {
+      "id": "hinglish-5",
+      "text": "Mera laptop kharab ho gaya hai isliye main meeting join nahi kar paunga.",
+      "language": "hinglish",
+      "script": "latin"
+    },
+    {
+      "id": "hinglish-6",
+      "text": "Aap kaise ho? Bahut din ho gaye baat nahi hui.",
+      "language": "hinglish",
+      "script": "latin"
+    },
+    {
+      "id": "mixed-1",
+      "text": "मैंने website का frontend complete कर दिया है लेकिन backend integration अभी pending है।",
+      "language": "mixed",
+      "script": "mixed",
+      "terms": ["website", "frontend", "backend", "integration"]
+    },
+    {
+      "id": "mixed-2",
+      "text": "हमारा API deployment कल होगा, please database backup ले लेना।",
+      "language": "mixed",
+      "script": "mixed",
+      "terms": ["api", "deployment", "database"]
+    },
+    {
+      "id": "mixed-3",
+      "text": "Meeting के बाद मुझे call करना, urgent है।",
+      "language": "mixed",
+      "script": "mixed"
+    },
+    {
+      "id": "fr-1",
+      "text": "Bonjour, je voudrais savoir si vous pouvez m'aider avec ce projet.",
+      "language": "fr",
+      "script": "latin"
+    },
+    {
+      "id": "fr-2",
+      "text": "Nous avons terminé le rapport et nous l'enverrons demain matin.",
+      "language": "fr",
+      "script": "latin"
+    },
+    {
+      "id": "fr-3",
+      "text": "Merci beaucoup pour votre aide, c'était vraiment très utile pour toute l'équipe.",
+      "language": "fr",
+      "script": "latin"
+    },
+    {
+      "id": "de-1",
+      "text": "Hallo, ich möchte wissen, ob du mir bei diesem Projekt helfen kannst.",
+      "language": "de",
+      "script": "latin"
+    },
+    {
+      "id": "de-2",
+      "text": "Wir haben den Bericht fertig gemacht und schicken ihn morgen früh an das Team.",
+      "language": "de",
+      "script": "latin"
+    },
+    {
+      "id": "de-3",
+      "text": "Vielen Dank für deine Hilfe, das war wirklich sehr nützlich für uns alle.",
+      "language": "de",
+      "script": "latin"
+    },
+    {
+      "id": "es-1",
+      "text": "Hola, me gustaría saber si puedes ayudarme con este proyecto.",
+      "language": "es",
+      "script": "latin"
+    },
+    {
+      "id": "es-2",
+      "text": "Hemos terminado el informe y lo enviaremos mañana por la mañana.",
+      "language": "es",
+      "script": "latin"
+    },
+    {
+      "id": "es-3",
+      "text": "Muchas gracias por tu ayuda, fue realmente útil para todo el equipo.",
+      "language": "es",
+      "script": "latin"
+    },
+    {
+      "id": "pt-1",
+      "text": "Olá, gostaria de saber se você pode me ajudar com este projeto.",
+      "language": "pt",
+      "script": "latin"
+    },
+    {
+      "id": "pt-2",
+      "text": "Terminamos o relatório e vamos enviá-lo amanhã de manhã para a equipe.",
+      "language": "pt",
+      "script": "latin"
+    },
+    {
+      "id": "pt-3",
+      "text": "Muito obrigado pela sua ajuda, foi realmente útil para todos nós.",
+      "language": "pt",
+      "script": "latin"
+    },
+    {
+      "id": "ar-1",
+      "text": "مرحبا، أود أن أعرف إذا كان بإمكانك مساعدتي في هذا المشروع.",
+      "language": "ar",
+      "script": "arabic"
+    },
+    { "id": "ar-2", "text": "شكرا جزيلا على مساعدتك، كانت مفيدة حقا.", "language": "ar", "script": "arabic" },
+    {
+      "id": "ur-1",
+      "text": "مجھے کل دفتر آنے میں تھوڑی دیر ہو سکتی ہے۔",
+      "language": "ur",
+      "script": "arabic"
+    },
+    { "id": "ur-2", "text": "آپ کیسے ہیں؟ بہت دن ہو گئے۔", "language": "ur", "script": "arabic" },
+    { "id": "bn-1", "text": "আমি আজ অফিসে একটু দেরিতে আসব।", "language": "bn", "script": "bengali" },
+    { "id": "bn-2", "text": "আপনার সাহায্যের জন্য অনেক ধন্যবাদ।", "language": "bn", "script": "bengali" },
+    { "id": "gu-1", "text": "હું આવતીકાલે ઓફિસમાં થોડો મોડો આવીશ.", "language": "gu", "script": "gujarati" },
+    { "id": "gu-2", "text": "તમારી મદદ માટે ખૂબ આભાર.", "language": "gu", "script": "gujarati" },
+    { "id": "pa-1", "text": "ਮੈਂ ਕੱਲ੍ਹ ਦਫ਼ਤਰ ਥੋੜ੍ਹਾ ਦੇਰ ਨਾਲ ਆਵਾਂਗਾ।", "language": "pa", "script": "gurmukhi" },
+    { "id": "pa-2", "text": "ਤੁਹਾਡੀ ਮਦਦ ਲਈ ਬਹੁਤ ਧੰਨਵਾਦ।", "language": "pa", "script": "gurmukhi" },
+    {
+      "id": "ta-1",
+      "text": "நான் நாளை அலுவலகத்திற்கு கொஞ்சம் தாமதமாக வருவேன்.",
+      "language": "ta",
+      "script": "tamil"
+    },
+    { "id": "ta-2", "text": "உங்கள் உதவிக்கு மிக்க நன்றி.", "language": "ta", "script": "tamil" },
+    {
+      "id": "ru-1",
+      "text": "Привет, я хотел бы узнать, можешь ли ты помочь мне с этим проектом.",
+      "language": "ru",
+      "script": "cyrillic"
+    },
+    { "id": "ru-2", "text": "Спасибо большое за вашу помощь.", "language": "ru", "script": "cyrillic" },
+    {
+      "id": "uk-1",
+      "text": "Дякую, мені дуже сподобалася ваша ідея.",
+      "language": "uk",
+      "script": "cyrillic"
+    },
+    { "id": "zh-1", "text": "你好，我想知道你能不能帮我做这个项目。", "language": "zh", "script": "cjk" },
+    { "id": "ja-1", "text": "明日はオフィスに少し遅れて行きます。", "language": "ja", "script": "cjk" },
+    { "id": "ko-1", "text": "도와주셔서 정말 감사합니다.", "language": "ko", "script": "cjk" },
+    { "id": "short-1", "text": "ok thanks", "language": "unknown", "script": "latin", "uncertain": true },
+    { "id": "short-2", "text": "Hi there", "language": "unknown", "script": "latin", "uncertain": true },
+    { "id": "short-3", "text": "Main kaam", "language": "unknown", "script": "latin", "uncertain": true },
+    { "id": "short-4", "text": "12345 !!", "language": "unknown", "script": "other", "uncertain": true },
+    { "id": "short-5", "text": "Thanks!", "language": "unknown", "script": "latin", "uncertain": true }
+  ]
+}

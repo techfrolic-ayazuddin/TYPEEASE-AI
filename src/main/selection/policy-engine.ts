@@ -1,0 +1,89 @@
+/**
+ * TypeEase AI - Per-application policy (Stage 3). Pure: defaults + user overrides → effective mode.
+ *
+ * The native helper enforces the same rules (it receives them via config.update) and additionally
+ * hard-blocks terminals and password managers; this engine is the single place that builds them.
+ */
+import type { AppMode, AppRuleRow } from "../../shared/types/helper";
+import { DEFAULT_APP_RULES, type DefaultAppRule, UNKNOWN_APP_MODE } from "./app-rules.default";
+
+export interface KnownApp {
+  process: string;
+  name: string;
+  lastSeen: number;
+}
+
+export interface PolicyDecision {
+  mode: AppMode;
+  source: "default" | "user" | "unknown";
+  locked: boolean;
+}
+
+const DEFAULTS = new Map<string, DefaultAppRule>(DEFAULT_APP_RULES.map((rule) => [rule.process, rule]));
+
+export function normalizeProcess(process: string): string {
+  return process.trim().toLowerCase();
+}
+
+export class PolicyEngine {
+  constructor(private readonly overrides: () => Record<string, AppMode>) {}
+
+  resolve(process: string): PolicyDecision {
+    const name = normalizeProcess(process);
+    const rule = DEFAULTS.get(name);
+    if (rule?.locked) return { mode: rule.mode, source: "default", locked: true };
+    const override = this.overrides()[name];
+    if (override) return { mode: override, source: "user", locked: false };
+    if (rule) return { mode: rule.mode, source: "default", locked: false };
+    return { mode: UNKNOWN_APP_MODE, source: "unknown", locked: false };
+  }
+
+  /** Whether the Improve button may be shown automatically in this app. */
+  allowsAutoDetection(process: string): boolean {
+    const { mode } = this.resolve(process);
+    return mode === "uia-auto" || mode === "clipboard-auto";
+  }
+
+  /** Throws if the rule cannot be changed (security-locked). */
+  static assertEditable(process: string): void {
+    if (DEFAULTS.get(normalizeProcess(process))?.locked) {
+      throw new Error(`${process} is excluded for safety and cannot be enabled`);
+    }
+  }
+
+  /** Effective rules for the native helper (defaults + overrides; unknown apps use the default mode). */
+  helperApps(): { defaultMode: AppMode; rules: Array<{ process: string; mode: AppMode }> } {
+    const rules = new Map<string, AppMode>();
+    for (const rule of DEFAULT_APP_RULES) rules.set(rule.process, rule.mode);
+    for (const [process, mode] of Object.entries(this.overrides())) {
+      if (!DEFAULTS.get(process)?.locked) rules.set(process, mode);
+    }
+    return { defaultMode: UNKNOWN_APP_MODE, rules: [...rules].map(([process, mode]) => ({ process, mode })) };
+  }
+
+  /** Rows for Settings → Apps: recently detected apps first, then the remaining rules A→Z. */
+  rows(knownApps: readonly KnownApp[]): AppRuleRow[] {
+    const seen = new Map(knownApps.map((app) => [normalizeProcess(app.process), app]));
+    const processes = new Set<string>([
+      ...seen.keys(),
+      ...DEFAULT_APP_RULES.map((r) => r.process),
+      ...Object.keys(this.overrides()),
+    ]);
+    const rows = [...processes].map((process): AppRuleRow => {
+      const rule = DEFAULTS.get(process);
+      const decision = this.resolve(process);
+      return {
+        process,
+        name: seen.get(process)?.name || rule?.name || process.replace(/\.exe$/, ""),
+        mode: decision.mode,
+        defaultMode: rule?.mode ?? UNKNOWN_APP_MODE,
+        source: decision.source,
+        locked: decision.locked,
+        lockReason: rule?.lockReason ?? null,
+        note: rule?.note ?? (rule ? null : "No built-in rule: UI Automation only, never the clipboard."),
+        lastSeen: seen.get(process)?.lastSeen ?? null,
+      };
+    });
+    return rows.sort((a, b) => (b.lastSeen ?? 0) - (a.lastSeen ?? 0) || a.name.localeCompare(b.name));
+  }
+}

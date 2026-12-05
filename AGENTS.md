@@ -1,0 +1,332 @@
+# TypeEase AI: Agent Development Guide
+
+Permanent instructions for every AI coding agent (Codex, Claude, others) working on this repository.
+Read this file completely before changing anything. Keep it current when the architecture or stage changes.
+
+## 1. Current stage
+
+**Stage 7: Multi-provider AI integration (complete in code + unit-tested; live-verified with OpenRouter
+only).** 11 providers behind a registry + adapters, per-provider encrypted keys, model discovery with
+free/paid filters, redesigned Settings → AI. See `docs/stages/STAGE-07.md`.
+
+- Stage 1 (desktop foundation): Electron shell, premium UI, components, settings, tray. Complete.
+- Stage 2: C# .NET 10 helper `TypeEase.Agent.exe` supervised by Electron over JSON-RPC 2.0 (stdin/stdout);
+  Ctrl+Alt+Space capture (RegisterHotKey); UI Automation with a safe clipboard fallback; developer
+  Selection Debug panel. **Owner-approved scope change:** the floating "Improve" button after a mouse
+  selection (low-level mouse hook for gestures only + a non-activating button window) was pulled forward
+  from Stages 3/4. It only captures; it does not run AI.
+- Stage 3: automatic detection hardened (gesture thresholds, 250 ms settle, security filter, duplicate
+  filter, window-move / scrollbar / visibility checks), per-app modes (`uia-auto`, `clipboard-auto`,
+  `hotkey-only`, `disabled`) with Settings → Apps, pause/resume/disable (tray + settings, persisted),
+  Compatibility Lab (Settings → Advanced). Protocol v2.
+- Stage 4: the floating assistant popup (non-activating, pre-warmed window next to the selection) with a
+  **mock** provider (`MockAIProvider`, deterministic, local): modes, variations, output language, Show
+  changes, pin, drag, Copy (helper `clipboard.copy`, protocol v3). Apply is a disabled placeholder.
+- Stage 5: `AIService` + `OpenAIProvider` (Responses API, streaming, strict JSON schema, `store: false`),
+  local language detection (scripts, Hinglish lexicon, tinyld), script guard with one retry, LRU cache,
+  cancellation, 20 s timeout, error mapping, user's API key encrypted with safeStorage, Settings → AI.
+  The mock provider stays for tests (`TYPEEASE_AI_PROVIDER=mock` in development).
+- Stage 6: **Apply** — the popup's Apply button replaces the captured selection with the result through the
+  native helper (`text.replace`, protocol v4). All safety checks and Windows input are in the helper
+  (`Replace/TextReplacer.cs`); replacement is clipboard paste or a bounded Unicode-typing fallback, never
+  UIA SetValue; the user's clipboard is snapshotted and restored with a sequence-number guard. Apply is
+  independent of the AI provider.
+- Stage 7: **Multi-provider AI** — a provider registry (`src/main/ai/providers/registry.ts`, the only place
+  naming endpoints/model IDs) + 4 protocols: OpenAI Responses (preserved), OpenAI-compatible Chat Completions
+  (OpenRouter, Qwen, Z.ai, DeepSeek, Groq, Cerebras, Mistral, Custom), native Gemini, native Anthropic
+  Messages. `AIManager` resolves the active provider + model from settings and builds the adapter; `AIService`
+  behaviour (cache, timeout, script guard, cancellation, normalized events, Apply) is unchanged. One encrypted
+  key **per provider** (`SecretStore`, migrates the Stage 5 single key), model discovery with free/paid/unknown
+  classification (only OpenRouter reports pricing), Test connection via the model-list endpoint (no user text),
+  and a redesigned Settings → AI. Live-verified with OpenRouter only; the other ten are unit-tested with mocks.
+
+Still **not** implemented. Do not add these unless the active stage prompt asks for them:
+
+- Real AI variations / "More variations" (later stage; chips are disabled with plain-text providers)
+- SQLite writing history (Stage 9)
+- Backend proxy, application allow-list (final release stage), daily usage limits
+- SQLite or any real writing-history storage
+- Accounts, authentication, subscriptions, auto-update
+
+When a later stage starts, update §1 and `docs/stages/` first.
+
+## 2. Preserve completed work
+
+- **Read a file before editing it.** Make the smallest change that solves the task.
+- Never recreate the project from a template, reset `package.json`/configs, or delete working features.
+- Stage 1 behaviour that must keep working in every later stage:
+  - Window: frameless (`titleBarStyle: "hidden"` + `titleBarOverlay`, height 48), default 1100×720,
+    minimum 900×600, bounds persisted and restored only when visible on a display.
+  - Close hides to tray (setting `general.closeToTray`, default on). Tray: left-click opens; menu has
+    **Open TypeEase AI**, **Pause** (disabled placeholder), **Exit** (fully quits).
+  - Single instance: a second launch focuses the existing window and exits.
+  - Sidebar navigation, all nine Settings sections, Design Preview (dev only), toasts, shortcuts.
+- Stage 2 behaviour that must keep working:
+  - The helper starts with the app, reconnects within ~2 s after a crash, and never outlives the app.
+  - Ctrl+Alt+Space capture; the Improve button after a mouse selection; both never steal focus or
+    change the selection in the target app.
+  - Password fields never yield text; the clipboard is always restored or left untouched (see
+    `docs/ipc-protocol.md`); selected text is never logged, persisted or sent anywhere.
+  - `docs/compatibility-matrix.md` lists only verified results.
+- Stage 3 behaviour that must keep working:
+  - The button appears only for visible, editable, non-password selections of 2–4,000 chars in apps whose
+    mode is Auto or Auto + clipboard; never for title-bar/scrollbar drags, moves or repeats within 2 s.
+  - Terminals and password managers are locked off; unknown apps never use the clipboard.
+  - Pause (15 min / 1 h / until resumed) stops automatic detection but not the shortcut; Disable stops
+    both; both survive a restart; timed pauses auto-resume. Tray icon is grey while paused/disabled.
+- Stage 4 behaviour that must keep working:
+  - Improve click or Ctrl+Alt+Space opens one popup next to the selection (or the mouse-up point) without
+    taking focus; the target app keeps its selection and receives typing immediately.
+  - The popup never touches the clipboard except Copy (explicit click). No global Escape, no keyboard hook.
+  - Outside click (after 300 ms) and leaving the target app close it; Pin keeps it open and marks a stale
+    selection; a new capture refreshes it in place and cancels the previous generation.
+  - Apply stays disabled ("Available in Stage 6") until Stage 6.
+- Stage 5 behaviour that must keep working:
+  - Text goes to OpenAI only after Improve / Ctrl+Alt+Space; every request uses `store: false`.
+  - The result keeps the input language and script unless the user picks an output language; the script
+    guard retries once, then warns ("Language may have changed"). Never loop.
+  - The API key exists in plaintext only in main-process memory; on disk only as safeStorage ciphertext in
+    `secrets.json`; renderers only see the masked form. No plaintext fallback.
+  - Logs never contain selected text, generated text or keys (tests enforce it).
+  - `npm test` never calls OpenAI; live tests need `RUN_LIVE_AI_TESTS=1` and `OPENAI_API_KEY`.
+- Stage 6 behaviour that must keep working:
+  - Apply replaces text only after an explicit click, only through the helper, and only when the target
+    window, focused element and selection still match the capture (fail-closed); otherwise it blocks (Copy
+    offered) or copies instead. Never UIA SetValue; the target's own Ctrl+Z must undo the replacement.
+  - The user's clipboard is always snapshotted before Apply and restored unless they copied during it;
+    the temporary replacement text stays out of Win+V history and the cloud clipboard.
+  - Selected and generated text never reach logs (Apply logs outcomes and lengths only).
+- Do not weaken TypeScript strictness, ESLint rules or tests to make checks pass. Fix the cause.
+- Never commit or overwrite `TypeEase AI – Complete Development Plan.pdf` (outside this folder).
+
+## 3. Architecture
+
+Electron + electron-vite + React 18 + strict TypeScript + Tailwind CSS v4, plus a native C# (.NET 10)
+helper process. Only the **main process** talks to the helper; renderers never do.
+
+| Process  | Folder                  | Responsibility                                                                 |
+| -------- | ----------------------- | ------------------------------------------------------------------------------ |
+| Main     | `src/main`              | App lifecycle, windows, tray, single instance, settings, logging, IPC handlers |
+| Preload  | `src/preload`           | Narrow typed API on `window.electronAPI` via `contextBridge`                   |
+| Renderer | `src/renderer/main`     | React UI: layout, screens, Zustand stores                                      |
+| Shared   | `src/shared`            | IPC contract, settings schema, design tokens, UI components                    |
+| Native   | `native/TypeEase.Agent` | Windows helper: hotkey, mouse gestures, UI Automation, clipboard fallback      |
+
+Data flow: Renderer → `window.electronAPI.*` → preload → `ipcRenderer.invoke(channel)` → main handler
+(sender check + Zod validation) → result. Main → renderer events use `webContents.send`
+(e.g. `settings:changed`).
+
+### Folder structure
+
+```
+src/
+  main/
+    index.ts                 entry: single-instance lock, app ready, wiring
+    ipc.ts                   ALL ipcMain handlers (trusted-sender check + validation)
+    app/                     lifecycle.ts, tray.ts, single-instance.ts, window-state.ts, bounds.ts (pure)
+    windows/main-window.ts   BrowserWindow creation, security hardening, dev diagnostics
+    utils/                   logging.ts (electron-log), settings.ts (electron-store)
+    helper/                  helper-supervisor.ts, rpc-client.ts, protocol.ts, helper-paths.ts (pure)
+    selection/               selection-coordinator.ts (single selection service), policy-engine.ts,
+                             app-rules.default.ts, detection-controller.ts, and pure helpers:
+                             detection-state.ts, helper-config.ts, selection-session.ts, placement.ts
+    windows/selection-button-window.ts   non-activating Improve button window
+    windows/popup-window.ts  Stage 4 assistant window; windows/positioning.ts (pure placement)
+    popup/                   popup-controller.ts (state, generation, dismiss, copy), dismiss-policy.ts (pure)
+    ai/                      types.ts (AIProvider), ai-service.ts (cache/timeout/retries/guard), ai-manager.ts
+                             (active provider+model, per-provider keys/status/test/discovery), errors.ts
+                             (+ aiErrorFromStatus), cache.ts, config/models.ts (OpenAI model IDs + maxOutputTokens),
+                             prompts/ (system JSON + plain-text, modes, translate, builder, extractPlainText),
+                             providers/registry.ts (ONLY place naming providers/endpoints/model IDs),
+                             providers/{openai-provider, openai-compatible-provider, gemini-adapter,
+                             anthropic-adapter, sse, fetch-adapter, transport, mock-provider}.ts,
+                             models/discovery.ts (per-protocol /models parsers, free/paid classification)
+    language/                scripts.ts, detector.ts, hinglish-lexicon.ts, script-guard.ts (pure, tested)
+    storage/                 secret-store.ts (safeStorage), secret-persistence.ts (secrets.json)
+    selection/apply-flow.ts  Stage 6: builds text.replace from the stored capture; in-memory Apply usage counts
+  preload/main.ts            contextBridge API (imports only channels.ts + types)
+  preload/selection-button.ts  button API; MUST NOT import runtime modules (see key facts)
+  preload/popup.ts           popup API (`window.typeEasePopup`); same single-file rule
+  renderer/
+    main/                    index.html, main.tsx, index.css, App.tsx
+      components/            Sidebar, TitleBar, StatusIndicator, PageHeader, utils
+      hooks/                 useAppBootstrap (load state, shortcuts, reduce-motion)
+      layouts/MainLayout.tsx
+      screens/               dashboard/, history/, settings/ (+ sections/), design-preview/
+      stores/                uiStore (navigation), settingsStore, appStore
+      navigation.ts          screens, settings sections, in-app shortcut mapping (pure)
+    selection-button/        the Improve pill (own HTML entry)
+    popup/                   the Stage 4 assistant UI (PopupApp.tsx, parts.tsx, styles.ts; own HTML entry)
+  shared/
+    design/tokens.css        design tokens mapped into Tailwind v4 @theme
+    settings/settings.ts     Zod settings schema, defaults, update schema, pure update logic
+    types/channels.ts        IPC channel names (no runtime deps, safe for preload)
+    types/ipc.ts             ElectronAPI interface, payload schemas, shared types
+    types/helper.ts          helper payload schemas (Zod) shared by main and renderer
+    popup/                   PopupState, strict PopupAction schema, pure reducer, word diff
+    ai/types.ts              modes, variations, languages
+    ui/                      Button, Card, Badge, Chip, Toggle, Skeleton, Toast, Input, Kbd,
+                             SegmentedControl, EmptyState, BrandMark, cn
+resources/                   runtime icons (window + tray, @1.5x/@2x), imported with ?asset
+build/                       electron-builder resources (icon.ico, icon.png)
+scripts/generate-icons.mjs   regenerates all icons (npm run icons)
+native/TypeEase.Agent/       C# solution: src/TypeEase.Agent (helper), tests/TypeEase.Agent.Tests (xUnit)
+resources/native/            published helper (build output, git-ignored)
+scripts/ensure-native.mjs    builds the helper before `npm run dev` when sources changed
+tests/unit/                  Vitest unit tests
+docs/                        architecture.md, ipc-protocol.md (helper v4), compatibility-matrix.md, stages/STAGE-XX.md
+```
+
+### Key facts (learned the hard way)
+
+- The renderer Vite root is `src/renderer`, so the dev page is served at **`/main/index.html`**, not `/`.
+  `main-window.ts` builds that URL from `ELECTRON_RENDERER_URL`. Loading `/` gives a 404 and an empty DOM.
+- `index.html` holds the strict production CSP. In `npm run dev` only, the `typeease:dev-csp` plugin in
+  `electron.vite.config.ts` allows the React Refresh inline preamble and HMR websockets.
+- Tailwind v4 scans from the Vite root; `src/renderer/main/index.css` adds `@source "../../shared"` so
+  shared components get their classes. Keep it when moving files.
+- electron-store instances are created **lazily** so `app.setPath("userData")` overrides apply.
+- Icons use `import path from "../../../resources/x.png?asset"` (types from `electron-vite/node`).
+- **Sandboxed preloads must be single files.** Two preloads importing the same runtime module make Rollup
+  emit a shared chunk that sandboxed preloads cannot load: the app goes blank. The button preload uses
+  string literals for its channels; `tests/unit/ipc-contract.test.ts` enforces it.
+- `dotnet publish` must use a **relative** `PublishDir`: MSBuild's publish transform breaks on paths
+  containing an apostrophe (`D:\Project's\...`). `scripts/ensure-native.mjs` handles this.
+- Clipboard restore keeps only the **original** member of each synthesis family (BITMAP/DIB/DIBV5, text,
+  metafile); restoring synthesised copies corrupted images (3-pixel shift). Covered by xUnit tests.
+- UI Automation runs only on the helper's MTA worker with a timeout; never on the message loop or in a hook.
+- The mouse hook runs on its own thread; probes run on the capture worker after a 250 ms settle.
+- Hit-testing must happen in the target window's coordinate space (`PhysicalToLogicalPointForPerMonitorDPI`)
+  and cannot detect window moves after the fact; moves are detected by comparing the window rectangle
+  recorded at mouse-down. A selection with no visible rectangle is never offered.
+- The tray menu is drawn by Electron (not a Win32 #32768 menu); UI Automation cannot see its items.
+- Per-app rules: edit `app-rules.default.ts` (Electron) and, for security blocks, also
+  `SecurityFilter.cs` (helper). Never mark an app as working in the matrix without testing it.
+- The button window must re-apply its bounds after `showInactive()` (first-show viewport bug).
+- `SelectionButtonWindow.hide()` clears `busy`: the coordinator hides the button after a capture (the
+  popup takes over); a stale `busy` made `showFor()` refuse every later selection.
+- The popup is a pure view: all popup state lives in `PopupController` (main) and `shared/popup/state.ts`.
+  The renderer only sends validated `PopupAction`s. The popup window is created hidden at startup and never
+  recreated; it is `focusable: false` (no keyboard access by design).
+- The popup window = card + transparent insets (`POPUP_INSETS`) for the shadow. Positions are computed in
+  physical pixels (`windows/positioning.ts`) and converted with `screen.screenToDipRect`.
+- `AIProvider.generate()` must honour its `AbortSignal` (throw `GenerationCancelledError`); the controller
+  aborts on every mode/variation/language change, new selection and close.
+- Development-only test hook: a selection containing `#mockerror` makes the mock provider fail.
+- Development/E2E only: `TYPEEASE_AI_PROVIDER=mock` uses the mock provider; `TYPEEASE_OPENAI_BASE_URL` points
+  the SDK at a Responses-API-compatible test server. Both are ignored in packaged builds.
+- The OpenAI client uses Electron `net.fetch` (system proxy), `maxRetries: 0` (AIService retries once itself).
+- Model IDs come from the official model pages, not the SDK's type list (it still lists deprecated models).
+  Check developers.openai.com before changing `config/models.ts`.
+- Streaming JSON: only the `text` field is shown, parsed with partial-json; never display raw JSON.
+  Schema property order (detectedLanguage, script, text) lets the badge update before the text arrives.
+- A cancellation can arrive before a provider subscribes to the signal: always check `signal.aborted`.
+- Stage 6: all text replacement and Windows input live in the native helper (`Replace/`). Electron never
+  simulates Ctrl+V/Ctrl+C or writes the clipboard for Apply; the renderer's `apply` action carries no data.
+  `GetClipboardSequenceNumber` only advances when the clipboard is CLOSED, so read it after the session ends.
+  Use normal paste/typing, never UIA `ValuePattern.SetValue`, so the target keeps its undo history.
+- Stage 7: the active provider + model come from settings (`ai.activeProvider`, `ai.models`, `ai.config`),
+  resolved by `AIManager`. The registry (`providers/registry.ts`) is the single source for endpoints, auth
+  style, curated model IDs and capabilities — edit nothing else when adding/renaming a provider. Model IDs are
+  volatile: prefer live `GET /models` discovery + manual entry; the curated list is a fallback and never carries
+  invented prices (only OpenRouter reports pricing, so only its models get free/paid; the rest are "unknown").
+- Non-OpenAI adapters request **plain text** (open models rarely honour strict JSON schemas) and take the
+  language badge from on-device detection; the script guard still validates. Gemini and Anthropic use their own
+  request bodies and SSE event types, not the OpenAI shim. Keys are stored per provider id in `secrets.json`
+  under `keys.{providerId}`; the renderer only ever receives the masked form.
+- Custom/remote base URLs are validated in `providers/transport.ts` (`validateBaseURL`): https only, except
+  `http://localhost`/`127.0.0.1` when `allowLocalHttp` (development). Connection tests and discovery list models
+  only — they never send the user's selected text.
+- Dev-only: `TYPEEASE_AI_PROVIDER=compatible` pre-selects the "custom" provider (seeded from
+  `TYPEEASE_OPENAI_BASE_URL` + `TYPEEASE_AI_MODEL`); `=mock` uses the mock provider. Packaged builds default to
+  OpenAI (Responses API). Live AI was verified end-to-end with the user's own OpenRouter key.
+- Dev only: `TYPEEASE_USER_DATA_DIR=<dir>` runs an isolated profile (own settings, logs and
+  single-instance lock; tray tooltip shows "(test profile)"). Useful for E2E/manual testing.
+
+## 4. Security rules (non-negotiable)
+
+- `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, `webSecurity: true`. Never change.
+- Renderer code never imports `electron`, Node built-ins, or `ipcRenderer`. Only `window.electronAPI`.
+- Preload exposes explicit methods only. Never expose raw `ipcRenderer`, `send(channel)` passthroughs,
+  filesystem, shell or process APIs.
+- Every IPC handler is registered through `handle()` in `src/main/ipc.ts`, which rejects calls that are
+  not from the main window's top frame and trusted origin. Validate every renderer payload with Zod
+  (`.strict()` objects, discriminated unions, bounded strings) before acting.
+- New channel? Add it to `src/shared/types/channels.ts`, the type to `ElectronAPI` in `ipc.ts`, the
+  method to the preload, the handler in `src/main/ipc.ts`, and a test.
+- CSP stays strict (`script-src 'self'`, `connect-src 'self'`, no remote fonts/scripts). Bundle assets.
+- New windows are denied, foreign navigation is blocked, webviews and permission requests are denied.
+- Never log user-authored text, secrets, or API keys. Renderer logs go through `log.write` with
+  bounded, primitive metadata.
+- Secrets (the OpenAI key, future tokens) use Electron `safeStorage` via `SecretStore`, stored in
+  `secrets.json`, never `settings.json`; IPC returns only masked values. Selected text is sent only to the
+  configured AI provider after an explicit user action.
+- Global input: only `RegisterHotKey` (Ctrl+Alt+Space) and the `WH_MOUSE_LL` hook, which observes button
+  events and coordinates only. **No keyboard hooks.** Hook procedures must only record state and return.
+- Native helper: stdout is JSON-RPC only; validate every incoming message (helper: `ParamsReader`,
+  main: Zod schemas in `src/main/helper/protocol.ts` / `src/shared/types/helper.ts`). Selected or
+  clipboard text never goes to logs, settings, files, telemetry or `log` notifications.
+- Selected text reaches a renderer only in development builds (Selection Debug). In packaged builds it
+  stays in the main process memory until a later stage defines its use.
+- Password fields: never read, never copied. When UI Automation cannot prove a control is safe, fail closed.
+- Clipboard fallback: snapshot first, require a sequence-number change, restore only if unchanged since
+  our copy, only for allow-listed apps. Never return clipboard content that was already there.
+- The only deliberate clipboard write is the popup's Copy (helper `clipboard.copy`), on an explicit click.
+
+## 5. UI / UX rules ("Quiet Premium")
+
+- Dark-first, restrained, Raycast / Linear / Fluent inspired. No neon, heavy gradients or decoration.
+- **Use tokens, never raw colors.** Utilities come from `src/shared/design/tokens.css`:
+  `bg-bg`, `bg-surface-1/2/3`, `text-fg`, `text-fg-muted`, `text-fg-subtle`, `bg-accent`,
+  `bg-accent-soft`, `text-accent-fg`, `text-success|warning|danger`, `border-line-subtle|line|line-strong`,
+  `bg-overlay` (hover). Type scale: `text-display|title|heading|body|small|label|caption|metric`.
+  Default Tailwind color palette is intentionally disabled.
+- Fonts: Inter Variable (Latin), Noto Sans Devanagari Variable (Hindi), Segoe UI Variable fallback,
+  bundled through `@fontsource-variable/*`. Use `lang="hi"` on Hindi text.
+- Build from `src/shared/ui` components. Add new primitives there (with a Design Preview example)
+  instead of one-off styles in screens.
+- Spacing: 4px grid. Cards `rounded-xl`, controls `rounded-md`/`rounded-lg`, page padding `px-8`,
+  content max width 1040px. Sidebar 232px (64px collapsed). Title bar 48px.
+- Every interactive element needs hover, `focus-visible` ring (accent), disabled state and an accessible
+  name. Icon-only buttons use `IconButton` (required `label`).
+- Motion: 150–220ms ease-out (`animate-rise-in`, `animate-fade-in`). Respect the Reduce motion setting
+  (`.reduce-motion`) and `prefers-reduced-motion`.
+- Honest content: real zero values and empty states. Never fake activity, statistics or availability.
+  Mark upcoming features with "Soon"/"Planned" badges and disabled controls.
+
+## 6. Coding standards
+
+- TypeScript strict (+ `noUnusedLocals/Parameters`). No `any`; validate unknown input with Zod.
+- Functional React components and hooks; Zustand selectors (`useStore((s) => s.x)`), not whole-store reads.
+- Keep pure logic (bounds, settings updates, shortcut mapping) in side-effect-free modules with tests.
+- Prettier (`.prettierrc.json`, width 110) and ESLint (`.eslintrc.cjs`, zero warnings) must pass.
+- File header comment stating the module's purpose. Comments explain _why_, not _what_.
+
+## 7. Commands
+
+```sh
+npm install          # dependencies
+npm run dev          # Electron + Vite dev server (HMR); F12 toggles DevTools in dev
+npm run build        # typecheck + production bundle into out/
+npm run typecheck    # tsc for main/preload (tsconfig.node.json) and renderer (tsconfig.web.json)
+npm run lint         # ESLint, zero warnings allowed
+npm test             # Vitest unit tests
+npm run format       # Prettier write
+npm run icons        # regenerate resources/ and build/ icons
+npm run native:build # dotnet publish TypeEase.Agent → resources/native (auto before npm run dev)
+npm run native:test  # dotnet test (xUnit)
+npm run test:all     # Vitest + xUnit
+dotnet build native/TypeEase.Agent/TypeEase.Agent.sln
+dotnet test  native/TypeEase.Agent/TypeEase.Agent.sln
+npm run dist         # build + electron-builder Windows installer (release/)
+```
+
+Run `build`, `lint`, `typecheck`, `test` and `native:test` before finishing any task. For UI changes, launch
+`npm run dev` and verify the real window (not just the build). Manual Windows checks: navigation,
+resize to minimum, close → tray, tray left-click/Open restores, tray Exit quits, second launch focuses.
+
+## 8. Stage handoff
+
+At the end of every stage update `README.md`, `docs/architecture.md`, this file (§1, and other
+sections if changed) and add `docs/stages/STAGE-XX.md` describing scope, what was built, verification
+results and known issues. Future stages must extend this architecture, not replace it.

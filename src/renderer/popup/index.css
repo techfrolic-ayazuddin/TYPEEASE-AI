@@ -1,0 +1,176 @@
+@import "tailwindcss";
+@import "../../shared/design/tokens.css";
+
+@source "../../shared";
+@source "./";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background: transparent;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01", "ss03";
+    -webkit-font-smoothing: antialiased;
+    color-scheme: dark;
+    user-select: none;
+    cursor: default;
+  }
+
+  [data-selectable] {
+    user-select: text;
+    cursor: text;
+  }
+
+  :lang(hi) {
+    font-family: var(--font-devanagari);
+  }
+
+  ::selection {
+    background: var(--color-accent-soft);
+    color: var(--color-fg);
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-surface-3);
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    border-radius: 999px;
+  }
+}
+
+/* Card: surface-2 at 97 % opacity, 1px strong border, radius 12, soft shadow (spec). */
+.popup-card {
+  background: color-mix(in srgb, var(--color-surface-2) 97%, transparent);
+  border: 1px solid var(--color-line-strong);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  transition: height 160ms var(--ease-out-quart);
+}
+
+.popup-card[data-instant="true"] {
+  transition: none;
+}
+
+.popup-card[data-state="open"] {
+  animation: popup-in 140ms var(--ease-out-quart) both;
+}
+.popup-card[data-state="open"][data-placement="above"] {
+  animation-name: popup-in-above;
+}
+.popup-card[data-state="closing"] {
+  animation: popup-out 100ms ease-in both;
+}
+
+@keyframes popup-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+@keyframes popup-in-above {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+@keyframes popup-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* Loading skeleton: ~1.2 s shimmer. */
+.skeleton-line {
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--color-surface-3) 0%,
+    color-mix(in srgb, var(--color-surface-3) 55%, var(--color-line-strong)) 50%,
+    var(--color-surface-3) 100%
+  );
+  background-size: 200% 100%;
+  animation: popup-shimmer 1.2s linear infinite;
+}
+
+/* Streaming caret. */
+.stream-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 1px;
+  vertical-align: -0.15em;
+  border-radius: 1px;
+  background: var(--color-accent-fg);
+  animation: caret-blink 900ms steps(1) infinite;
+}
+@keyframes caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* Bottom fade on the scrolling result area. */
+.result-fade {
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in srgb, var(--color-surface-2) 97%, transparent)
+  );
+}
+
+.diff-added {
+  color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success) 14%, transparent);
+  border-radius: 3px;
+}
+.diff-removed {
+  color: var(--color-danger);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  opacity: 0.85;
+}
+
+/* Reduced motion: from the OS (media query) or the app setting (data attribute on <html>). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+  .skeleton-line,
+  .stream-caret {
+    animation: none !important;
+  }
+}
+html[data-reduce-motion="true"] *,
+html[data-reduce-motion="true"] *::before,
+html[data-reduce-motion="true"] *::after {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+}
+html[data-reduce-motion="true"] .skeleton-line,
+html[data-reduce-motion="true"] .stream-caret {
+  animation: none !important;
+}
+
+@keyframes popup-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}

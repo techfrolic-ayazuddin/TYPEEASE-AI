@@ -1,0 +1,56 @@
+# Dependencies
+node_modules
+
+# Build outputs (build/ holds electron-builder resources and is tracked)
+out
+dist
+release
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs
+
+# Environment (keep .env.example as a safe placeholder)
+.env
+.env.*
+!.env.example
+
+# Secrets and local user data (never commit real credentials)
+secrets.json
+**/secrets.json
+window-state.json
+*.pem
+*.pfx
+*.p12
+*.key
+
+# Local dev user-data directories / test profiles (TYPEEASE_USER_DATA_DIR)
+user-data
+user-data/
+.user-data
+test-profile
+test-profile/
+.test-profile
+profiles/
+
+# Test coverage
+coverage
+
+# TypeScript cache
+*.tsbuildinfo
+
+# Native helper build output
+native/**/bin
+native/**/obj
+native/**/TestResults
+resources/native

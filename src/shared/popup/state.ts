@@ -1,0 +1,185 @@
+/**
+ * TypeEase AI - Popup state transitions (pure reducer, unit tested). Main applies events and pushes the
+ * resulting state to the popup renderer.
+ */
+import type { AIErrorKind } from "../ai/errors";
+import type { Language, OutputLanguage, Script, Variation, WritingMode } from "../ai/types";
+import { INITIAL_POPUP_STATE, type PopupState, validateLength } from "./types";
+
+export type PopupEvent =
+  | {
+      type: "open";
+      sessionId: number;
+      original: string;
+      inputLanguage: Language;
+      inputScript: Script;
+      languageUncertain: boolean;
+      variationsAvailable: boolean;
+      appName: string | null;
+      placement: "below" | "above";
+      reduceMotion: boolean;
+    }
+  | {
+      type: "open-error";
+      sessionId: number;
+      message: string;
+      canRetry: boolean;
+      placement: "below" | "above";
+      reduceMotion: boolean;
+    }
+  | { type: "generation-started"; note: string | null }
+  /** The AI model identified the input language. */
+  | { type: "language"; language: Language; script: Script }
+  /** A retry replaces the streamed text (keeps the note). */
+  | { type: "restart" }
+  | { type: "delta"; text: string }
+  | { type: "done"; text: string; warning?: string | null }
+  | { type: "failed"; kind: AIErrorKind; message: string; canRetry: boolean; retryAt?: number | null }
+  | { type: "set-mode"; mode: WritingMode }
+  | { type: "set-variation"; variation: Variation | null }
+  | { type: "set-output-language"; language: OutputLanguage }
+  | { type: "toggle-changes" }
+  | { type: "toggle-pin" }
+  | { type: "selection-invalid" }
+  | { type: "placement"; placement: "below" | "above" }
+  | { type: "copied" }
+  | { type: "apply-started" }
+  | { type: "applied" }
+  | { type: "apply-blocked"; message: string }
+  | { type: "apply-failed"; message: string }
+  | { type: "closing" }
+  | { type: "hidden" };
+
+/** Phases in which a new generation may be requested (mode/variation/language changes, retry). */
+export function canRegenerate(state: PopupState): boolean {
+  return (
+    state.visible &&
+    (state.phase === "result" ||
+      state.phase === "error" ||
+      state.phase === "streaming" ||
+      state.phase === "loading")
+  );
+}
+
+export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
+  switch (event.type) {
+    case "open": {
+      const length = validateLength(event.original);
+      // A refresh of an already visible popup keeps pin and view options (no close/reopen, no flicker).
+      const keep = state.visible && !state.closing;
+      return {
+        ...INITIAL_POPUP_STATE,
+        sessionId: event.sessionId,
+        visible: true,
+        phase: length === "ok" ? "loading" : length,
+        original: event.original,
+        inputLanguage: event.inputLanguage,
+        inputScript: event.inputScript,
+        languageUncertain: event.languageUncertain,
+        variationsAvailable: event.variationsAvailable,
+        appName: event.appName,
+        placement: event.placement,
+        reduceMotion: event.reduceMotion,
+        mode: keep ? state.mode : "improve",
+        showChanges: keep ? state.showChanges : false,
+        pinned: keep ? state.pinned : false,
+        outputLanguage: keep ? state.outputLanguage : "same",
+      };
+    }
+    case "open-error":
+      return {
+        ...INITIAL_POPUP_STATE,
+        sessionId: event.sessionId,
+        visible: true,
+        phase: "error",
+        error: event.message,
+        errorKind: "capture",
+        canRetry: event.canRetry,
+        placement: event.placement,
+        reduceMotion: event.reduceMotion,
+        pinned: state.visible && !state.closing ? state.pinned : false,
+      };
+    case "generation-started":
+      if (!state.visible || state.phase === "too-short" || state.phase === "too-long") return state;
+      return {
+        ...state,
+        phase: "loading",
+        output: "",
+        error: null,
+        errorKind: null,
+        retryAt: null,
+        warning: null,
+        copied: false,
+        applyStatus: "idle",
+        applyMessage: null,
+        note: event.note,
+      };
+    case "language":
+      if (state.phase !== "loading" && state.phase !== "streaming") return state;
+      return {
+        ...state,
+        inputLanguage: event.language,
+        inputScript: event.script,
+        languageSource: "ai",
+        languageUncertain: false,
+      };
+    case "restart":
+      if (state.phase !== "loading" && state.phase !== "streaming") return state;
+      return {
+        ...state,
+        phase: "loading",
+        output: "",
+        warning: null,
+        applyStatus: "idle",
+        applyMessage: null,
+      };
+    case "delta":
+      if (state.phase !== "loading" && state.phase !== "streaming") return state;
+      return { ...state, phase: "streaming", output: state.output + event.text };
+    case "done":
+      if (state.phase !== "loading" && state.phase !== "streaming") return state;
+      return { ...state, phase: "result", output: event.text, warning: event.warning ?? null };
+    case "failed":
+      if (!state.visible) return state;
+      return {
+        ...state,
+        phase: "error",
+        error: event.message,
+        errorKind: event.kind,
+        canRetry: event.canRetry,
+        retryAt: event.retryAt ?? null,
+      };
+    case "set-mode":
+      return { ...state, mode: event.mode, variation: null };
+    case "set-variation":
+      return { ...state, variation: event.variation };
+    case "set-output-language":
+      return { ...state, outputLanguage: event.language };
+    case "toggle-changes":
+      return { ...state, showChanges: !state.showChanges };
+    case "toggle-pin":
+      return { ...state, pinned: !state.pinned };
+    case "selection-invalid":
+      return state.visible ? { ...state, selectionValid: false } : state;
+    case "placement":
+      return { ...state, placement: event.placement };
+    case "copied":
+      return state.phase === "result" ? { ...state, copied: true } : state;
+    case "apply-started":
+      return state.phase === "result" ? { ...state, applyStatus: "applying", applyMessage: null } : state;
+    case "applied":
+      return state.applyStatus === "applying" ? { ...state, applyStatus: "applied" } : state;
+    case "apply-blocked":
+      return state.applyStatus === "applying"
+        ? { ...state, applyStatus: "blocked", applyMessage: event.message }
+        : state;
+    case "apply-failed":
+      return state.applyStatus === "applying"
+        ? { ...state, applyStatus: "failed", applyMessage: event.message, copied: true }
+        : state;
+    case "closing":
+      return state.visible ? { ...state, closing: true } : state;
+    case "hidden":
+      return { ...INITIAL_POPUP_STATE, sessionId: state.sessionId, reduceMotion: state.reduceMotion };
+  }
+}

@@ -1,0 +1,305 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { InternalServerError } from "openai";
+import { AIService, REQUEST_TIMEOUT_MS, type AILogger } from "../../src/main/ai/ai-service";
+import { LruCache } from "../../src/main/ai/cache";
+import { AIError } from "../../src/main/ai/errors";
+import { LANGUAGE_WARNING } from "../../src/shared/ai/errors";
+import {
+  GenerationCancelledError,
+  type AIProvider,
+  type GenerateEvent,
+  type GenerateRequest,
+} from "../../src/main/ai/types";
+import {
+  maskApiKey,
+  SecretStore,
+  SecretStoreError,
+  type SecretCrypto,
+  type StoredSecret,
+} from "../../src/main/storage/secret-store";
+import {
+  applySettingsUpdate,
+  DEFAULT_SETTINGS,
+  SettingsUpdateSchema,
+} from "../../src/shared/settings/settings";
+
+const SECRET_TEXT = "Mujhe kal office aane me thoda late ho sakta hai.";
+const RESULT = "Mujhe kal office aane mein thodi der ho sakti hai.";
+
+const request = (extra: Partial<GenerateRequest> = {}): GenerateRequest => ({
+  text: SECRET_TEXT,
+  mode: "improve",
+  variation: null,
+  inputLanguage: "hinglish",
+  inputScript: "latin",
+  languageConfident: true,
+  outputLanguage: "same",
+  ...extra,
+});
+
+type Step = { text: string } | { error: unknown } | { hang: true };
+
+/** A provider that plays one scripted step per call. */
+class ScriptedProvider implements AIProvider {
+  readonly id = "openai";
+  readonly supportsVariations = false;
+  calls: GenerateRequest[] = [];
+  constructor(private readonly steps: Step[]) {}
+
+  async *generate(req: GenerateRequest, signal: AbortSignal): AsyncIterable<GenerateEvent> {
+    const step = this.steps[Math.min(this.calls.length, this.steps.length - 1)];
+    this.calls.push(req);
+    yield { type: "start", note: null };
+    if ("error" in step) throw step.error;
+    if ("hang" in step) {
+      if (signal.aborted) throw new GenerationCancelledError();
+      await new Promise<void>((_, reject) =>
+        signal.addEventListener("abort", () => reject(new GenerationCancelledError())),
+      );
+      return;
+    }
+    yield { type: "language", language: "hinglish", script: "latin" };
+    for (const word of step.text.split(/(?<= )/)) {
+      if (signal.aborted) throw new GenerationCancelledError();
+      await Promise.resolve();
+      yield { type: "delta", text: word };
+    }
+    yield {
+      type: "done",
+      text: step.text,
+      language: "hinglish",
+      script: "latin",
+      usage: { inputTokens: 50, outputTokens: 20 },
+    };
+  }
+}
+
+class MemoryLogger implements AILogger {
+  lines: string[] = [];
+  info(message: string, meta?: object) {
+    this.lines.push(`${message} ${JSON.stringify(meta ?? {})}`);
+  }
+  warn(message: string, meta?: object) {
+    this.lines.push(`${message} ${JSON.stringify(meta ?? {})}`);
+  }
+}
+
+function service(provider: AIProvider, extra: Partial<ConstructorParameters<typeof AIService>[0]> = {}) {
+  const logger = new MemoryLogger();
+  const svc = new AIService({
+    provider: () => provider,
+    modelId: () => "gpt-6-luna",
+    logger,
+    backoffMs: 1,
+    ...extra,
+  });
+  return { svc, logger };
+}
+
+async function collect(iterable: AsyncIterable<GenerateEvent>): Promise<GenerateEvent[]> {
+  const out: GenerateEvent[] = [];
+  for await (const event of iterable) out.push(event);
+  return out;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("AIService", () => {
+  it("streams the provider result and caches it (same text + mode + language → cache hit)", async () => {
+    const provider = new ScriptedProvider([{ text: RESULT }]);
+    const { svc, logger } = service(provider);
+    const first = await collect(svc.generate(request(), new AbortController().signal));
+    expect(first.at(-1)).toMatchObject({ type: "done", text: RESULT, warning: null });
+    const second = await collect(svc.generate(request(), new AbortController().signal));
+    expect(second.at(-1)).toMatchObject({ type: "done", text: RESULT });
+    expect(provider.calls).toHaveLength(1);
+    expect(logger.lines.some((l) => l.includes('"cache":"hit"'))).toBe(true);
+    // A different mode or target language is a different request.
+    await collect(svc.generate(request({ mode: "professional" }), new AbortController().signal));
+    await collect(svc.generate(request({ outputLanguage: "hinglish" }), new AbortController().signal));
+    expect(provider.calls).toHaveLength(3);
+  });
+
+  it("does not cache failures", async () => {
+    const provider = new ScriptedProvider([{ error: new AIError("quota", "x") }, { text: RESULT }]);
+    const { svc } = service(provider);
+    await expect(collect(svc.generate(request(), new AbortController().signal))).rejects.toMatchObject({
+      kind: "quota",
+    });
+    const ok = await collect(svc.generate(request(), new AbortController().signal));
+    expect(ok.at(-1)).toMatchObject({ type: "done", text: RESULT });
+    expect(provider.calls).toHaveLength(2);
+  });
+
+  it("cancels: the caller's abort stops the request without an error state", async () => {
+    const provider = new ScriptedProvider([{ hang: true }]);
+    const { svc } = service(provider);
+    const controller = new AbortController();
+    const pending = collect(svc.generate(request(), controller.signal));
+    await Promise.resolve();
+    controller.abort();
+    await expect(pending).rejects.toBeInstanceOf(GenerationCancelledError);
+  });
+
+  it("times out after 20 seconds", async () => {
+    vi.useFakeTimers();
+    const provider = new ScriptedProvider([{ hang: true }]);
+    const { svc } = service(provider);
+    const pending = collect(svc.generate(request(), new AbortController().signal));
+    const assertion = expect(pending).rejects.toMatchObject({ kind: "timeout" });
+    // One automatic retry is allowed for timeouts: two 20 s attempts plus a short backoff.
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS * 2 + 50);
+    await assertion;
+    expect(provider.calls).toHaveLength(2);
+  });
+
+  it("retries a temporary server error exactly once", async () => {
+    const serverError = new InternalServerError(503, {}, "down", new Headers());
+    const once = new ScriptedProvider([{ error: serverError }, { text: RESULT }]);
+    const ok = await collect(service(once).svc.generate(request(), new AbortController().signal));
+    expect(ok.at(-1)).toMatchObject({ type: "done", text: RESULT });
+    expect(once.calls).toHaveLength(2);
+
+    const always = new ScriptedProvider([{ error: serverError }]);
+    await expect(
+      collect(service(always).svc.generate(request(), new AbortController().signal)),
+    ).rejects.toMatchObject({ kind: "server" });
+    expect(always.calls).toHaveLength(2);
+  });
+
+  it("never retries auth errors and blocks further requests until the key changes", async () => {
+    const provider = new ScriptedProvider([{ error: new AIError("auth", "bad key") }, { text: RESULT }]);
+    const onAuthFailed = vi.fn();
+    const { svc } = service(provider, { onAuthFailed });
+    await expect(collect(svc.generate(request(), new AbortController().signal))).rejects.toMatchObject({
+      kind: "auth",
+    });
+    expect(onAuthFailed).toHaveBeenCalledOnce();
+    await expect(
+      collect(svc.generate(request({ mode: "friendly" }), new AbortController().signal)),
+    ).rejects.toMatchObject({ kind: "auth" });
+    expect(provider.calls).toHaveLength(1); // Blocked: no request sent.
+    svc.clearAuthBlock();
+    const ok = await collect(svc.generate(request(), new AbortController().signal));
+    expect(ok.at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("script guard: one retry with stronger instructions, then success", async () => {
+    const provider = new ScriptedProvider([{ text: "मुझे कल ऑफिस आने में थोड़ी देर हो सकती है।" }, { text: RESULT }]);
+    const { svc } = service(provider);
+    const events = await collect(svc.generate(request(), new AbortController().signal));
+    expect(events.some((e) => e.type === "restart")).toBe(true);
+    expect(provider.calls[0].strictLanguage).toBe(false);
+    expect(provider.calls[1].strictLanguage).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: "done", text: RESULT, warning: null });
+  });
+
+  it("script guard: shows the result with a warning after the single retry (no loop, not cached)", async () => {
+    const provider = new ScriptedProvider([{ text: "मुझे कल ऑफिस आने में थोड़ी देर हो सकती है।" }]);
+    const { svc } = service(provider);
+    const events = await collect(svc.generate(request(), new AbortController().signal));
+    expect(provider.calls).toHaveLength(2);
+    expect(events.at(-1)).toMatchObject({ type: "done", warning: LANGUAGE_WARNING });
+    await collect(svc.generate(request(), new AbortController().signal));
+    expect(provider.calls).toHaveLength(4); // Warned results are not cached.
+  });
+
+  it("never logs the selected or generated text", async () => {
+    const provider = new ScriptedProvider([{ text: RESULT }]);
+    const { svc, logger } = service(provider);
+    await collect(svc.generate(request(), new AbortController().signal));
+    const failing = new ScriptedProvider([{ error: new AIError("bad-request", "rejected") }]);
+    const second = service(failing);
+    await expect(collect(second.svc.generate(request(), new AbortController().signal))).rejects.toBeTruthy();
+    const all = [...logger.lines, ...second.logger.lines].join("\n");
+    expect(all).toContain('"length":49');
+    expect(all).toContain('"model":"gpt-6-luna"');
+    for (const word of ["Mujhe", "office", "thodi", "sakti"]) expect(all).not.toContain(word);
+  });
+});
+
+describe("LRU cache", () => {
+  it("evicts the least recently used entry beyond 100 and expires after 30 minutes", () => {
+    let now = 0;
+    const cache = new LruCache<number>(100, 30 * 60 * 1000, () => now);
+    for (let i = 0; i < 100; i++) cache.set(`k${i}`, i);
+    cache.get("k0"); // recently used
+    cache.set("k100", 100);
+    expect(cache.size).toBe(100);
+    expect(cache.get("k0")).toBe(0);
+    expect(cache.get("k1")).toBeUndefined();
+    now += 30 * 60 * 1000;
+    expect(cache.get("k0")).toBeUndefined();
+  });
+});
+
+describe("API key storage", () => {
+  const KEY = "sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd";
+
+  /** Reversible fake standing in for Windows DPAPI. */
+  const crypto = (available = true): SecretCrypto => ({
+    isEncryptionAvailable: () => available,
+    encryptString: (plain) => Buffer.from([...Buffer.from(plain, "utf8")].map((b) => b ^ 0x5a)),
+    decryptString: (data) => Buffer.from([...data].map((b) => b ^ 0x5a)).toString("utf8"),
+  });
+
+  function memory() {
+    const map = new Map<string, StoredSecret>();
+    const writes: string[] = [];
+    return {
+      writes,
+      persistence: {
+        read: (id: string) => map.get(id) ?? null,
+        write: (id: string, secret: StoredSecret | null) => {
+          if (secret) map.set(id, secret);
+          else map.delete(id);
+          writes.push(JSON.stringify(secret));
+        },
+        list: () => [...map.keys()],
+      },
+    };
+  }
+
+  it("encrypts before persisting per provider; the stored file never contains the key", () => {
+    const m = memory();
+    const store = new SecretStore(crypto(), m.persistence);
+    expect(store.save("openai", KEY)).toBe(maskApiKey("abcd"));
+    expect(m.writes.join("")).not.toContain(KEY);
+    expect(m.writes.join("")).not.toContain("AbCdEfGh");
+    expect(store.read("openai")).toBe(KEY);
+    expect(store.masked("openai")).toBe("••••••••••••abcd");
+  });
+
+  it("stores a separate key per provider", () => {
+    const store = new SecretStore(crypto(), memory().persistence);
+    store.save("openai", KEY);
+    store.save("openrouter", "sk-or-v1-0000000000000000000000wxyz");
+    expect(store.read("openai")).toBe(KEY);
+    expect(store.masked("openrouter")).toBe("••••••••••••wxyz");
+    expect(store.configuredProviders().sort()).toEqual(["openai", "openrouter"]);
+    store.remove("openai");
+    expect(store.hasKey("openai")).toBe(false);
+    expect(store.hasKey("openrouter")).toBe(true);
+  });
+
+  it("refuses to save without OS encryption (no plaintext fallback) and rejects malformed keys", () => {
+    const m = memory();
+    const store = new SecretStore(crypto(false), m.persistence);
+    expect(() => store.save("openai", KEY)).toThrow(SecretStoreError);
+    expect(m.writes).toHaveLength(0);
+    const ok = new SecretStore(crypto(), memory().persistence);
+    for (const bad of ["", "short", "has spaces here now", "x".repeat(600)]) {
+      expect(() => ok.save("openai", bad), bad).toThrow(SecretStoreError);
+    }
+  });
+
+  it("settings can never hold an API key", () => {
+    expect(SettingsUpdateSchema.safeParse({ path: "ai.apiKey", value: KEY }).success).toBe(false);
+    expect(JSON.stringify(DEFAULT_SETTINGS)).not.toMatch(/sk-|apiKey/);
+    const next = applySettingsUpdate(DEFAULT_SETTINGS, { path: "ai.modelTier", value: "quality" });
+    expect(next.ai.modelTier).toBe("quality");
+    expect(JSON.stringify(next)).not.toContain(KEY);
+  });
+});

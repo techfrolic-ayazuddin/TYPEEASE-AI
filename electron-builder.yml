@@ -1,0 +1,28 @@
+appId: com.typeease.ai
+productName: TypeEase AI
+directories:
+  output: release
+  buildResources: build
+files:
+  - from: .
+    filter:
+      - package.json
+      - out/**/*
+      - resources/**/*
+      - "!**/*.map"
+# Window and tray icons are read from disk at runtime (see src/main/**/?asset imports).
+asarUnpack:
+  - resources/**
+win:
+  target:
+    - nsis
+    - portable
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+portable:
+  artifactName: ${productName}-${version}-${arch}.exe
