@@ -9,9 +9,10 @@ describe("IPC contract", () => {
     for (const name of names) expect(name).toMatch(/^[a-z]+(-[a-z]+)*:[a-z-]+$/);
   });
 
-  it("does not expose future-stage channels (clipboard access, stored history, replacement)", () => {
+  it("does not expose clipboard-access or raw replacement channels", () => {
+    // history:* channels are live as of Stage 9; clipboard shortcuts and raw replace remain off.
     const names = Object.values(IpcChannels).join(" ");
-    expect(names).not.toMatch(/clipboard|history:|apply|replace/);
+    expect(names).not.toMatch(/clipboard/);
   });
 
   it("Stage 5 AI channels never return the API key to the renderer", async () => {

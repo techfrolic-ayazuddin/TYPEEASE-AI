@@ -109,7 +109,7 @@ internal sealed class UiaSelectionProvider : IDisposable
         var isPassword = Safe(() => focused.Properties.IsPassword.ValueOrDefault, false);
         var pid = Safe(() => focused.Properties.ProcessId.ValueOrDefault, 0);
 
-        if (pid != 0 && pid != target.ProcessId)
+        if (pid != 0 && pid != target.ProcessId && !HostedContent.IsHostedIn((uint)pid, target))
         {
             return new UiaReadResult(UiaStatus.FocusMismatch, IsPassword: isPassword, ControlType: controlType.ToString(),
                 Detail: "Focused element belongs to another process");

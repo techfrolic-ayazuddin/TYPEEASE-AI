@@ -18,6 +18,24 @@ import type {
 } from "./helper";
 
 export { IpcChannels, type IpcChannel } from "./channels";
+export type {
+  HistoryEntry,
+  HistoryListParams,
+  HistoryListResult,
+  RetentionPeriod,
+  DashboardStats,
+  DashboardRecentActivity,
+  RecentActivityItem,
+} from "./history";
+export {
+  HistoryListParamsSchema,
+  HistoryDeleteParamsSchema,
+  HistoryGetParamsSchema,
+  HistorySetEnabledSchema,
+  HistorySetRetentionSchema,
+  RetentionPeriodSchema,
+  RETENTION_LABELS,
+} from "./history";
 export {
   SettingsSchema,
   SettingsUpdateSchema,
@@ -168,6 +186,18 @@ export interface ElectronAPI {
     onDetected: (callback: (capture: SelectionDetected & { receivedAt: number }) => void) => () => void;
     clear: () => Promise<void>;
     setStrategy: (strategy: CaptureStrategy) => Promise<void>;
+  };
+  /** Stage 9: Writing history and usage analytics. */
+  history: {
+    list: (params: import("./history").HistoryListParams) => Promise<import("./history").HistoryListResult>;
+    get: (id: string) => Promise<import("./history").HistoryEntry | null>;
+    delete: (id: string) => Promise<boolean>;
+    clear: () => Promise<void>;
+    stats: () => Promise<{ count: number; distinctApps: Array<{ app_id: string; app_name: string }>; distinctModes: string[]; distinctLanguages: string[] }>;
+  };
+  dashboard: {
+    getStats: () => Promise<import("./history").DashboardStats>;
+    getRecent: (historyEnabled?: boolean) => Promise<import("./history").DashboardRecentActivity>;
   };
   log: {
     write: (entry: LogEntry) => Promise<void>;

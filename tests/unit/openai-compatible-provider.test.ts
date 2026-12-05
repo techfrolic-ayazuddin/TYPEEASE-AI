@@ -158,7 +158,7 @@ describe("OpenAICompatibleProvider", () => {
     });
   });
 
-  it("does not support variations (Stage 7)", () => {
-    expect(provider([]).supportsVariations).toBe(false);
+  it("supports variations (Stage 8: the variation instruction is part of the prompt)", () => {
+    expect(provider([]).supportsVariations).toBe(true);
   });
 });

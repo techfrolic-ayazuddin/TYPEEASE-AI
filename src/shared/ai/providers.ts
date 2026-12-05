@@ -51,8 +51,11 @@ export interface ModelCatalog {
   error: string | null;
 }
 
-/** Extra configuration fields a provider needs beyond the API key. */
-export type ProviderField = "baseURL" | "region" | "workspaceId" | "displayName" | "modelId";
+/**
+ * Extra configuration fields a provider needs beyond the API key. "headers" (custom only) holds extra
+ * NON-secret request headers, one `Name: value` per line; authorization-like headers are refused.
+ */
+export type ProviderField = "baseURL" | "region" | "workspaceId" | "displayName" | "modelId" | "headers";
 
 /** Static descriptor (safe to show in the UI). */
 export interface ProviderDescriptor {
@@ -72,6 +75,14 @@ export interface ProviderDescriptor {
   docsUrl: string;
   /** Model discovery is available (a model-list endpoint); otherwise manual entry / curated only. */
   discovery: boolean;
+  /** Region choices for region-bound providers (Qwen); choosing one sets the matching endpoint. */
+  regions?: ProviderRegion[];
+}
+
+export interface ProviderRegion {
+  id: string;
+  label: string;
+  baseURL: string;
 }
 
 export type ConnectionState =

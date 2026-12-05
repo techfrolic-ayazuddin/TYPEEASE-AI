@@ -40,3 +40,52 @@ export function validateBaseURL(raw: string, allowLocalHttp: boolean): string {
   }
   return `${url.origin}${url.pathname}`.replace(/\/+$/, "");
 }
+
+export const MAX_CUSTOM_HEADERS = 8;
+
+/** Header names that must never be set from (unencrypted) provider config. */
+const RESERVED_HEADERS = new Set([
+  "host",
+  "content-length",
+  "content-type",
+  "connection",
+  "transfer-encoding",
+  "accept-encoding",
+  "user-agent",
+]);
+/** Anything that smells like a credential belongs in the encrypted API-key field, not in plain config. */
+const SECRET_LIKE = /auth|key|token|secret|cookie|session|passw|credential|signature/i;
+
+/**
+ * Parse a custom endpoint's extra headers ("Name: value", one per line). Only non-secret headers are allowed
+ * because provider config is stored unencrypted (settings.json); credential-like names are refused with a
+ * message pointing to the API-key field. Throws Error with a user-facing message; returns {} for blank input.
+ */
+export function parseCustomHeaders(text: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length > MAX_CUSTOM_HEADERS) throw new Error(`Add at most ${MAX_CUSTOM_HEADERS} headers.`);
+  for (const line of lines) {
+    const colon = line.indexOf(":");
+    if (colon <= 0) throw new Error(`"${line.slice(0, 40)}" is not in the form Name: value.`);
+    const name = line.slice(0, colon).trim();
+    const value = line.slice(colon + 1).trim();
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(name))
+      throw new Error(`"${name.slice(0, 40)}" is not a valid header name.`);
+    if (RESERVED_HEADERS.has(name.toLowerCase()))
+      throw new Error(`The ${name} header is set by TypeEase AI.`);
+    if (SECRET_LIKE.test(name)) {
+      throw new Error(
+        `${name} looks like a secret. Put API keys in the API key field (encrypted); headers are stored unencrypted.`,
+      );
+    }
+    if (!value || value.length > 512 || !/^[\x20-\x7e]+$/.test(value)) {
+      throw new Error(`The value of ${name} must be 1–512 printable characters.`);
+    }
+    headers[name] = value;
+  }
+  return headers;
+}

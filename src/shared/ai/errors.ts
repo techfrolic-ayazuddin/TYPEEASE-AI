@@ -36,13 +36,13 @@ export const AI_ERROR_COPY: Record<AIErrorKind, AIErrorCopy> = {
   },
   auth: {
     title: "API key invalid or expired",
-    message: "Update your OpenAI API key in Settings → AI.",
+    message: "Update your {provider} API key in Settings → AI.",
     retry: false,
     settings: true,
   },
   "not-configured": {
-    title: "Connect OpenAI to start",
-    message: "Add your OpenAI API key in Settings → AI. Text is sent only when you click Improve.",
+    title: "Connect {provider} to start",
+    message: "Add your {provider} API key in Settings → AI. Text is sent only when you click Improve.",
     retry: false,
     settings: true,
   },
@@ -54,13 +54,13 @@ export const AI_ERROR_COPY: Record<AIErrorKind, AIErrorCopy> = {
   },
   "rate-limit": {
     title: "Rate limit reached",
-    message: "OpenAI is limiting requests for your key. Try again shortly.",
+    message: "{provider} is limiting requests for your key. Try again shortly.",
     retry: true,
     settings: false,
   },
   quota: {
     title: "Quota exhausted — check your API billing.",
-    message: "Your OpenAI account has no remaining credit for API requests.",
+    message: "Your {provider} account has no remaining credit for API requests.",
     retry: false,
     settings: true,
   },
@@ -101,6 +101,22 @@ export const AI_ERROR_COPY: Record<AIErrorKind, AIErrorCopy> = {
     settings: false,
   },
 };
+
+/**
+ * Resolve the copy for an error, substituting the active provider's display name into any `{provider}`
+ * placeholder. This keeps messages honest in a multi-provider setup: an OpenRouter auth failure reads
+ * "Update your OpenRouter API key", not "OpenAI". When the provider name is unknown, a neutral phrase is
+ * used. This never contains a key, selected text or generated text.
+ */
+export function resolveAiErrorCopy(kind: AIErrorKind, providerName?: string | null): AIErrorCopy {
+  const base = AI_ERROR_COPY[kind];
+  const name = providerName && providerName.trim() ? providerName.trim() : "AI provider";
+  return {
+    ...base,
+    title: base.title.replaceAll("{provider}", name),
+    message: base.message.replaceAll("{provider}", name),
+  };
+}
 
 /** Shown with a result when the script guard could not confirm the language after one retry. */
 export const LANGUAGE_WARNING = "Language may have changed";

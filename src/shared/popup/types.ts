@@ -17,6 +17,15 @@ import {
 
 export type PopupPhase = "hidden" | "loading" | "streaming" | "result" | "error" | "too-short" | "too-long";
 
+/** A "More variations" result as the renderer sees it (no text until selected). */
+export interface AlternativeChip {
+  id: string;
+  label: string;
+}
+
+/** Alternative ids are "variation-1", "variation-2", … (bounded so the action schema stays strict). */
+export const AlternativeIdSchema = z.string().regex(/^variation-\d{1,2}$/);
+
 export interface PopupState {
   /** Increments for every new selection session; the renderer replays the open animation only on a new open. */
   sessionId: number;
@@ -44,13 +53,27 @@ export interface PopupState {
   error: string | null;
   /** Error category (copy in shared/ai/errors.ts). */
   errorKind: AIErrorKind | null;
+  /** Display name of the provider the failed request used, for provider-specific error copy. */
+  providerName: string | null;
   canRetry: boolean;
   /** Rate limit: Retry is disabled until this time (epoch ms). */
   retryAt: number | null;
   /** Shown with a result, e.g. "Language may have changed". */
   warning: string | null;
-  /** Variation chips work only with the mock provider for now (real variations: a later stage). */
+  /** Whether the active provider backs the variation chips (every real provider since Stage 8). */
   variationsAvailable: boolean;
+  /**
+   * Stage 8 "More variations" for the current mode + output language. Only ids and labels reach the
+   * renderer; the texts stay in main until one is selected (then it becomes `output`).
+   */
+  alternatives: AlternativeChip[];
+  alternativesStatus: "idle" | "loading" | "ready" | "error";
+  /** Inline message when More variations failed; the current result stays usable. */
+  alternativesError: string | null;
+  /** The selected alternative's id ("variation-1"), or null when a mode/variation result is shown. */
+  selectedAlternative: string | null;
+  /** The tallest card (DIP) that fits the current display's work area; the card never grows beyond it. */
+  maxCardHeight: number;
   copied: boolean;
   /** Stage 6: Apply progress. "blocked" = safety check failed (Copy offered); "failed" = auto-copied instead. */
   applyStatus: "idle" | "applying" | "applied" | "blocked" | "failed";
@@ -82,10 +105,16 @@ export const INITIAL_POPUP_STATE: PopupState = {
   note: null,
   error: null,
   errorKind: null,
+  providerName: null,
   canRetry: false,
   retryAt: null,
   warning: null,
   variationsAvailable: true,
+  alternatives: [],
+  alternativesStatus: "idle",
+  alternativesError: null,
+  selectedAlternative: null,
+  maxCardHeight: 420,
   copied: false,
   applyStatus: "idle",
   applyMessage: null,
@@ -99,6 +128,8 @@ export const PopupActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("set-mode"), mode: WritingModeSchema }).strict(),
   z.object({ type: z.literal("set-variation"), variation: VariationSchema.nullable() }).strict(),
   z.object({ type: z.literal("set-output-language"), language: OutputLanguageSchema }).strict(),
+  z.object({ type: z.literal("more-variations") }).strict(),
+  z.object({ type: z.literal("select-alternative"), id: AlternativeIdSchema.nullable() }).strict(),
   z.object({ type: z.literal("toggle-changes") }).strict(),
   z.object({ type: z.literal("toggle-pin") }).strict(),
   z.object({ type: z.literal("copy") }).strict(),
@@ -119,10 +150,14 @@ export const PopupActionSchema = z.discriminatedUnion("type", [
 ]);
 export type PopupAction = z.infer<typeof PopupActionSchema>;
 
-/** Popup card geometry (DIP). The window adds transparent insets around the card for its shadow. */
+/**
+ * Popup card geometry (DIP). The window adds transparent insets around the card for its shadow. Width never
+ * exceeds 380. Stage 8 raised the max height to 420 for the variation list; it is further capped by the
+ * display's work area (PopupState.maxCardHeight).
+ */
 export const POPUP_CARD_WIDTH = 380;
 export const POPUP_MIN_HEIGHT = 180;
-export const POPUP_MAX_HEIGHT = 380;
+export const POPUP_MAX_HEIGHT = 420;
 export const POPUP_INSETS = { top: 8, right: 16, bottom: 24, left: 16 } as const;
 
 /** Selection length rules for generation (product plan): ≥ 3 words and ≥ 12 characters; ≤ 4,000 characters. */

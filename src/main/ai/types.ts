@@ -10,7 +10,7 @@ import type { Language, OutputLanguage, Script, Variation, WritingMode } from ".
 export interface GenerateRequest {
   text: string;
   mode: WritingMode;
-  /** Deterministic mock variations only (Stage 4); real variations arrive in a later stage. */
+  /** Stage 8: a variation replaces the mode's style instruction (see prompts/variations.ts). */
   variation: Variation | null;
   /** Local detection result (layer 1). "unknown" lets the model identify the language. */
   inputLanguage: Language;
@@ -50,9 +50,25 @@ export class GenerationCancelledError extends Error {
   }
 }
 
+/** One "More variations" result, normalized from any provider's answer (Stage 8). */
+export interface Alternative {
+  /** Stable within one answer: "variation-1", "variation-2". */
+  id: string;
+  /** "Alternative 1", "Alternative 2". */
+  label: string;
+  text: string;
+  /** Set by AIService when the script guard could not confirm the language. */
+  warning?: string | null;
+}
+
 export interface AIProvider {
   readonly id: string;
-  /** Whether the variation chips are backed by this provider (mock only for now). */
+  /** Whether the variation chips are backed by this provider (true for every real provider since Stage 8). */
   readonly supportsVariations: boolean;
   generate(request: GenerateRequest, signal: AbortSignal): AsyncIterable<GenerateEvent>;
+  /**
+   * Stage 8 "More variations": `count` alternative results in ONE request (not streamed). Must honour the
+   * signal (throw GenerationCancelledError) and return validated alternatives (see parseAlternatives).
+   */
+  generateAlternatives?(request: GenerateRequest, count: number, signal: AbortSignal): Promise<Alternative[]>;
 }

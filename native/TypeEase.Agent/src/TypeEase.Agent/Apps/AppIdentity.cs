@@ -68,6 +68,13 @@ internal sealed record AppIdentity(
         }
     }
 
+    /// <summary>Executable file name of a process (e.g. "msedgewebview2.exe"), or null when it cannot be read.</summary>
+    public static string? ProcessNameOf(uint pid)
+    {
+        var path = GetExecutablePath(pid);
+        return path is not null ? Path.GetFileName(path) : GetProcessNameFallback(pid);
+    }
+
     private static unsafe string GetWindowClass(HWND hwnd)
     {
         const int capacity = 256;

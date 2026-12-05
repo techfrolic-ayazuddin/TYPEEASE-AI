@@ -29,7 +29,12 @@ import {
   SaveAiKeySchema,
   SetAppModeSchema,
   type SetConfigResult,
+  HistoryListParamsSchema,
+  HistoryDeleteParamsSchema,
+  HistoryGetParamsSchema,
 } from "../shared/types/ipc";
+import type { HistoryRepository } from "./storage/history-repo";
+import type { UsageRepository } from "./storage/usage-repo";
 import type { AIState, ModelCatalog, ProviderStatus, SaveKeyResult } from "../shared/ai/providers";
 import type { AIManager } from "./ai/ai-manager";
 import {
@@ -46,7 +51,7 @@ import { PolicyEngine, normalizeProcess } from "./selection/policy-engine";
 import { hideMainWindow, quitApp } from "./app/lifecycle";
 import { getLogsDirectory, logger } from "./utils/logging";
 
-const CURRENT_STAGE = 7;
+const CURRENT_STAGE = 9;
 
 let mainWindowRef: BrowserWindow | null = null;
 
@@ -100,6 +105,9 @@ export interface IpcServices {
   reconfigureHelper: () => Promise<void>;
   /** Stage 5: OpenAI key, status and connection test. */
   ai: AIManager;
+  /** Stage 9: history and usage repos (null until async DB init completes). */
+  getHistoryRepo: () => HistoryRepository | null;
+  getUsageRepo: () => UsageRepository | null;
 }
 
 /** Developer-only endpoints refuse to run in packaged builds. */
@@ -245,6 +253,75 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
     if (!parsed.success) throw new Error("Invalid capture strategy");
     services.selection.setStrategy(parsed.data);
     await services.reconfigureHelper();
+  });
+
+  // ---- History (Stage 9) -------------------------------------------------
+  // All text operations stay in main; renderer receives only serialized rows.
+  handle(IpcChannels.HISTORY_LIST, (_event, payload) => {
+    const repo = services.getHistoryRepo();
+    if (!repo) return { entries: [], total: 0, hasMore: false };
+    const parsed = HistoryListParamsSchema.safeParse(payload);
+    if (!parsed.success) throw new Error("Invalid history list params");
+    return repo.list(parsed.data);
+  });
+
+  handle(IpcChannels.HISTORY_GET, (_event, payload) => {
+    const repo = services.getHistoryRepo();
+    if (!repo) return null;
+    const parsed = HistoryGetParamsSchema.safeParse(payload);
+    if (!parsed.success) throw new Error("Invalid history get params");
+    return repo.getById(parsed.data.id);
+  });
+
+  handle(IpcChannels.HISTORY_DELETE, (_event, payload) => {
+    const repo = services.getHistoryRepo();
+    if (!repo) return false;
+    const parsed = HistoryDeleteParamsSchema.safeParse(payload);
+    if (!parsed.success) throw new Error("Invalid history delete params");
+    return repo.deleteById(parsed.data.id);
+  });
+
+  handle(IpcChannels.HISTORY_CLEAR, () => {
+    const repo = services.getHistoryRepo();
+    if (!repo) return;
+    repo.clearAll();
+  });
+
+  handle(IpcChannels.HISTORY_STATS, () => {
+    const repo = services.getHistoryRepo();
+    if (!repo) return { count: 0, distinctApps: [], distinctModes: [], distinctLanguages: [] };
+    return {
+      count: repo.count(),
+      distinctApps: repo.distinctApps(),
+      distinctModes: repo.distinctModes(),
+      distinctLanguages: repo.distinctLanguages(),
+    };
+  });
+
+  // ---- Dashboard (Stage 9) -----------------------------------------------
+  handle(IpcChannels.DASHBOARD_GET_STATS, () => {
+    const repo = services.getUsageRepo();
+    if (!repo) {
+      return {
+        totalImprovements: 0,
+        thisWeek: 0,
+        wordsImproved: 0,
+        topLanguage: null,
+        languageBreakdown: [],
+      };
+    }
+    return repo.getStats();
+  });
+
+  handle(IpcChannels.DASHBOARD_GET_RECENT, (_event, payload) => {
+    const usageRepo = services.getUsageRepo();
+    const historyEnabled = getSettings().privacy.keepHistory && services.getHistoryRepo() !== null;
+    const limit =
+      payload && typeof payload === "object" && "limit" in payload && typeof payload.limit === "number"
+        ? payload.limit
+        : 10;
+    if (!usageRepo) return { items: [], historyEnabled: false };
+    return usageRepo.getRecentActivity(historyEnabled, limit);
   });
 
   // ---- Logging -----------------------------------------------------------

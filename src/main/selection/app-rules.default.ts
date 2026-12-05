@@ -36,7 +36,12 @@ export const DEFAULT_APP_RULES: readonly DefaultAppRule[] = [
   { process: "olk.exe", name: "Outlook (new)", mode: "uia-auto", note: "Not yet verified." },
   { process: "whatsapp.exe", name: "WhatsApp", mode: "uia-auto", note: "Not yet verified." },
   { process: "whatsapp.root.exe", name: "WhatsApp", mode: "uia-auto", note: "Not yet verified." },
-  { process: "ms-teams.exe", name: "Microsoft Teams", mode: "uia-auto", note: "Not yet verified." },
+  {
+    process: "ms-teams.exe",
+    name: "Microsoft Teams",
+    mode: "uia-auto",
+    note: "Composer runs in WebView2 (hosted-content support added); live check pending.",
+  },
   { process: "teams.exe", name: "Microsoft Teams (classic)", mode: "uia-auto", note: "Not yet verified." },
   { process: "code.exe", name: "Visual Studio Code", mode: "disabled", note: "Code editor: off by default." },
   {

@@ -5,9 +5,10 @@ Read this file completely before changing anything. Keep it current when the arc
 
 ## 1. Current stage
 
-**Stage 7: Multi-provider AI integration (complete in code + unit-tested; live-verified with OpenRouter
-only).** 11 providers behind a registry + adapters, per-provider encrypted keys, model discovery with
-free/paid filters, redesigned Settings → AI. See `docs/stages/STAGE-07.md`.
+**Stage 9: SQLite writing history, usage analytics and real dashboard stats (complete in code + unit-tested).
+sql.js (WASM-based SQLite) used instead of better-sqlite3 — no Python/node-gyp required.
+FTS4 for full-text search (sql.js standard build; FTS5 requires a custom WASM compile).
+See `docs/stages/STAGE-09.md`.**
 
 - Stage 1 (desktop foundation): Electron shell, premium UI, components, settings, tray. Complete.
 - Stage 2: C# .NET 10 helper `TypeEase.Agent.exe` supervised by Electron over JSON-RPC 2.0 (stdin/stdout);
@@ -39,14 +40,27 @@ free/paid filters, redesigned Settings → AI. See `docs/stages/STAGE-07.md`.
   key **per provider** (`SecretStore`, migrates the Stage 5 single key), model discovery with free/paid/unknown
   classification (only OpenRouter reports pricing), Test connection via the model-list endpoint (no user text),
   and a redesigned Settings → AI. Live-verified with OpenRouter only; the other ten are unit-tested with mocks.
+- Stage 9: **History & Analytics** — sql.js (WASM SQLite) database at `%APPDATA%\TypeEase AI\typeease.db`
+  persisted with debounced saves; three tables (`history_entries`, `usage_events`, `history_fts` FTS4);
+  `HistoryRepository` + `UsageRepository`; privacy gating (keepHistory, retention 7d/30d/90d/forever);
+  full History screen (FTS4 search, mode filter, paginated rows, expandable copy/delete); Dashboard real
+  stats (totalImprovements, thisWeek, wordsImproved, topLanguage, languageBreakdown bar chart);
+  Privacy section updated (retention selector, Clear history with confirmation); SETTINGS_VERSION bumped to 3.
+  History OFF → no text stored; usage_events never contain text; all DB ops in main process only.
+- Stage 8: **Variations** — six chips (Professional, Friendly, Simple, Polite, Concise, Natural) whose
+  instruction replaces the mode's (`prompts/variations.ts`, all providers), generated lazily and kept in a
+  per-session cache in `PopupController` (key: text hash + prompt version + provider + model + style + output
+  language); "More variations" = two alternatives in one request (`generateAlternatives` on every adapter,
+  validated by `parseAlternatives`); Intl.Segmenter word diff; grouped output-language list; per-action batched
+  state pushes; 150 ms switch delay; work-area-capped popup height (max 420). Settings → AI redesigned into
+  Default provider / Connected / Add a provider / configuration Drawer (`shared/ui/Drawer.tsx`). OpenRouter
+  Test connection now validates the key on `GET /key` (its `/models` is public).
 
 Still **not** implemented. Do not add these unless the active stage prompt asks for them:
 
-- Real AI variations / "More variations" (later stage; chips are disabled with plain-text providers)
-- SQLite writing history (Stage 9)
 - Backend proxy, application allow-list (final release stage), daily usage limits
-- SQLite or any real writing-history storage
 - Accounts, authentication, subscriptions, auto-update
+- History export, cloud sync
 
 When a later stage starts, update §1 and `docs/stages/` first.
 
@@ -96,6 +110,12 @@ When a later stage starts, update §1 and `docs/stages/` first.
   - The user's clipboard is always snapshotted before Apply and restored unless they copied during it;
     the temporary replacement text stays out of Win+V history and the cloud clipboard.
   - Selected and generated text never reach logs (Apply logs outcomes and lengths only).
+- Stage 8 behaviour that must keep working:
+  - Variations and "More variations" go to the ACTIVE provider and model only (never a silent fallback to
+    another provider or a paid model); a first chip click sends one request, a repeat click sends none.
+  - Only the newest request may update the popup; one user action = one state push (no stale-text flash).
+  - The comparison baseline is always the original selection; Copy/Apply use the selected variation.
+  - The popup stays 380 px wide and never exceeds the display's work area.
 - Do not weaken TypeScript strictness, ESLint rules or tests to make checks pass. Fix the cause.
 - Never commit or overwrite `TypeEase AI – Complete Development Plan.pdf` (outside this folder).
 
@@ -132,17 +152,21 @@ src/
                              detection-state.ts, helper-config.ts, selection-session.ts, placement.ts
     windows/selection-button-window.ts   non-activating Improve button window
     windows/popup-window.ts  Stage 4 assistant window; windows/positioning.ts (pure placement)
-    popup/                   popup-controller.ts (state, generation, dismiss, copy), dismiss-policy.ts (pure)
+    popup/                   popup-controller.ts (state, generation, session cache, variations, alternatives,
+                             dismiss, copy, apply), dismiss-policy.ts (pure)
     ai/                      types.ts (AIProvider), ai-service.ts (cache/timeout/retries/guard), ai-manager.ts
                              (active provider+model, per-provider keys/status/test/discovery), errors.ts
                              (+ aiErrorFromStatus), cache.ts, config/models.ts (OpenAI model IDs + maxOutputTokens),
-                             prompts/ (system JSON + plain-text, modes, translate, builder, extractPlainText),
+                             prompts/ (system JSON + plain-text, modes, variations, translate, builder, extractPlainText,
+                             alternatives builder/validator),
                              providers/registry.ts (ONLY place naming providers/endpoints/model IDs),
                              providers/{openai-provider, openai-compatible-provider, gemini-adapter,
                              anthropic-adapter, sse, fetch-adapter, transport, mock-provider}.ts,
                              models/discovery.ts (per-protocol /models parsers, free/paid classification)
     language/                scripts.ts, detector.ts, hinglish-lexicon.ts, script-guard.ts (pure, tested)
-    storage/                 secret-store.ts (safeStorage), secret-persistence.ts (secrets.json)
+    storage/                 secret-store.ts (safeStorage), secret-persistence.ts (secrets.json),
+                             db.ts (sql.js WASM init, migrations, debounced persist), history-repo.ts,
+                             usage-repo.ts, migrations/001_init.sql
     selection/apply-flow.ts  Stage 6: builds text.replace from the stored capture; in-memory Apply usage counts
   preload/main.ts            contextBridge API (imports only channels.ts + types)
   preload/selection-button.ts  button API; MUST NOT import runtime modules (see key facts)
@@ -163,9 +187,9 @@ src/
     types/channels.ts        IPC channel names (no runtime deps, safe for preload)
     types/ipc.ts             ElectronAPI interface, payload schemas, shared types
     types/helper.ts          helper payload schemas (Zod) shared by main and renderer
-    popup/                   PopupState, strict PopupAction schema, pure reducer, word diff
+    popup/                   PopupState, strict PopupAction schema, pure reducer, Intl.Segmenter word diff
     ai/types.ts              modes, variations, languages
-    ui/                      Button, Card, Badge, Chip, Toggle, Skeleton, Toast, Input, Kbd,
+    ui/                      Button, Card, Badge, Chip, Toggle, Skeleton, Toast, Input, Kbd, Drawer,
                              SegmentedControl, EmptyState, BrandMark, cn
 resources/                   runtime icons (window + tray, @1.5x/@2x), imported with ?asset
 build/                       electron-builder resources (icon.ico, icon.png)
@@ -237,9 +261,44 @@ docs/                        architecture.md, ipc-protocol.md (helper v4), compa
 - Custom/remote base URLs are validated in `providers/transport.ts` (`validateBaseURL`): https only, except
   `http://localhost`/`127.0.0.1` when `allowLocalHttp` (development). Connection tests and discovery list models
   only — they never send the user's selected text.
+- The auth block in `AIService` is **per provider**, keyed by the active provider id (`activeProviderId`
+  option), NOT by the adapter id (`OpenAICompatibleProvider.id` is the constant `"openai-compatible"`, shared by
+  8 providers). A 401 on one provider must never block another; a success or a `key-changed`/successful test for
+  a provider lifts only its own block. The cache key and the "AI request" logs also use the active provider id.
+  User-facing error copy is provider-aware via `resolveAiErrorCopy(kind, providerName)` (`shared/ai/errors.ts`,
+  `{provider}` placeholder) — never hardcode a brand like "OpenAI" in `AI_ERROR_COPY`.
+- Stage 8: the popup's session cache lives in `PopupController` (not in AIService) and is keyed by
+  `env.activeRoute()` (provider id + model id) at request time; it is dropped with the session. Switches
+  (mode/variation/language) wait `SWITCH_START_DELAY_MS` before sending; the initial open does not.
+  `handleAction` runs inside `batch()` so several reducer events produce one `view.send`.
+- "More variations": each protocol uses its native structured mechanism (OpenAI json_schema, Gemini
+  responseSchema, Anthropic forced tool call, Chat `json_object` only where the registry says `jsonMode`, with a
+  retry without it on 400), and EVERY answer still goes through `parseAlternatives`; never display unvalidated
+  model JSON.
+- OpenRouter's `GET /models` is public (200 for any key). Never treat a model-list success as proof that a key
+  works for a provider whose list is public: use the registry's `keyCheckPath` (OpenRouter: `GET /key`).
+- Custom-provider extra headers are stored unencrypted, so `parseCustomHeaders` refuses credential-like and
+  reserved names; keys only ever go in the encrypted API-key field.
+- The word diff (`shared/popup/diff.ts`) depends on `Intl.Segmenter` (present in Electron and Node); keep the
+  regex fallback for environments without it.
 - Dev-only: `TYPEEASE_AI_PROVIDER=compatible` pre-selects the "custom" provider (seeded from
   `TYPEEASE_OPENAI_BASE_URL` + `TYPEEASE_AI_MODEL`); `=mock` uses the mock provider. Packaged builds default to
   OpenAI (Responses API). Live AI was verified end-to-end with the user's own OpenRouter key.
+- Hosted content (new Teams `ms-teams.exe`, likely other WebView2/CEF apps): the focused element belongs to a
+  renderer process (`msedgewebview2.exe`) whose window is a child of the app's top-level window. The UIA read
+  accepts that focus only via `Apps/HostedContent.cs` (renderer owns a window inside the target window and is not
+  a blocked process); any other cross-process focus is still `FocusMismatch`. Rules use the foreground process.
+- Stage 9: **sql.js** (WASM SQLite) is used instead of better-sqlite3 because no Python is available for
+  node-gyp, and no Electron 31 (ABI 125) prebuilt exists for better-sqlite3. The WASM binary lives in
+  `node_modules/sql.js/dist/sql-wasm.wasm`; packaged builds copy it via `extraResources` in
+  `electron-builder.yml`. The database is fully in-memory; a debounced (500 ms) flush writes to
+  `typeease.db` atomically (`.tmp` rename). All DB operations are synchronous after WASM init.
+- Stage 9: FTS4 is used for full-text search. The sql.js standard WASM build includes FTS4 but NOT FTS5
+  (FTS5 requires a custom compile with `SQLITE_ENABLE_FTS5`). Switching to FTS5 requires rebuilding WASM.
+- Stage 9: `PRAGMA user_version` is managed by `runMigrations()` in `db.ts`, not by the SQL file itself.
+- Stage 9: `keepHistory` gates text storage only. `usage_events` is always populated regardless; it
+  never holds original or improved text. When history is OFF the renderer sees empty recent activity.
+- Stage 9: SETTINGS_VERSION is 3. Settings that add `privacy.historyRetention` reset on version mismatch.
 - Dev only: `TYPEEASE_USER_DATA_DIR=<dir>` runs an isolated profile (own settings, logs and
   single-instance lock; tray tooltip shows "(test profile)"). Useful for E2E/manual testing.
 

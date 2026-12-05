@@ -4,12 +4,20 @@
  * Streams plain text from content_block_delta events; language badge from on-device detection, script guard
  * validates. Claude does not use OpenAI request/response shapes.
  */
-import { maxOutputTokens } from "../config/models";
+import { LANGUAGE_SCRIPT } from "../../../shared/ai/types";
+import { alternativesOutputTokens, maxOutputTokens } from "../config/models";
 import { aiErrorFromStatus, AIError } from "../errors";
-import { buildMessages, extractPlainText } from "../prompts";
+import {
+  ALTERNATIVES_SCHEMA,
+  buildAlternativesPrompt,
+  buildMessages,
+  extractPlainText,
+  parseAlternatives,
+} from "../prompts";
 import {
   GenerationCancelledError,
   type AIProvider,
+  type Alternative,
   type GenerateEvent,
   type GenerateRequest,
 } from "../types";
@@ -20,7 +28,7 @@ const ANTHROPIC_VERSION = "2023-06-01";
 
 export class AnthropicProvider implements AIProvider {
   readonly id = "anthropic";
-  readonly supportsVariations = false;
+  readonly supportsVariations = true;
 
   constructor(
     private readonly connect: () => Promise<FetchConnection>,
@@ -91,6 +99,83 @@ export class AnthropicProvider implements AIProvider {
     if (!streamer.hasContent) throw new AIError("bad-response", "Claude returned an empty answer");
     yield { type: "done", text: streamer.final };
   }
+
+  /**
+   * "More variations" with Claude's native structure: a forced tool call whose input schema is the
+   * alternatives shape, so the answer arrives as a parsed `tool_use.input` object (validated locally).
+   */
+  async generateAlternatives(
+    request: GenerateRequest,
+    count: number,
+    signal: AbortSignal,
+  ): Promise<Alternative[]> {
+    const { fetchFn, baseURL, apiKey, modelId, maxOutputTokensCap } = await this.connect();
+    if (signal.aborted) throw new GenerationCancelledError();
+    const prompt = buildAlternativesPrompt(request, count);
+    const nonLatinTarget = prompt.translating && LANGUAGE_SCRIPT[prompt.target] !== "latin";
+    const body = {
+      model: modelId,
+      max_tokens: alternativesOutputTokens(request.text, maxOutputTokensCap, count, nonLatinTarget),
+      system: prompt.system,
+      messages: [{ role: "user", content: prompt.user }],
+      tools: [
+        {
+          name: ALTERNATIVES_TOOL,
+          description: `Return exactly ${count} alternative versions of the transformed text.`,
+          input_schema: ALTERNATIVES_SCHEMA,
+        },
+      ],
+      tool_choice: { type: "tool", name: ALTERNATIVES_TOOL },
+    };
+    let response: Response;
+    try {
+      response = await fetchFn(`${baseURL}/messages`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": apiKey,
+          "anthropic-version": ANTHROPIC_VERSION,
+        },
+        body: JSON.stringify(body),
+        signal,
+      });
+    } catch (error) {
+      if (signal.aborted) throw new GenerationCancelledError();
+      throw aiErrorFromStatus(0, String(error), this.online());
+    }
+    if (!response.ok) {
+      const text = await safeText(response);
+      let type: string | undefined;
+      try {
+        type = (JSON.parse(text) as { error?: { type?: string } }).error?.type;
+      } catch {
+        type = undefined;
+      }
+      throw aiErrorFromStatus(type ? statusForAnthropicError(type) : response.status, text, this.online());
+    }
+    let message: AnthropicMessage;
+    try {
+      message = (await response.json()) as AnthropicMessage;
+    } catch {
+      if (signal.aborted) throw new GenerationCancelledError();
+      throw new AIError("bad-response", "Claude returned a malformed response");
+    }
+    if (signal.aborted) throw new GenerationCancelledError();
+    const call = message.content?.find(
+      (block) => block.type === "tool_use" && block.name === ALTERNATIVES_TOOL,
+    );
+    if (call?.input !== undefined) return parseAlternatives(call.input, request.text, count);
+    // Some deployments answer in a text block instead: still accept a valid JSON object there.
+    const text = message.content?.find((block) => block.type === "text")?.text ?? "";
+    if (!text.trim()) throw new AIError("bad-response", "Claude returned no alternatives");
+    return parseAlternatives(text, request.text, count);
+  }
+}
+
+const ALTERNATIVES_TOOL = "submit_alternatives";
+
+interface AnthropicMessage {
+  content?: Array<{ type: string; name?: string; input?: unknown; text?: string }>;
 }
 
 interface AnthropicEvent {

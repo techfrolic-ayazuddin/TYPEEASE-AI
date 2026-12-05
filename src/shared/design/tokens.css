@@ -26,6 +26,8 @@
   --color-surface-3: #23232e;
   --color-overlay: rgba(255, 255, 255, 0.04);
   --color-overlay-strong: rgba(255, 255, 255, 0.07);
+  /* Behind modal sheets (Drawer): dims the screen without hiding it. */
+  --color-scrim: rgba(4, 4, 8, 0.58);
 
   /* Lines */
   --color-line-subtle: rgba(255, 255, 255, 0.06);
@@ -105,7 +107,18 @@
   --animate-toast-out: toast-out 160ms ease-in both;
   --animate-shimmer: shimmer 1.6s linear infinite;
   --animate-pulse-dot: pulse-dot 2.4s ease-in-out infinite;
+  --animate-slide-in-right: slide-in-right 220ms var(--ease-out-quart) both;
 
+  @keyframes slide-in-right {
+    from {
+      opacity: 0.6;
+      transform: translateX(24px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
   @keyframes fade-in {
     from {
       opacity: 0;

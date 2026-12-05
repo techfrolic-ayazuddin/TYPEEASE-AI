@@ -1,16 +1,26 @@
 /**
- * TypeEase AI - Settings → AI (Stage 7): multi-provider. Pick a default provider and model, connect
- * providers with your own API keys (encrypted by the main process; the renderer only ever sees a masked
- * key), discover models with free/paid filters, and test each connection. All data comes over IPC.
+ * TypeEase AI - Settings → AI (Stage 8 redesign of the Stage 7 multi-provider page).
+ *
+ * Four sections: (A) the default AI provider and its model, with Change provider / Change model;
+ * (B) connected providers (only those with a saved key); (C) available providers grouped by API type;
+ * (D) a right-side configuration drawer with only the fields the provider needs, key management, Test
+ * connection and the model selector (search, Free/Paid/Unknown filters, refresh, manual model ID).
+ *
+ * Security is unchanged: keys go to main once (saveKey) and never come back — this screen only ever shows
+ * a masked key. All provider traffic (tests, model lists, writing) happens in the main process.
  */
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
+  ArrowDownUp,
   Check,
   CheckCircle2,
+  ChevronDown,
   ExternalLink,
+  Info,
   KeyRound,
   Loader2,
   Lock,
+  Plus,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -20,44 +30,41 @@ import {
 import { Badge } from "../../../../../shared/ui/Badge";
 import { Button } from "../../../../../shared/ui/Button";
 import { Card } from "../../../../../shared/ui/Card";
+import { Drawer } from "../../../../../shared/ui/Drawer";
 import { Input } from "../../../../../shared/ui/Input";
 import { useToast } from "../../../../../shared/ui/Toast";
 import { cn } from "../../../../../shared/ui/cn";
 import type {
   AIState,
-  ConnectionState,
   ModelCatalog,
-  ModelMeta,
-  PricingTier,
   ProviderDescriptor,
+  ProviderField,
   ProviderStatus,
 } from "../../../../../shared/ai/providers";
 import { SectionIntro } from "../SettingsPrimitives";
+import {
+  countByPricing,
+  displayNameOf,
+  filterModels,
+  formatRefreshed,
+  organizeProviders,
+  PROTOCOL_LABEL,
+  type ModelFilter,
+  type ProviderView,
+} from "./ai/model";
+import {
+  AvailableProviders,
+  ConnectedProviders,
+  ConnectionBadge,
+  DefaultProviderCard,
+  ModelFilters,
+  ModelList,
+  ProviderGlyph,
+  SectionHeading,
+} from "./ai/parts";
 
-const CONNECTION_BADGE: Record<
-  ConnectionState,
-  { label: string; variant: "neutral" | "accent" | "success" | "warning" | "danger" }
-> = {
-  "not-configured": { label: "Not configured", variant: "neutral" },
-  untested: { label: "Connected key", variant: "accent" },
-  testing: { label: "Testing…", variant: "accent" },
-  connected: { label: "Connected", variant: "success" },
-  invalid: { label: "Invalid key", variant: "danger" },
-  failed: { label: "Failed", variant: "warning" },
-  offline: { label: "Offline", variant: "warning" },
-};
-
-const PRICING_BADGE: Record<PricingTier, { label: string; variant: "success" | "warning" | "neutral" }> = {
-  free: { label: "FREE", variant: "success" },
-  paid: { label: "PAID", variant: "warning" },
-  unknown: { label: "UNKNOWN", variant: "neutral" },
-};
-
-function useAIState(): [AIState | null, () => void] {
+function useAIState(): AIState | null {
   const [state, setState] = useState<AIState | null>(null);
-  const refresh = useCallback(() => {
-    void window.electronAPI.ai.getState().then(setState);
-  }, []);
   useEffect(() => {
     let active = true;
     void window.electronAPI.ai.getState().then((s) => active && setState(s));
@@ -67,45 +74,42 @@ function useAIState(): [AIState | null, () => void] {
       unsubscribe();
     };
   }, []);
-  return [state, refresh];
+  return state;
 }
 
-export function AiSection() {
-  const [state] = useAIState();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+type DrawerTarget = { id: string; focus: "connection" | "model" };
 
-  if (!state) {
+export function AiSection() {
+  const state = useAIState();
+  const [drawer, setDrawer] = useState<DrawerTarget | null>(null);
+  const availableRef = useRef<HTMLElement>(null);
+  const organized = useMemo(() => (state ? organizeProviders(state) : null), [state]);
+
+  if (!state || !organized) {
     return (
       <div className="space-y-7">
-        <SectionIntro title="AI" description="Connect AI providers and choose how TypeEase AI writes." />
+        <SectionIntro title="AI" description="Choose the AI provider and model TypeEase AI writes with." />
         <div className="text-small text-fg-subtle">Loading…</div>
       </div>
     );
   }
 
-  const byId = (id: string) => state.statuses.find((s) => s.id === id)!;
-  const active = state.providers.find((p) => p.id === state.activeProvider) ?? state.providers[0];
-  const activeStatus = byId(active.id);
-  const selected = selectedId ? state.providers.find((p) => p.id === selectedId) : null;
+  const open = (id: string, focus: DrawerTarget["focus"] = "connection") => setDrawer({ id, focus });
+  const setDefault = (id: string) => void window.electronAPI.ai.setActive(id);
+  const drawerView = drawer ? viewFor(state, drawer.id) : null;
 
   return (
-    <div className="space-y-7">
-      <SectionIntro title="AI" description="Connect AI providers and choose how TypeEase AI writes." />
-
-      <Card padding="md" className="flex gap-4 border-accent/20 bg-accent-soft/40">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-fg">
-          <ShieldCheck className="size-5" aria-hidden="true" />
-        </span>
-        <div className="min-w-0 space-y-1">
-          <h3 className="text-heading font-semibold text-fg">Your keys and text stay private</h3>
-          <p className="text-small text-fg-muted">
-            API keys are encrypted with Windows and kept in the main process; this screen only ever shows a
-            masked key. Your selected text is sent to the active provider only when you click{" "}
-            <strong className="font-medium text-fg">Improve</strong>. Free models exist but are gated by each
-            provider's rate limits and account — they can still fail with a limit error.
-          </p>
-        </div>
-      </Card>
+    <div className="space-y-8">
+      <div>
+        <SectionIntro title="AI" description="Choose the AI provider and model TypeEase AI writes with." />
+        <p className="-mt-3 flex items-start gap-2 text-small text-fg-subtle">
+          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent-fg" aria-hidden="true" />
+          <span>
+            Keys are encrypted with Windows and stay in the app's background process; this page only shows a
+            masked key. Your text is sent to the default provider only when you click Improve.
+          </span>
+        </p>
+      </div>
 
       {!state.encryptionAvailable && (
         <Card
@@ -118,239 +122,448 @@ export function AiSection() {
         </Card>
       )}
 
-      {/* Section A: default provider summary */}
-      <section className="space-y-2.5">
-        <h3 className="text-small font-semibold text-fg">Default provider</h3>
-        <Card padding="md" className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <ProviderGlyph name={active.name} />
-            <div>
-              <div className="flex items-center gap-2 text-body font-medium text-fg">
-                {active.name}
-                <Badge variant={CONNECTION_BADGE[activeStatus.connection].variant} size="sm" dot>
-                  {CONNECTION_BADGE[activeStatus.connection].label}
-                </Badge>
-              </div>
-              <p className="text-small text-fg-subtle">
-                {activeStatus.selectedModel
-                  ? `Model: ${activeStatus.selectedModel}`
-                  : "No model selected yet"}
-              </p>
-            </div>
-          </div>
-          <Button variant="secondary" size="sm" onClick={() => setSelectedId(active.id)}>
-            Configure
-          </Button>
-        </Card>
-      </section>
-
-      {/* Section B: provider cards */}
-      <section className="space-y-2.5">
-        <h3 className="text-small font-semibold text-fg">Providers</h3>
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {state.providers.map((p) => (
-            <ProviderCard
-              key={p.id}
-              provider={p}
-              status={byId(p.id)}
-              isActive={p.id === state.activeProvider}
-              isSelected={p.id === selectedId}
-              onConfigure={() => setSelectedId(p.id)}
-              onSetActive={() => void window.electronAPI.ai.setActive(p.id)}
+      {/* A: default provider */}
+      <section aria-labelledby="ai-default-heading">
+        <h3 id="ai-default-heading" className="sr-only">
+          Default AI provider
+        </h3>
+        <DefaultProviderCard
+          view={organized.defaultProvider}
+          changeProvider={
+            <ChangeProviderMenu
+              connected={organized.connected}
+              activeId={state.activeProvider}
+              onSelect={setDefault}
+              onConnectAnother={() =>
+                availableRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+              }
             />
-          ))}
-        </div>
+          }
+          onChangeModel={() => open(organized.defaultProvider.provider.id, "model")}
+          onSetUp={() => open(organized.defaultProvider.provider.id)}
+        />
       </section>
 
-      {/* Section C: configuration panel */}
-      {selected && (
-        <ProviderConfigPanel
-          key={selected.id}
-          provider={selected}
-          status={byId(selected.id)}
+      {/* B: connected providers */}
+      <section aria-labelledby="ai-connected-heading">
+        <SectionHeading
+          title="Connected providers"
+          description={
+            organized.connected.length > 0
+              ? "Providers with a saved key. The default one is used for writing."
+              : undefined
+          }
+        />
+        <span id="ai-connected-heading" className="sr-only">
+          Connected providers
+        </span>
+        <ConnectedProviders
+          views={organized.connected}
+          onConfigure={(id) => open(id)}
+          onSetDefault={setDefault}
+        />
+      </section>
+
+      {/* C: available providers */}
+      <section ref={availableRef} aria-labelledby="ai-available-heading" className="scroll-mt-4">
+        <SectionHeading
+          title="Add a provider"
+          description="Bring your own API key. Each provider is billed and rate-limited by its own account."
+        />
+        <span id="ai-available-heading" className="sr-only">
+          Add a provider
+        </span>
+        <AvailableProviders groups={organized.available} onConfigure={(id) => open(id)} />
+      </section>
+
+      {/* D: configuration drawer */}
+      {drawerView && (
+        <ProviderDrawer
+          key={drawerView.provider.id}
+          view={drawerView}
+          focus={drawer!.focus}
           encryptionAvailable={state.encryptionAvailable}
-          onClose={() => setSelectedId(null)}
+          onClose={() => setDrawer(null)}
         />
       )}
     </div>
   );
 }
 
-function ProviderGlyph({ name }: { name: string }) {
-  return (
-    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface-3 text-small font-semibold text-fg-muted">
-      {name.slice(0, 1)}
-    </span>
-  );
+function viewFor(state: AIState, id: string): ProviderView | null {
+  const provider = state.providers.find((p) => p.id === id);
+  const status = state.statuses.find((s) => s.id === id);
+  if (!provider || !status) return null;
+  return {
+    provider,
+    status,
+    name: displayNameOf(provider, status),
+    isDefault: id === state.activeProvider,
+    category:
+      provider.id === "custom" ? "custom" : provider.protocol === "openai-chat" ? "compatible" : "native",
+  };
 }
 
-function ProviderCard({
-  provider,
-  status,
-  isActive,
-  isSelected,
-  onConfigure,
-  onSetActive,
+// ---- Change provider menu ------------------------------------------------------------------------------
+
+function ChangeProviderMenu({
+  connected,
+  activeId,
+  onSelect,
+  onConnectAnother,
 }: {
-  provider: ProviderDescriptor;
-  status: ProviderStatus;
-  isActive: boolean;
-  isSelected: boolean;
-  onConfigure: () => void;
-  onSetActive: () => void;
+  connected: ProviderView[];
+  activeId: string;
+  onSelect: (id: string) => void;
+  onConnectAnother: () => void;
 }) {
-  const badge = CONNECTION_BADGE[status.connection];
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        button.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    root.current?.querySelector<HTMLElement>('[role="menuitemradio"], [role="menuitem"]')?.focus();
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const choose = (action: () => void) => {
+    setOpen(false);
+    action();
+  };
+
   return (
-    <Card
-      padding="md"
-      className={cn("flex flex-col gap-3", isSelected && "border-accent/50", isActive && "bg-accent-soft/20")}
-    >
-      <div className="flex items-start gap-3">
-        <ProviderGlyph name={provider.name} />
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <h4 className="truncate text-small font-semibold text-fg">{provider.name}</h4>
-            {isActive && (
-              <Badge variant="accent" size="sm" className="shrink-0">
-                Default
-              </Badge>
-            )}
-          </div>
-          <p className="mt-0.5 line-clamp-2 text-caption text-fg-subtle">
-            {provider.description}
-            {provider.hasFreeOption ? " · Free models available." : ""}
-          </p>
-        </div>
-        <Badge
-          variant={badge.variant}
-          size="sm"
-          dot
-          className="shrink-0"
-          data-testid={`status-${provider.id}`}
+    <div ref={root} className="relative">
+      <Button
+        ref={button}
+        variant="secondary"
+        size="sm"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <ArrowDownUp aria-hidden="true" />
+        Change provider
+        <ChevronDown className={cn("transition-transform", open && "rotate-180")} aria-hidden="true" />
+      </Button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="Default AI provider"
+          className="absolute right-0 top-full z-30 mt-1.5 w-64 animate-fade-in rounded-lg border border-line-strong bg-surface-3 p-1 shadow-lg"
         >
-          {badge.label}
-        </Badge>
-      </div>
-      <div className="flex items-center gap-1.5">
-        <Button variant="secondary" size="sm" onClick={onConfigure}>
-          Configure
-        </Button>
-        {!isActive && status.configured && (
-          <Button variant="ghost" size="sm" onClick={onSetActive}>
-            Set as default
-          </Button>
-        )}
-      </div>
-    </Card>
+          {connected.length === 0 ? (
+            <p className="px-2.5 py-2 text-small text-fg-muted">No provider is connected yet.</p>
+          ) : (
+            connected.map((view) => (
+              <button
+                key={view.provider.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={view.provider.id === activeId}
+                onClick={() => choose(() => onSelect(view.provider.id))}
+                className={cn(
+                  "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-small",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                  view.provider.id === activeId
+                    ? "bg-accent-soft text-fg"
+                    : "text-fg-muted hover:bg-overlay-strong hover:text-fg",
+                )}
+              >
+                <ProviderGlyph name={view.name} size="sm" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{view.name}</span>
+                  <span className="block truncate font-mono text-caption text-fg-subtle">
+                    {view.status.selectedModel ?? "No model selected"}
+                  </span>
+                </span>
+                {view.provider.id === activeId && (
+                  <Check className="size-4 text-accent-fg" aria-hidden="true" />
+                )}
+              </button>
+            ))
+          )}
+          <div className="my-1 border-t border-line-subtle" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => choose(onConnectAnother)}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-small text-fg-muted hover:bg-overlay-strong hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <Plus className="size-4" aria-hidden="true" />
+            Connect another provider
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
-function ProviderConfigPanel({
-  provider,
-  status,
+// ---- D: configuration drawer ---------------------------------------------------------------------------
+
+function ProviderDrawer({
+  view,
+  focus,
   encryptionAvailable,
   onClose,
 }: {
-  provider: ProviderDescriptor;
-  status: ProviderStatus;
+  view: ProviderView;
+  focus: DrawerTarget["focus"];
   encryptionAvailable: boolean;
   onClose: () => void;
 }) {
+  const { provider, status } = view;
+  const modelSection = useRef<HTMLElement>(null);
+  const modelSearch = useRef<HTMLInputElement>(null);
+  const fields = provider.fields.filter((field) => field !== "modelId" && field !== "workspaceId");
+
+  useEffect(() => {
+    if (focus !== "model") return;
+    const timer = window.setTimeout(() => modelSection.current?.scrollIntoView({ block: "start" }), 50);
+    return () => window.clearTimeout(timer);
+  }, [focus]);
+
   return (
-    <section className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h3 className="text-small font-semibold text-fg">Configure {provider.name}</h3>
-        <div className="flex items-center gap-2">
-          <a
-            href={provider.docsUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1 text-caption text-fg-subtle hover:text-fg"
-          >
-            Get a key <ExternalLink className="size-3" aria-hidden="true" />
-          </a>
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            Close
+    <Drawer
+      open
+      onClose={onClose}
+      width={520}
+      icon={<ProviderGlyph name={view.name} />}
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          {view.name}
+          <ConnectionBadge connection={status.connection} />
+        </span>
+      }
+      description={`${PROTOCOL_LABEL[provider.protocol]} · ${provider.description}`}
+      initialFocus={focus === "model" ? modelSearch : undefined}
+      headerAction={
+        <a
+          href={provider.docsUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-1 flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-label text-fg-muted hover:bg-overlay hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          Get a key <ExternalLink className="size-3" aria-hidden="true" />
+        </a>
+      }
+      footer={
+        <>
+          {view.isDefault ? (
+            <span className="flex items-center gap-1.5 text-small text-fg-muted">
+              <CheckCircle2 className="size-4 text-success" aria-hidden="true" />
+              This is your default provider
+            </span>
+          ) : (
+            <Button
+              size="sm"
+              disabled={!status.configured}
+              title={status.configured ? undefined : "Save an API key first"}
+              onClick={() => void window.electronAPI.ai.setActive(provider.id)}
+            >
+              Make default
+            </Button>
+          )}
+          <span className="flex-1" />
+          <Button variant="secondary" size="sm" onClick={onClose}>
+            Done
           </Button>
-        </div>
+        </>
+      }
+    >
+      <div className="space-y-7">
+        <section aria-labelledby="drawer-connection" className="space-y-4">
+          <h3 id="drawer-connection" className="text-small font-semibold text-fg">
+            Connection
+          </h3>
+          {fields.map((field) => (
+            <ConfigField key={field} provider={provider} field={field} status={status} />
+          ))}
+          <KeyManager
+            provider={provider}
+            status={status}
+            name={view.name}
+            encryptionAvailable={encryptionAvailable}
+          />
+        </section>
+
+        <section ref={modelSection} aria-labelledby="drawer-model" className="scroll-mt-2 space-y-3">
+          <h3 id="drawer-model" className="text-small font-semibold text-fg">
+            Model
+          </h3>
+          <ModelPicker provider={provider} status={status} name={view.name} searchRef={modelSearch} />
+        </section>
       </div>
-
-      <Card padding="none" className="divide-y divide-line-subtle">
-        {provider.fields.length > 0 && (
-          <div className="space-y-3 p-5">
-            {provider.fields.map((field) => (
-              <ConfigField
-                key={field}
-                providerId={provider.id}
-                field={field}
-                value={status.config[field] ?? ""}
-              />
-            ))}
-          </div>
-        )}
-        <KeyManager provider={provider} status={status} encryptionAvailable={encryptionAvailable} />
-      </Card>
-
-      {provider.discovery || provider.fields.includes("modelId") ? (
-        <ModelPicker provider={provider} status={status} />
-      ) : null}
-    </section>
+    </Drawer>
   );
 }
 
-const FIELD_LABEL: Record<string, { label: string; placeholder: string }> = {
-  baseURL: { label: "Base URL", placeholder: "https://api.example.com/v1" },
-  region: { label: "Region", placeholder: "e.g. singapore / beijing" },
+const FIELD_META: Record<ProviderField, { label: string; placeholder: string; hint?: string }> = {
+  baseURL: {
+    label: "Base URL",
+    placeholder: "https://api.example.com/v1",
+    hint: "HTTPS only (http:// is allowed for localhost during development).",
+  },
+  region: { label: "Region", placeholder: "" },
   workspaceId: { label: "Workspace ID", placeholder: "optional" },
-  displayName: { label: "Display name", placeholder: "My provider" },
+  displayName: { label: "Display name", placeholder: "My provider", hint: "Shown in TypeEase AI." },
   modelId: { label: "Model ID", placeholder: "provider/model-name" },
+  headers: {
+    label: "Extra headers (optional)",
+    placeholder: "X-Org-Id: my-team",
+    hint: "One `Name: value` per line, not secret. Put API keys in the API key field — headers are not encrypted.",
+  },
 };
 
-function ConfigField({ providerId, field, value }: { providerId: string; field: string; value: string }) {
+function ConfigField({
+  provider,
+  field,
+  status,
+}: {
+  provider: ProviderDescriptor;
+  field: ProviderField;
+  status: ProviderStatus;
+}) {
   const { toast } = useToast();
+  const value = status.config[field] ?? "";
   const [draft, setDraft] = useState(value);
-  const meta = FIELD_LABEL[field] ?? { label: field, placeholder: "" };
-  const save = async () => {
-    if (draft === value) return;
-    if (field === "modelId") {
-      await window.electronAPI.ai.setModel(providerId, draft.trim());
+  const [error, setError] = useState<string | null>(null);
+  const meta = FIELD_META[field];
+  const inputId = `field-${provider.id}-${field}`;
+
+  useEffect(() => setDraft(value), [value]);
+
+  const save = async (next = draft) => {
+    if (next.trim() === value.trim()) return;
+    const result = await window.electronAPI.ai.setConfig(provider.id, field, next.trim());
+    if (!result.ok) {
+      setError(result.error ?? "Couldn't save.");
       return;
     }
-    const result = await window.electronAPI.ai.setConfig(providerId, field, draft.trim());
-    if (!result.ok && result.error)
-      toast({ variant: "danger", title: "Couldn't save", description: result.error });
+    setError(null);
+    toast({ variant: "success", title: `${meta.label} saved` });
   };
+
+  if (field === "region" && provider.regions) {
+    // Nothing saved yet = the registry's default endpoint, which is the first region.
+    const current =
+      status.config.region ??
+      provider.regions.find((r) => r.baseURL === status.config.baseURL)?.id ??
+      (status.config.baseURL ? "" : provider.regions[0].id);
+    return (
+      <div>
+        <span className="mb-1.5 block text-label font-medium text-fg-muted" id={inputId}>
+          Region
+        </span>
+        <div role="radiogroup" aria-labelledby={inputId} className="flex flex-wrap gap-1.5">
+          {provider.regions.map((region) => (
+            <button
+              key={region.id}
+              type="button"
+              role="radio"
+              aria-checked={current === region.id}
+              onClick={() => void save(region.id)}
+              className={cn(
+                "rounded-md border px-3 py-1.5 text-small transition-colors",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                current === region.id
+                  ? "border-accent/50 bg-accent-soft text-fg"
+                  : "border-line text-fg-muted hover:border-line-strong hover:text-fg",
+              )}
+            >
+              {region.label}
+            </button>
+          ))}
+        </div>
+        <p className="mt-1.5 text-caption text-fg-subtle">
+          Keys only work in the region they were created in. Endpoint:{" "}
+          <span className="font-mono">{status.config.baseURL || "default (International)"}</span>
+        </p>
+        {error && (
+          <p role="alert" className="mt-1 text-small text-danger">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <label className="block">
-      <span className="mb-1 block text-label text-fg-muted">{meta.label}</span>
-      <Input
-        value={draft}
-        placeholder={meta.placeholder}
-        spellCheck={false}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => void save()}
-      />
-    </label>
+    <div>
+      <label htmlFor={inputId} className="mb-1.5 block text-label font-medium text-fg-muted">
+        {meta.label}
+      </label>
+      {field === "headers" ? (
+        <textarea
+          id={inputId}
+          value={draft}
+          rows={3}
+          spellCheck={false}
+          placeholder={meta.placeholder}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setError(null);
+          }}
+          onBlur={() => void save()}
+          className="w-full resize-y rounded-md border border-line bg-surface-2 px-3 py-2 font-mono text-small text-fg placeholder:text-fg-subtle focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+        />
+      ) : (
+        <Input
+          id={inputId}
+          value={draft}
+          placeholder={meta.placeholder}
+          spellCheck={false}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setError(null);
+          }}
+          onBlur={() => void save()}
+        />
+      )}
+      {error ? (
+        <p role="alert" className="mt-1 text-small text-danger">
+          {error}
+        </p>
+      ) : (
+        meta.hint && <p className="mt-1 text-caption text-fg-subtle">{meta.hint}</p>
+      )}
+    </div>
   );
 }
 
 function KeyManager({
   provider,
   status,
+  name,
   encryptionAvailable,
 }: {
   provider: ProviderDescriptor;
   status: ProviderStatus;
+  name: string;
   encryptionAvailable: boolean;
 }) {
   const { toast } = useToast();
   const [editing, setEditing] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"save" | "remove" | "test" | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const showInput = !status.configured || editing;
-  const badge = CONNECTION_BADGE[status.connection];
 
   useEffect(() => {
     if (editing) inputRef.current?.focus();
@@ -379,6 +592,7 @@ function KeyManager({
     setBusy("remove");
     await window.electronAPI.ai.removeKey(provider.id);
     setBusy(null);
+    setConfirmRemove(false);
     toast({ title: "API key removed" });
   };
 
@@ -389,35 +603,35 @@ function KeyManager({
   };
 
   return (
-    <div className="space-y-3 p-5">
+    <div className="rounded-lg border border-line-subtle bg-surface-2/40 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-small font-medium text-fg">
+        <span className="flex items-center gap-2 text-small font-medium text-fg">
           <KeyRound className="size-4 text-fg-subtle" aria-hidden="true" />
           API key
-          {status.configured && !editing && (
-            <span className="font-mono text-label text-fg-subtle" data-testid={`masked-${provider.id}`}>
-              {status.maskedKey}
-            </span>
-          )}
-        </div>
-        <Badge variant={badge.variant} size="sm" dot>
-          {badge.label}
-        </Badge>
+        </span>
+        {status.configured && !editing && (
+          <span
+            className="rounded-md bg-surface-3 px-2 py-0.5 font-mono text-label text-fg-muted"
+            data-testid={`masked-${provider.id}`}
+          >
+            {status.maskedKey}
+          </span>
+        )}
       </div>
 
       {showInput ? (
-        <form onSubmit={(e) => void save(e)} className="space-y-2">
+        <form onSubmit={(e) => void save(e)} className="mt-3 space-y-2">
           <div className="flex flex-wrap gap-2">
             <Input
               ref={inputRef}
               type="password"
               autoComplete="off"
               spellCheck={false}
-              aria-label={`${provider.name} API key`}
+              aria-label={`${name} API key`}
               placeholder={provider.keyHint}
               icon={<Lock />}
               value={value}
-              containerClassName="min-w-[16rem] flex-1"
+              containerClassName="min-w-[14rem] flex-1"
               disabled={!encryptionAvailable || busy !== null}
               onChange={(e) => {
                 setValue(e.target.value);
@@ -451,174 +665,227 @@ function KeyManager({
               {error}
             </p>
           ) : (
-            <p className="text-small text-fg-subtle">
+            <p className="text-caption text-fg-subtle">
               Encrypted before it is stored. It is never shown again.
             </p>
           )}
         </form>
+      ) : confirmRemove ? (
+        <div role="alertdialog" aria-label="Remove API key" className="mt-3 space-y-2">
+          <p className="text-small text-fg-muted">
+            Remove the saved key? TypeEase AI can't use {name} until you add a key again.
+          </p>
+          <div className="flex gap-2">
+            <Button variant="danger" size="sm" onClick={() => void remove()} disabled={busy !== null}>
+              {busy === "remove" ? (
+                <Loader2 className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Trash2 aria-hidden="true" />
+              )}
+              Remove key
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmRemove(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
       ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => void test()} disabled={busy !== null}>
-            {busy === "test" || status.connection === "testing" ? (
-              <Loader2 className="animate-spin" aria-hidden="true" />
-            ) : (
-              <CheckCircle2 aria-hidden="true" />
-            )}
-            Test connection
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => setEditing(true)} disabled={busy !== null}>
-            <KeyRound aria-hidden="true" />
-            Replace key
-          </Button>
-          <Button variant="danger" size="sm" onClick={() => void remove()} disabled={busy !== null}>
-            <Trash2 aria-hidden="true" />
-            Remove
-          </Button>
-          {status.message && (
-            <span
-              className={
-                status.connection === "connected" ? "text-small text-success" : "text-small text-warning"
-              }
+        <>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              onClick={() => void test()}
+              disabled={busy !== null || status.connection === "testing"}
+            >
+              {busy === "test" || status.connection === "testing" ? (
+                <Loader2 className="animate-spin" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 aria-hidden="true" />
+              )}
+              Test connection
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setEditing(true)} disabled={busy !== null}>
+              <KeyRound aria-hidden="true" />
+              Replace key
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmRemove(true)} disabled={busy !== null}>
+              <Trash2 aria-hidden="true" />
+              Remove
+            </Button>
+          </div>
+          {(status.message || status.checkedAt) && (
+            <p
+              role="status"
+              className={cn(
+                "mt-2 text-small",
+                status.connection === "connected"
+                  ? "text-success"
+                  : status.message
+                    ? "text-warning"
+                    : "text-fg-subtle",
+              )}
               data-testid={`message-${provider.id}`}
             >
-              {status.message}
-            </span>
+              {status.message ?? (status.connection === "connected" ? "Connected — the key works." : "")}
+              {status.checkedAt && (
+                <span className="text-fg-subtle">
+                  {" "}
+                  · checked {new Date(status.checkedAt).toLocaleTimeString()}
+                </span>
+              )}
+            </p>
           )}
-        </div>
+        </>
       )}
     </div>
   );
 }
 
-type ModelFilter = "all" | PricingTier;
-
-function ModelPicker({ provider, status }: { provider: ProviderDescriptor; status: ProviderStatus }) {
+function ModelPicker({
+  provider,
+  status,
+  name,
+  searchRef,
+}: {
+  provider: ProviderDescriptor;
+  status: ProviderStatus;
+  name: string;
+  searchRef: React.RefObject<HTMLInputElement>;
+}) {
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
+  const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<ModelFilter>("all");
   const [query, setQuery] = useState("");
+  const [manual, setManual] = useState("");
+  const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(
     (force: boolean) => {
-      void window.electronAPI.ai.listModels(provider.id, force).then(setCatalog);
+      setLoading(true);
+      void window.electronAPI.ai
+        .listModels(provider.id, force)
+        .then(setCatalog)
+        .finally(() => {
+          setLoading(false);
+          setNow(Date.now());
+        });
     },
     [provider.id],
   );
-  useEffect(() => load(false), [load]);
+  // Reload when the key changes (a new key can see different models).
+  useEffect(() => load(false), [load, status.configured]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const models = catalog?.models ?? [];
-  const filtered = models.filter((m) => {
-    if (filter !== "all" && m.pricing !== filter) return false;
-    const q = query.trim().toLowerCase();
-    return !q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q);
-  });
-  const freeCount = models.filter((m) => m.pricing === "free").length;
+  const counts = countByPricing(models);
+  const visible = filterModels(models, { filter, query, selectedId: status.selectedModel });
+  const refreshed = formatRefreshed(catalog?.refreshedAt ?? null, now);
+  const select = (modelId: string) => void window.electronAPI.ai.setModel(provider.id, modelId);
 
   return (
-    <Card padding="md" className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-small font-semibold text-fg">Model</h4>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line-subtle bg-surface-2/40 px-3 py-2">
+        <div className="min-w-0">
+          <p className="text-caption font-medium uppercase tracking-wide text-fg-subtle">Selected model</p>
+          <p className="truncate font-mono text-small text-fg" data-testid="selected-model">
+            {status.selectedModel ?? "None yet"}
+          </p>
+        </div>
         <div className="flex items-center gap-2 text-caption text-fg-subtle">
-          {catalog?.refreshedAt && <span>Updated {new Date(catalog.refreshedAt).toLocaleTimeString()}</span>}
-          <Button variant="ghost" size="sm" onClick={() => load(true)} disabled={catalog?.loading}>
-            {catalog?.loading ? (
+          {refreshed && <span>{refreshed}</span>}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => load(true)}
+            disabled={loading || !status.configured}
+          >
+            {loading ? (
               <Loader2 className="animate-spin" aria-hidden="true" />
             ) : (
               <RefreshCw aria-hidden="true" />
             )}
-            Refresh
+            Refresh models
           </Button>
         </div>
       </div>
 
+      {provider.freeNote && (
+        <p className="flex items-start gap-1.5 text-caption text-fg-subtle">
+          <Info className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            {provider.freeNote} Free models can still fail with a rate-limit error; TypeEase AI never switches
+            you to a paid model.
+          </span>
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
         <Input
+          ref={searchRef}
           icon={<Search />}
           placeholder="Search models"
+          aria-label="Search models"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           containerClassName="h-8 min-w-[12rem] flex-1"
         />
-        <div className="flex gap-1">
-          {(["all", "free", "paid", "unknown"] as ModelFilter[]).map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setFilter(f)}
-              className={cn(
-                "h-7 rounded-md px-2 text-label font-medium capitalize transition-colors",
-                filter === f
-                  ? "bg-accent-soft text-accent-fg"
-                  : "text-fg-muted hover:bg-overlay hover:text-fg",
-              )}
-            >
-              {f === "all" ? `All (${models.length})` : f === "free" ? `Free (${freeCount})` : f}
-            </button>
-          ))}
-        </div>
+        <ModelFilters filter={filter} counts={counts} onChange={setFilter} />
       </div>
 
-      {catalog?.error && <p className="text-caption text-warning">{catalog.error}</p>}
-
-      <div className="max-h-72 space-y-1 overflow-y-auto">
-        {filtered.length === 0 ? (
-          <p className="py-6 text-center text-small text-fg-subtle">
-            {catalog?.loading
-              ? "Loading models…"
-              : "No models. Add a key, then Refresh, or enter a model ID above."}
-          </p>
-        ) : (
-          filtered
-            .slice(0, 200)
-            .map((m) => (
-              <ModelRow
-                key={m.id}
-                model={m}
-                selected={status.selectedModel === m.id}
-                onSelect={() => void window.electronAPI.ai.setModel(provider.id, m.id)}
-              />
-            ))
-        )}
-      </div>
-    </Card>
-  );
-}
-
-function ModelRow({
-  model,
-  selected,
-  onSelect,
-}: {
-  model: ModelMeta;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  const price = PRICING_BADGE[model.pricing];
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      className={cn(
-        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors",
-        selected ? "bg-accent-soft" : "hover:bg-overlay",
+      {catalog?.error && (
+        <p role="status" className="flex items-center gap-1.5 text-caption text-warning">
+          <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+          {catalog.error}
+        </p>
       )}
-    >
-      <span className="flex size-4 shrink-0 items-center justify-center">
-        {selected && <Check className="size-3.5 text-accent-fg" aria-hidden="true" />}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-small text-fg">{model.name}</span>
-        {model.name !== model.id && (
-          <span className="block truncate text-caption text-fg-subtle">{model.id}</span>
+
+      <div className="max-h-80 overflow-y-auto pr-1">
+        <ModelList
+          models={visible}
+          selectedId={status.selectedModel}
+          providerName={name}
+          loading={loading}
+          emptyMessage={
+            !status.configured
+              ? "Save an API key to list this provider's models, or enter a model ID below."
+              : query || filter !== "all"
+                ? "No model matches this search or filter."
+                : "This provider listed no models. Refresh, or enter a model ID below."
+          }
+          onSelect={select}
+        />
+      </div>
+
+      <form
+        className="flex flex-wrap items-center gap-2 border-t border-line-subtle pt-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (manual.trim()) {
+            select(manual.trim());
+            setManual("");
+          }
+        }}
+      >
+        <Input
+          value={manual}
+          placeholder="Or enter a model ID"
+          aria-label="Model ID"
+          spellCheck={false}
+          onChange={(e) => setManual(e.target.value)}
+          containerClassName="h-8 min-w-[12rem] flex-1"
+        />
+        <Button type="submit" variant="secondary" size="sm" disabled={!manual.trim()}>
+          Use this model
+        </Button>
+        {models.length > 0 && filter === "free" && (
+          <Badge variant="neutral" size="sm">
+            Free = reported free by {name}
+          </Badge>
         )}
-      </span>
-      {model.contextLength ? (
-        <span className="shrink-0 text-caption text-fg-subtle">
-          {Math.round(model.contextLength / 1000)}k
-        </span>
-      ) : null}
-      <Badge variant={price.variant} size="sm">
-        {price.label}
-      </Badge>
-    </button>
+      </form>
+    </div>
   );
 }

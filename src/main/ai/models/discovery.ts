@@ -16,6 +16,8 @@ export interface DiscoveryContext {
   apiKey: string;
   fetchFn: FetchLike;
   online?: () => boolean;
+  /** Extra non-secret headers a custom endpoint needs (Stage 8, validated by AIManager). */
+  extraHeaders?: Record<string, string>;
 }
 
 function isTextModel(id: string): boolean {
@@ -129,7 +131,11 @@ export async function discoverModels(def: ProviderDef, ctx: DiscoveryContext): P
   if (!url) return [];
   let response: Response;
   try {
-    response = await ctx.fetchFn(url, { method: "GET", headers: authHeaders(def, ctx.apiKey) });
+    response = await ctx.fetchFn(url, {
+      method: "GET",
+      // Auth last: a custom header can never replace the provider's own authorization header.
+      headers: { ...ctx.extraHeaders, ...authHeaders(def, ctx.apiKey) },
+    });
   } catch (error) {
     throw aiErrorFromStatus(0, String(error), ctx.online?.() ?? true);
   }

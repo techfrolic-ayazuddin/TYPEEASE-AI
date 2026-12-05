@@ -186,6 +186,61 @@ describe("AIService", () => {
     expect(ok.at(-1)).toMatchObject({ type: "done" });
   });
 
+  it("scopes the auth block to the active provider: a 401 on one never blocks another", async () => {
+    // Regression: a 401 under OpenAI must not make an OpenRouter request fail with a stale auth block.
+    const provider = new ScriptedProvider([{ error: new AIError("auth", "bad key") }, { text: RESULT }]);
+    let active = "openai";
+    const { svc } = service(provider, { activeProviderId: () => active });
+
+    // OpenAI fails auth and is blocked: a second OpenAI request is refused without hitting the provider.
+    await expect(collect(svc.generate(request(), new AbortController().signal))).rejects.toMatchObject({
+      kind: "auth",
+    });
+    await expect(collect(svc.generate(request(), new AbortController().signal))).rejects.toMatchObject({
+      kind: "auth",
+    });
+    expect(provider.calls).toHaveLength(1);
+    expect(svc.isAuthBlocked("openai")).toBe(true);
+    expect(svc.isAuthBlocked("openrouter")).toBe(false);
+
+    // Switch the active provider to OpenRouter: it is NOT blocked, so the request is actually sent.
+    active = "openrouter";
+    const ok = await collect(svc.generate(request(), new AbortController().signal));
+    expect(ok.at(-1)).toMatchObject({ type: "done", text: RESULT });
+    expect(provider.calls).toHaveLength(2);
+  });
+
+  it("clearAuthBlock(providerId) lifts only that provider's block", async () => {
+    // Always 401s, so both providers end up blocked.
+    const provider = new ScriptedProvider([{ error: new AIError("auth", "bad key") }]);
+    let active = "openrouter";
+    const { svc } = service(provider, { activeProviderId: () => active });
+    await expect(collect(svc.generate(request(), new AbortController().signal))).rejects.toMatchObject({
+      kind: "auth",
+    });
+    active = "openai";
+    await expect(collect(svc.generate(request(), new AbortController().signal))).rejects.toMatchObject({
+      kind: "auth",
+    });
+    // Two providers blocked; clearing one leaves the other blocked.
+    svc.clearAuthBlock("openrouter");
+    expect(svc.isAuthBlocked("openrouter")).toBe(false);
+    expect(svc.isAuthBlocked("openai")).toBe(true);
+  });
+
+  it("resumes requests for a provider once its auth block is cleared (e.g. key re-saved)", async () => {
+    // First call 401s, second call succeeds (e.g. after the user re-saved a valid key and manually retried).
+    const provider = new ScriptedProvider([{ error: new AIError("auth", "bad key") }, { text: RESULT }]);
+    const { svc } = service(provider, { activeProviderId: () => "openrouter" });
+    await expect(collect(svc.generate(request(), new AbortController().signal))).rejects.toMatchObject({
+      kind: "auth",
+    });
+    svc.clearAuthBlock("openrouter"); // simulate the key-changed hook after a re-save
+    const ok = await collect(svc.generate(request(), new AbortController().signal));
+    expect(ok.at(-1)).toMatchObject({ type: "done" });
+    expect(svc.isAuthBlocked("openrouter")).toBe(false);
+  });
+
   it("script guard: one retry with stronger instructions, then success", async () => {
     const provider = new ScriptedProvider([{ text: "मुझे कल ऑफिस आने में थोड़ी देर हो सकती है।" }, { text: RESULT }]);
     const { svc } = service(provider);
@@ -301,5 +356,103 @@ describe("API key storage", () => {
     const next = applySettingsUpdate(DEFAULT_SETTINGS, { path: "ai.modelTier", value: "quality" });
     expect(next.ai.modelTier).toBe("quality");
     expect(JSON.stringify(next)).not.toContain(KEY);
+  });
+});
+
+describe("AIService.generateAlternatives (Stage 8 More variations)", () => {
+  const ALTS = [
+    { id: "variation-1", label: "Alternative 1", text: "Mujhe kal office aane mein thodi der ho sakti hai." },
+    {
+      id: "variation-2",
+      label: "Alternative 2",
+      text: "Kal office aane mein mujhe thoda late ho sakta hai.",
+    },
+  ];
+  const DEVANAGARI = [
+    { id: "variation-1", label: "Alternative 1", text: "मुझे कल ऑफिस आने में थोड़ी देर हो सकती है।" },
+    { id: "variation-2", label: "Alternative 2", text: "कल ऑफिस आने में मुझे देर हो सकती है।" },
+  ];
+
+  /** A provider whose generateAlternatives plays one scripted step per call. */
+  function altProvider(steps: Array<{ items: typeof ALTS } | { error: unknown } | { hang: true }>) {
+    const calls: GenerateRequest[] = [];
+    const provider: AIProvider = {
+      id: "openai-compatible",
+      supportsVariations: true,
+      // eslint-disable-next-line require-yield
+      async *generate() {
+        throw new Error("not used");
+      },
+      async generateAlternatives(req, _count, signal) {
+        const step = steps[Math.min(calls.length, steps.length - 1)];
+        calls.push(req);
+        if ("error" in step) throw step.error;
+        if ("hang" in step) {
+          await new Promise<void>((_, reject) =>
+            signal.addEventListener("abort", () => reject(new GenerationCancelledError())),
+          );
+        }
+        return "items" in step ? step.items : [];
+      },
+    };
+    return { provider, calls };
+  }
+
+  it("returns validated alternatives from the active provider and logs no text", async () => {
+    const { provider } = altProvider([{ items: ALTS }]);
+    const { svc, logger } = service(provider, { activeProviderId: () => "openrouter" });
+    const result = await svc.generateAlternatives(request(), 2, new AbortController().signal);
+    expect(result.map((a) => a.warning)).toEqual([null, null]);
+    const log = logger.lines.join("\n");
+    expect(log).toContain('"provider":"openrouter"');
+    expect(log).not.toContain(SECRET_TEXT);
+    for (const alt of ALTS) expect(log).not.toContain(alt.text);
+  });
+
+  it("script guard: one strict retry, then a per-alternative warning", async () => {
+    const { provider, calls } = altProvider([{ items: DEVANAGARI }]);
+    const { svc } = service(provider);
+    const result = await svc.generateAlternatives(request(), 2, new AbortController().signal);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].strictLanguage).toBe(true);
+    expect(result.every((a) => a.warning === LANGUAGE_WARNING)).toBe(true);
+  });
+
+  it("a 401 blocks only that provider's alternatives (per-provider auth block)", async () => {
+    const { provider, calls } = altProvider([{ error: new AIError("auth", "bad") }, { items: ALTS }]);
+    let active = "openrouter";
+    const { svc } = service(provider, { activeProviderId: () => active });
+    await expect(svc.generateAlternatives(request(), 2, new AbortController().signal)).rejects.toMatchObject({
+      kind: "auth",
+    });
+    await expect(svc.generateAlternatives(request(), 2, new AbortController().signal)).rejects.toMatchObject({
+      kind: "auth",
+    });
+    expect(calls).toHaveLength(1); // blocked without a request
+    active = "google";
+    expect(await svc.generateAlternatives(request(), 2, new AbortController().signal)).toHaveLength(2);
+  });
+
+  it("times out and honours cancellation", async () => {
+    vi.useFakeTimers();
+    const { provider } = altProvider([{ hang: true }]);
+    const { svc } = service(provider, { timeoutMs: 1000 });
+    const pending = svc.generateAlternatives(request(), 2, new AbortController().signal);
+    const assertion = expect(pending).rejects.toMatchObject({ kind: "timeout" });
+    await vi.advanceTimersByTimeAsync(2 * 1000 + 50); // one transient retry for timeouts
+    await assertion;
+
+    const controller = new AbortController();
+    const cancelled = svc.generateAlternatives(request(), 2, controller.signal);
+    controller.abort();
+    await expect(cancelled).rejects.toBeInstanceOf(GenerationCancelledError);
+  });
+
+  it("refuses providers without alternatives support", async () => {
+    const { svc } = service(new ScriptedProvider([{ text: RESULT }]));
+    expect(svc.supportsAlternatives).toBe(false);
+    await expect(svc.generateAlternatives(request(), 2, new AbortController().signal)).rejects.toMatchObject({
+      kind: "bad-request",
+    });
   });
 });

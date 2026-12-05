@@ -13,13 +13,15 @@ import {
   type Language,
   type WritingMode,
 } from "../../../shared/ai/types";
-import type { GenerateRequest } from "../types";
-import { SYSTEM_PROMPT, SYSTEM_PROMPT_TEXT } from "./system";
+import { AIError } from "../errors";
+import type { Alternative, GenerateRequest } from "../types";
+import { SYSTEM_PROMPT, SYSTEM_PROMPT_TEXT, systemPromptAlternatives } from "./system";
 import { IMPROVE_PROMPT } from "./improve";
 import { GRAMMAR_PROMPT } from "./grammar";
 import { PROFESSIONAL_PROMPT } from "./professional";
 import { FRIENDLY_PROMPT } from "./friendly";
 import { preserveLanguagePrompt, translatePrompt } from "./translate";
+import { VARIATION_PROMPTS } from "./variations";
 
 export const MODE_PROMPTS: Record<WritingMode, string> = {
   improve: IMPROVE_PROMPT,
@@ -27,6 +29,13 @@ export const MODE_PROMPTS: Record<WritingMode, string> = {
   professional: PROFESSIONAL_PROMPT,
   friendly: FRIENDLY_PROMPT,
 };
+
+export { VARIATION_PROMPTS };
+
+/** The style instruction: a selected variation replaces the writing mode's instruction (Stage 8). */
+export function styleInstruction(request: Pick<GenerateRequest, "mode" | "variation">): string {
+  return request.variation ? VARIATION_PROMPTS[request.variation] : MODE_PROMPTS[request.mode];
+}
 
 const OPEN_TAG = "<selected_text>";
 const CLOSE_TAG = "</selected_text>";
@@ -99,7 +108,7 @@ function userInput(text: string): string {
 
 export function buildPrompt(request: GenerateRequest): BuiltPrompt {
   const { languageRules, target, translating } = languageAndTarget(request);
-  const instructions = [SYSTEM_PROMPT, MODE_PROMPTS[request.mode], languageRules].join("\n\n");
+  const instructions = [SYSTEM_PROMPT, styleInstruction(request), languageRules].join("\n\n");
   return { instructions, input: userInput(request.text), target, translating };
 }
 
@@ -110,7 +119,7 @@ export function buildMessages(request: GenerateRequest): {
   translating: boolean;
 } {
   const { languageRules, target, translating } = languageAndTarget(request);
-  const system = [SYSTEM_PROMPT_TEXT, MODE_PROMPTS[request.mode], languageRules].join("\n\n");
+  const system = [SYSTEM_PROMPT_TEXT, styleInstruction(request), languageRules].join("\n\n");
   return {
     messages: [
       { role: "system", content: system },
@@ -119,6 +128,97 @@ export function buildMessages(request: GenerateRequest): {
     target,
     translating,
   };
+}
+
+// ---- Stage 8: "More variations" (several alternatives in one request) ------------------------------
+
+/** How many alternatives "More variations" asks for. */
+export const ALTERNATIVES_COUNT = 2;
+
+/**
+ * JSON schema for the alternatives answer (OpenAI Structured Outputs: strict, every property required, no
+ * extras). Gemini and Anthropic get the same shape in their native schema dialects.
+ */
+export const ALTERNATIVES_SCHEMA = {
+  type: "object",
+  properties: {
+    variations: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { text: { type: "string" } },
+        required: ["text"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["variations"],
+  additionalProperties: false,
+} as const;
+
+export interface BuiltAlternativesPrompt {
+  system: string;
+  user: string;
+  target: Language;
+  translating: boolean;
+}
+
+/** System + user content for an alternatives request (same mode/variation and language rules as a normal one). */
+export function buildAlternativesPrompt(
+  request: GenerateRequest,
+  count = ALTERNATIVES_COUNT,
+): BuiltAlternativesPrompt {
+  const { languageRules, target, translating } = languageAndTarget(request);
+  const system = [systemPromptAlternatives(count), styleInstruction(request), languageRules].join("\n\n");
+  return { system, user: userInput(request.text), target, translating };
+}
+
+const AlternativesAnswerSchema = z.object({
+  variations: z.array(z.object({ text: z.string() })).min(1),
+});
+
+/** Pull the first JSON object out of a model reply (tolerates a code fence or a sentence around it). */
+function extractJsonObject(raw: string): unknown {
+  let text = raw.trim();
+  if (FENCE_OPEN.test(text)) text = text.replace(FENCE_OPEN, "").replace(FENCE_CLOSE, "").trim();
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new AIError("bad-response", "No JSON object in the answer");
+  try {
+    return JSON.parse(text.slice(start, end + 1));
+  } catch {
+    throw new AIError("bad-response", "Malformed JSON in the answer");
+  }
+}
+
+const normalizeForCompare = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * Validate an alternatives answer (a JSON string, or an already-parsed object from a native structured
+ * response) and normalize it to `{ id, label, text }`. Anything malformed, empty or duplicated is rejected
+ * with AIError("bad-response") so the popup never shows broken data.
+ */
+export function parseAlternatives(raw: unknown, input: string, count = ALTERNATIVES_COUNT): Alternative[] {
+  const value = typeof raw === "string" ? extractJsonObject(raw) : raw;
+  const parsed = AlternativesAnswerSchema.safeParse(value);
+  if (!parsed.success) throw new AIError("bad-response", "The alternatives did not match the expected shape");
+
+  const texts: string[] = [];
+  for (const item of parsed.data.variations) {
+    const text = stripCommentary(item.text, input).trim();
+    if (!text || text.length > 40_000) continue;
+    if (texts.some((existing) => normalizeForCompare(existing) === normalizeForCompare(text))) continue;
+    texts.push(text);
+    if (texts.length === count) break;
+  }
+  if (texts.length < count) {
+    throw new AIError("bad-response", `Expected ${count} distinct alternatives, got ${texts.length}`);
+  }
+  return texts.map((text, index) => ({
+    id: `variation-${index + 1}`,
+    label: `Alternative ${index + 1}`,
+    text,
+  }));
 }
 
 const COMMENTARY =

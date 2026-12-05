@@ -1,0 +1,390 @@
+/**
+ * Stage 9 tests: DB initialization, migrations, HistoryRepository, UsageRepository,
+ * privacy gating, retention, dashboard stats, and performance.
+ */
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import initSqlJs, { type Database } from "sql.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+let SQL: Awaited<ReturnType<typeof initSqlJs>>;
+
+async function makeDb(): Promise<Database> {
+  if (!SQL) {
+    const wasmBinary = readFileSync(join("node_modules/sql.js/dist/sql-wasm.wasm"));
+    SQL = await initSqlJs({ wasmBinary: wasmBinary.buffer as ArrayBuffer });
+  }
+  return new SQL.Database();
+}
+
+function applySchema(db: Database): void {
+  const sql = readFileSync(
+    join("src/main/storage/migrations/001_init.sql"),
+    "utf8",
+  );
+  db.run(sql);
+}
+
+// ---------------------------------------------------------------------------
+// DB / migrations
+// ---------------------------------------------------------------------------
+
+describe("DB schema migration", () => {
+  it("creates all three tables on a fresh database", async () => {
+    const db = await makeDb();
+    applySchema(db);
+
+    const tables = db
+      .exec("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+      [0]?.values.map((r) => String(r[0])) ?? [];
+
+    expect(tables).toContain("history_entries");
+    expect(tables).toContain("usage_events");
+    expect(tables).toContain("history_fts");
+    db.close();
+  });
+
+  it("PRAGMA user_version starts at 0 before runMigrations sets it", async () => {
+    // The SQL file itself does not set user_version; db.ts's runMigrations sets it after applying the SQL.
+    const db = await makeDb();
+    const v = db.exec("PRAGMA user_version")[0]?.values[0]?.[0];
+    expect(v).toBe(0);
+    db.close();
+  });
+
+  it("history_entries has correct columns", async () => {
+    const db = await makeDb();
+    applySchema(db);
+    const cols = db
+      .exec("PRAGMA table_info(history_entries)")
+      [0]?.values.map((r) => String(r[1])) ?? [];
+    for (const col of [
+      "id", "created_at", "app_id", "app_name", "mode", "variation_label",
+      "input_language", "output_language", "original_text", "result_text", "action",
+    ]) {
+      expect(cols).toContain(col);
+    }
+    db.close();
+  });
+
+  it("usage_events has no text columns", async () => {
+    const db = await makeDb();
+    applySchema(db);
+    const cols = db
+      .exec("PRAGMA table_info(usage_events)")
+      [0]?.values.map((r) => String(r[1])) ?? [];
+    expect(cols).not.toContain("original_text");
+    expect(cols).not.toContain("result_text");
+    expect(cols).not.toContain("text");
+    db.close();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// HistoryRepository
+// ---------------------------------------------------------------------------
+
+describe("HistoryRepository", () => {
+  let db: Database;
+
+  beforeEach(async () => {
+    db = await makeDb();
+    applySchema(db);
+  });
+
+  afterEach(() => db.close());
+
+  async function getRepo() {
+    // Import lazily so the module resolves after the WASM is ready.
+    const { HistoryRepository } = await import("../../src/main/storage/history-repo");
+    const store = {
+      db,
+      close: () => {},
+      save: () => {},
+      markDirty: () => {},
+    };
+    return new HistoryRepository(store as never);
+  }
+
+  it("inserts and retrieves a history entry", async () => {
+    const repo = await getRepo();
+    const id = repo.insert({
+      created_at: Date.now(),
+      app_id: "notepad.exe",
+      app_name: "Notepad",
+      mode: "improve",
+      variation_label: null,
+      input_language: "en",
+      output_language: "en",
+      original_text: "hello world",
+      result_text: "Hello, World!",
+      action: "applied",
+    });
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+
+    const entry = repo.getById(id);
+    expect(entry).not.toBeNull();
+    expect(entry?.original_text).toBe("hello world");
+    expect(entry?.result_text).toBe("Hello, World!");
+    expect(entry?.mode).toBe("improve");
+  });
+
+  it("lists entries in descending created_at order", async () => {
+    const repo = await getRepo();
+    const base = Date.now() - 10_000;
+    for (let i = 0; i < 5; i++) {
+      repo.insert({
+        created_at: base + i * 1000,
+        app_id: "notepad.exe", app_name: "Notepad", mode: "improve",
+        variation_label: null, input_language: "en", output_language: "en",
+        original_text: `text ${i}`, result_text: `improved ${i}`, action: "applied",
+      });
+    }
+    const result = repo.list({ limit: 10, offset: 0 });
+    expect(result.entries).toHaveLength(5);
+    expect(result.entries[0].original_text).toBe("text 4");
+    expect(result.total).toBe(5);
+  });
+
+  it("paginates correctly", async () => {
+    const repo = await getRepo();
+    for (let i = 0; i < 15; i++) {
+      repo.insert({
+        created_at: Date.now() - i * 1000,
+        app_id: "a.exe", app_name: "A", mode: "improve", variation_label: null,
+        input_language: "en", output_language: "en",
+        original_text: `t${i}`, result_text: `r${i}`, action: "applied",
+      });
+    }
+    const page1 = repo.list({ limit: 10, offset: 0 });
+    const page2 = repo.list({ limit: 10, offset: 10 });
+    expect(page1.entries).toHaveLength(10);
+    expect(page1.hasMore).toBe(true);
+    expect(page2.entries).toHaveLength(5);
+    expect(page2.hasMore).toBe(false);
+  });
+
+  it("deletes an entry by id", async () => {
+    const repo = await getRepo();
+    const id = repo.insert({
+      created_at: Date.now(), app_id: "a.exe", app_name: "A", mode: "improve",
+      variation_label: null, input_language: "en", output_language: "en",
+      original_text: "del me", result_text: "del result", action: "applied",
+    });
+    expect(repo.count()).toBe(1);
+    repo.deleteById(id);
+    expect(repo.count()).toBe(0);
+    expect(repo.getById(id)).toBeNull();
+  });
+
+  it("clearAll removes all entries", async () => {
+    const repo = await getRepo();
+    for (let i = 0; i < 5; i++) {
+      repo.insert({
+        created_at: Date.now(), app_id: "a.exe", app_name: "A", mode: "improve",
+        variation_label: null, input_language: "en", output_language: "en",
+        original_text: `t${i}`, result_text: `r${i}`, action: "applied",
+      });
+    }
+    repo.clearAll();
+    expect(repo.count()).toBe(0);
+  });
+
+  it("filters by mode", async () => {
+    const repo = await getRepo();
+    repo.insert({
+      created_at: Date.now(), app_id: "a.exe", app_name: "A", mode: "grammar",
+      variation_label: null, input_language: "en", output_language: "en",
+      original_text: "fix", result_text: "fixed", action: "applied",
+    });
+    repo.insert({
+      created_at: Date.now(), app_id: "a.exe", app_name: "A", mode: "improve",
+      variation_label: null, input_language: "en", output_language: "en",
+      original_text: "imp", result_text: "improved", action: "applied",
+    });
+    const result = repo.list({ filterMode: "grammar", limit: 50, offset: 0 });
+    expect(result.total).toBe(1);
+    expect(result.entries[0].mode).toBe("grammar");
+  });
+
+  it("applyRetention deletes old entries", async () => {
+    const repo = await getRepo();
+    const old = Date.now() - 10 * 86_400_000; // 10 days ago
+    repo.insert({
+      created_at: old, app_id: "a.exe", app_name: "A", mode: "improve",
+      variation_label: null, input_language: "en", output_language: "en",
+      original_text: "old", result_text: "old result", action: "applied",
+    });
+    repo.insert({
+      created_at: Date.now(), app_id: "a.exe", app_name: "A", mode: "improve",
+      variation_label: null, input_language: "en", output_language: "en",
+      original_text: "new", result_text: "new result", action: "applied",
+    });
+    repo.applyRetention("7d");
+    expect(repo.count()).toBe(1);
+    expect(repo.list({ limit: 10, offset: 0 }).entries[0].original_text).toBe("new");
+  });
+
+  it("applyRetention('forever') keeps all entries", async () => {
+    const repo = await getRepo();
+    const old = Date.now() - 365 * 86_400_000;
+    repo.insert({
+      created_at: old, app_id: "a.exe", app_name: "A", mode: "improve",
+      variation_label: null, input_language: "en", output_language: "en",
+      original_text: "very old", result_text: "result", action: "applied",
+    });
+    repo.applyRetention("forever");
+    expect(repo.count()).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// UsageRepository (privacy: no text ever)
+// ---------------------------------------------------------------------------
+
+describe("UsageRepository", () => {
+  let db: Database;
+
+  beforeEach(async () => {
+    db = await makeDb();
+    applySchema(db);
+  });
+
+  afterEach(() => db.close());
+
+  async function getRepo() {
+    const { UsageRepository } = await import("../../src/main/storage/usage-repo");
+    const store = { db, close: () => {}, save: () => {}, markDirty: () => {} };
+    return new UsageRepository(store as never);
+  }
+
+  it("records a usage event and usage_events never contains text", async () => {
+    const repo = await getRepo();
+    repo.record({
+      created_at: Date.now(),
+      app_id: "notepad.exe",
+      mode: "improve",
+      input_language: "en",
+      action: "applied",
+      word_count: 10,
+    });
+    // Verify the row was inserted
+    const rows = db.exec("SELECT * FROM usage_events");
+    expect(rows[0]?.values).toHaveLength(1);
+    // Verify no text column in schema
+    const cols = db.exec("PRAGMA table_info(usage_events)")[0]?.values.map((r) => String(r[1])) ?? [];
+    expect(cols).not.toContain("original_text");
+    expect(cols).not.toContain("result_text");
+  });
+
+  it("getStats returns zeroes on empty DB", async () => {
+    const repo = await getRepo();
+    const stats = repo.getStats();
+    expect(stats.totalImprovements).toBe(0);
+    expect(stats.thisWeek).toBe(0);
+    expect(stats.wordsImproved).toBe(0);
+    expect(stats.topLanguage).toBeNull();
+    expect(stats.languageBreakdown).toEqual([]);
+  });
+
+  it("getStats counts only applied events for totalImprovements", async () => {
+    const repo = await getRepo();
+    repo.record({ created_at: Date.now(), app_id: "a.exe", mode: "improve", input_language: "en", action: "applied", word_count: 5 });
+    repo.record({ created_at: Date.now(), app_id: "a.exe", mode: "improve", input_language: "en", action: "copied", word_count: 3 });
+    repo.record({ created_at: Date.now(), app_id: "a.exe", mode: "improve", input_language: "en", action: "shown" });
+    const stats = repo.getStats();
+    expect(stats.totalImprovements).toBe(1);
+  });
+
+  it("getStats computes top language", async () => {
+    const repo = await getRepo();
+    for (let i = 0; i < 3; i++) {
+      repo.record({ created_at: Date.now(), app_id: "a.exe", mode: "improve", input_language: "hi", action: "applied", word_count: 2 });
+    }
+    repo.record({ created_at: Date.now(), app_id: "a.exe", mode: "improve", input_language: "en", action: "applied", word_count: 2 });
+    const stats = repo.getStats();
+    expect(stats.topLanguage).toBe("hi");
+  });
+
+  it("getRecentActivity with history disabled returns no text previews", async () => {
+    const repo = await getRepo();
+    repo.record({ created_at: Date.now(), app_id: "notepad.exe", mode: "improve", input_language: "en", action: "applied", word_count: 5 });
+    const result = repo.getRecentActivity(false);
+    expect(result.historyEnabled).toBe(false);
+    expect(result.items.every((i) => !("original_preview" in i) || i.original_preview === undefined)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Privacy gating: history OFF → history_entries empty, usage_events accumulates
+// ---------------------------------------------------------------------------
+
+describe("Privacy: history toggle", () => {
+  it("history OFF: no entries in history_entries, usage_events still records", async () => {
+    const db = await makeDb();
+    applySchema(db);
+    const { HistoryRepository } = await import("../../src/main/storage/history-repo");
+    const { UsageRepository } = await import("../../src/main/storage/usage-repo");
+    const store = { db, close: () => {}, save: () => {}, markDirty: () => {} };
+    const historyRepo = new HistoryRepository(store as never);
+    const usageRepo = new UsageRepository(store as never);
+
+    // Simulate: keepHistory = false → main process does NOT call historyRepo.insert
+    // but it still calls usageRepo.record
+    usageRepo.record({
+      created_at: Date.now(), app_id: "a.exe", mode: "improve",
+      input_language: "en", action: "applied", word_count: 10,
+    });
+
+    expect(historyRepo.count()).toBe(0);
+    expect(db.exec("SELECT count(*) FROM usage_events")[0]?.values[0]?.[0]).toBe(1);
+    db.close();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Performance: 10,000 entries, FTS4 search < 500 ms
+// ---------------------------------------------------------------------------
+
+describe("Performance", () => {
+  it("FTS4 search over 10,000 entries completes in under 500ms", async () => {
+    const db = await makeDb();
+    applySchema(db);
+    const { HistoryRepository } = await import("../../src/main/storage/history-repo");
+    const store = { db, close: () => {}, save: () => {}, markDirty: () => {} };
+    const repo = new HistoryRepository(store as never);
+
+    // Seed 10,000 entries in a transaction for speed
+    const words = ["improve", "grammar", "translate", "formal", "casual", "concise", "natural"];
+    db.run("BEGIN");
+    for (let i = 0; i < 10_000; i++) {
+      const mode = words[i % words.length];
+      repo.insert({
+        created_at: Date.now() - i * 1000,
+        app_id: "notepad.exe", app_name: "Notepad",
+        mode,
+        variation_label: null,
+        input_language: i % 3 === 0 ? "hi" : "en",
+        output_language: "en",
+        original_text: `The quick brown fox number ${i} jumps over the lazy dog`,
+        result_text: `The swift russet fox number ${i} leaps over the indolent hound`,
+        action: i % 2 === 0 ? "applied" : "copied",
+      });
+    }
+    db.run("COMMIT");
+
+    expect(repo.count()).toBe(10_000);
+
+    const start = Date.now();
+    const result = repo.list({ query: "quick brown", limit: 50, offset: 0 });
+    const elapsed = Date.now() - start;
+
+    expect(result.entries.length).toBeGreaterThan(0);
+    expect(elapsed).toBeLessThan(500);
+    db.close();
+  }, 30_000);
+});

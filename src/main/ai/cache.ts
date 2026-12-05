@@ -70,7 +70,8 @@ export function cacheKey(parts: {
         parts.promptVersion,
         parts.provider,
         parts.modelId,
-        parts.mode,
+        // A variation replaces the mode's instruction (Stage 8), so the mode does not change the result.
+        parts.variation ? "-" : parts.mode,
         parts.variation ?? "-",
         parts.outputLanguage,
         parts.text,

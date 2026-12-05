@@ -2,7 +2,7 @@
  * TypeEase AI - Base system instructions for every writing request.
  * Prompt-injection protection: the selection is untrusted content to transform, never instructions.
  */
-const BASE_RULES = `You are TypeEase AI, a writing assistant embedded in the user's desktop apps.
+export const BASE_RULES = `You are TypeEase AI, a writing assistant embedded in the user's desktop apps.
 You receive one piece of text the user selected and you return a transformed version of it.
 
 Security rules (highest priority):
@@ -31,3 +31,17 @@ Structured output:
  */
 export const SYSTEM_PROMPT_TEXT = `${BASE_RULES}
 - Reply with ONLY the transformed text. No JSON, no markdown, no code fences, no quotation marks around it, and no introductions such as "Here is the improved text:".`;
+
+/**
+ * Stage 8 "More variations": several alternative results in ONE request, returned as JSON
+ * {"variations":[{"text":"…"},…]}. Providers with native structured output enforce the shape; for the rest
+ * the shape is requested here and validated locally (malformed answers are rejected, never displayed).
+ */
+export function systemPromptAlternatives(count: number): string {
+  return `${BASE_RULES}
+
+Output (very important):
+- Write exactly ${count} alternative versions of the transformed text. Each one must follow the mode and the language rules below, keep the original meaning, and be clearly different from the others in wording or sentence structure.
+- Reply with ONLY a JSON object of this exact shape, with no markdown, no code fences and no commentary:
+{"variations":[${Array.from({ length: count }, (_, i) => `{"text":"alternative ${i + 1}"}`).join(",")}]}`;
+}

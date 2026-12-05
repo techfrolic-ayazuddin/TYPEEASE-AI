@@ -27,6 +27,9 @@ import { electronSecretPersistence } from "./storage/secret-persistence";
 import { warmUpDetector } from "./language/detector";
 import { IpcChannels } from "../shared/types/channels";
 import type { Settings } from "../shared/settings/settings";
+import { initDb, closeDb } from "./storage/db";
+import { HistoryRepository } from "./storage/history-repo";
+import { UsageRepository } from "./storage/usage-repo";
 
 const APP_ID = "com.typeease.ai";
 const KNOWN_APPS_LIMIT = 40;
@@ -55,10 +58,27 @@ if (!initializeSingleInstance()) {
   let helper: HelperSupervisor | null = null;
   let helperStopped = false;
 
+  // Stage 9: shared DB handles (null until async init completes).
+  let historyRepo: HistoryRepository | null = null;
+  let usageRepo: UsageRepository | null = null;
+
   app.whenReady().then(() => {
     logStartupInfo();
     const settings = initializeSettings();
     applyLoginItem(settings);
+
+    // Stage 9: initialize SQLite database asynchronously; app continues if DB fails (graceful degradation).
+    void initDb(app.getPath("userData"))
+      .then((db) => {
+        historyRepo = new HistoryRepository(db);
+        usageRepo = new UsageRepository(db);
+        // Apply retention on startup.
+        historyRepo.applyRetention(getSettings().privacy.historyRetention);
+        logger.info("Database ready");
+      })
+      .catch((err: unknown) => {
+        logger.warn("Database init failed — history and analytics disabled", { error: String(err) });
+      });
 
     // No application menu: removes default reload/devtools accelerators from production.
     Menu.setApplicationMenu(null);
@@ -127,13 +147,15 @@ if (!initializeSingleInstance()) {
     const mockProvider = new MockAIProvider(DEFAULT_TIMING, !app.isPackaged);
     const aiService = new AIService({
       provider: () => (useMock ? mockProvider : aiManager.provider()),
+      activeProviderId: () => (useMock ? "mock" : aiManager.activeId),
       modelId: () => (useMock ? "mock" : aiManager.modelId()),
       logger,
       online: () => net.isOnline(),
       onAuthFailed: () => aiManager.markAuthFailed(),
       onSuccess: () => aiManager.markConnected(),
     });
-    aiManager.on("key-changed", () => aiService.clearAuthBlock());
+    // A key change or a successful connection test lifts the auth block for THAT provider only.
+    aiManager.on("key-changed", (id) => aiService.clearAuthBlock(id));
     warmUpDetector();
     logger.info("AI manager", {
       activeProvider: aiManager.activeId,
@@ -152,6 +174,10 @@ if (!initializeSingleInstance()) {
       displays: physicalDisplays,
       cursorPhysical,
       reduceMotion: () => getSettings().appearance.reduceMotion,
+      activeRoute: () =>
+        useMock
+          ? { providerId: "mock", providerName: "the test provider", modelId: "mock" }
+          : aiManager.activeRoute(),
       copyText: (text) =>
         supervisor.copyText(text).catch((error: unknown) => {
           logger.warn("Popup copy failed", { error: String(error) });
@@ -165,6 +191,42 @@ if (!initializeSingleInstance()) {
       },
       setTimer: (callback, ms) => setTimeout(callback, ms),
       clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
+      // Stage 9: record history and usage events on successful Copy/Apply.
+      recordAction: (params) => {
+        const keepHistory = getSettings().privacy.keepHistory;
+        if (keepHistory && historyRepo) {
+          historyRepo.insert({
+            created_at: Date.now(),
+            app_id: params.appId,
+            app_name: params.appName,
+            mode: params.mode,
+            variation_label: params.variationLabel,
+            input_language: params.inputLanguage,
+            output_language: params.outputLanguage,
+            original_text: params.original,
+            result_text: params.result,
+            action: params.action,
+          });
+        }
+        usageRepo?.record({
+          created_at: Date.now(),
+          app_id: params.appId,
+          mode: params.mode,
+          input_language: params.inputLanguage,
+          action: params.action,
+          word_count: params.wordCount,
+        });
+      },
+      recordShown: (params) => {
+        usageRepo?.record({
+          created_at: Date.now(),
+          app_id: params.appId,
+          mode: params.mode,
+          input_language: params.inputLanguage,
+          action: "shown",
+          word_count: params.wordCount,
+        });
+      },
     });
 
     coordinator = new SelectionCoordinator({
@@ -186,6 +248,8 @@ if (!initializeSingleInstance()) {
       policy,
       reconfigureHelper,
       ai: aiManager,
+      getHistoryRepo: () => historyRepo,
+      getUsageRepo: () => usageRepo,
     });
     initializeTray({
       getStatus: () => detection.status,
@@ -235,6 +299,8 @@ if (!initializeSingleInstance()) {
       void helper.stop().finally(() => app.quit());
       return;
     }
+    // Stage 9: flush the database to disk before quitting.
+    closeDb();
     logShutdown();
     destroyTray();
   });

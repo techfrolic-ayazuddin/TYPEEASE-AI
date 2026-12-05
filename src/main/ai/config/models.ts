@@ -45,8 +45,8 @@ export const MODELS: Record<ModelTier, ModelConfig> = {
 
 export const DEFAULT_MODEL_TIER: ModelTier = "fast";
 
-/** Changing prompts invalidates cached results. */
-export const PROMPT_VERSION = 1;
+/** Changing prompts invalidates cached results. 2 = Stage 8 variation instructions. */
+export const PROMPT_VERSION = 2;
 
 /** Rough token estimate: ~4 Latin characters per token; other scripts ~1.5 characters per token. */
 export function estimateTokens(text: string): number {
@@ -67,4 +67,14 @@ export function estimateTokens(text: string): number {
 export function maxOutputTokens(text: string, cap: number, translatingToNonLatin = false): number {
   const factor = translatingToNonLatin ? 3 : 2;
   return Math.min(cap, Math.max(256, estimateTokens(text) * factor + 200));
+}
+
+/** Output budget for `count` alternatives in one JSON answer: one result's budget × count, same cap. */
+export function alternativesOutputTokens(
+  text: string,
+  cap: number,
+  count: number,
+  translatingToNonLatin = false,
+): number {
+  return Math.min(cap, maxOutputTokens(text, cap, translatingToNonLatin) * count + 64);
 }

@@ -13,6 +13,8 @@ const STAGE_NAMES: Record<number, string> = {
   5: "Real AI engine",
   6: "Apply (text replacement)",
   7: "Multi-provider AI",
+  8: "Variations & comparison",
+  9: "History & analytics",
 };
 
 export function AboutSection() {
@@ -45,7 +47,7 @@ export function AboutSection() {
             <Skeleton className="h-6 w-24 rounded-full" />
           )}
           <span className="text-label text-fg-subtle">
-            Stage {info?.stage ?? 7} · {STAGE_NAMES[info?.stage ?? 7] ?? "In development"}
+            Stage {info?.stage ?? 8} · {STAGE_NAMES[info?.stage ?? 8] ?? "In development"}
           </span>
         </div>
       </Card>

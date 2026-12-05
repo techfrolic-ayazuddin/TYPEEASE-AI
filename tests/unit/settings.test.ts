@@ -24,7 +24,7 @@ describe("settings defaults", () => {
         knownApps: [],
       },
       ai: { modelTier: "fast", activeProvider: "openai", models: {}, config: {} },
-      privacy: { keepHistory: true },
+      privacy: { keepHistory: true, historyRetention: "forever" },
     });
   });
 

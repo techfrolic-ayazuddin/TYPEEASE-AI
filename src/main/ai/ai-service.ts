@@ -15,9 +15,17 @@ import { checkScript } from "../language/script-guard";
 import { cacheKey, LruCache, type CachedResult } from "./cache";
 import { PROMPT_VERSION } from "./config/models";
 import { AIError, isCancellation, mapError, RequestTimeoutError } from "./errors";
-import { GenerationCancelledError, type AIProvider, type GenerateEvent, type GenerateRequest } from "./types";
+import {
+  GenerationCancelledError,
+  type AIProvider,
+  type Alternative,
+  type GenerateEvent,
+  type GenerateRequest,
+} from "./types";
 
 export const REQUEST_TIMEOUT_MS = 20_000;
+/** "More variations" returns several results in one (non-streamed) answer, so it gets a longer budget. */
+export const ALTERNATIVES_TIMEOUT_MS = 30_000;
 export const RETRY_BACKOFF_MS = 700;
 export const MAX_TRANSIENT_RETRIES = 1;
 
@@ -30,6 +38,12 @@ export interface AILogger {
 export interface AIServiceOptions {
   /** The provider to use right now (it can change when settings change). */
   provider: () => AIProvider;
+  /**
+   * The id of the active provider (e.g. "openrouter", "openai"), used to scope the auth block, the cache
+   * key and diagnostics. Several providers share one adapter (OpenAICompatibleProvider.id is a constant),
+   * so the adapter's own id is not enough to tell them apart. Defaults to the adapter id when omitted.
+   */
+  activeProviderId?: () => string;
   /** The model identifier for cache keys and logs ("mock" for the mock provider). */
   modelId: () => string;
   logger: AILogger;
@@ -62,7 +76,8 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export class AIService implements AIProvider {
-  private authBlocked = false;
+  /** Provider ids that returned 401 and are blocked until their key changes or a request succeeds. */
+  private readonly authBlocked = new Set<string>();
   private readonly cache: LruCache<CachedResult>;
 
   constructor(private readonly options: AIServiceOptions) {
@@ -77,13 +92,18 @@ export class AIService implements AIProvider {
     return this.options.provider().supportsVariations;
   }
 
-  get isAuthBlocked(): boolean {
-    return this.authBlocked;
+  /** True when the given provider (or any, if none given) is auth-blocked. */
+  isAuthBlocked(providerId?: string): boolean {
+    return providerId ? this.authBlocked.has(providerId) : this.authBlocked.size > 0;
   }
 
-  /** The API key changed or a connection test succeeded: allow requests again. */
-  clearAuthBlock(): void {
-    this.authBlocked = false;
+  /**
+   * Lift the auth block. With a provider id, only that provider is unblocked (a 401 on one provider must
+   * never keep another one blocked). With no id, every provider is unblocked.
+   */
+  clearAuthBlock(providerId?: string): void {
+    if (providerId) this.authBlocked.delete(providerId);
+    else this.authBlocked.clear();
   }
 
   clearCache(): void {
@@ -93,11 +113,15 @@ export class AIService implements AIProvider {
   async *generate(request: GenerateRequest, signal: AbortSignal): AsyncIterable<GenerateEvent> {
     if (signal.aborted) throw new GenerationCancelledError();
     const provider = this.options.provider();
+    const activeId = this.options.activeProviderId?.() ?? provider.id;
     const now = this.options.now ?? Date.now;
     const started = now();
     const target = resolveOutputLanguage(request.outputLanguage, request.inputLanguage);
     const meta: LogMeta = {
-      provider: provider.id,
+      // The active provider (e.g. "openrouter") plus the adapter that serves it (e.g. "openai-compatible").
+      // Safe diagnostics only: no key, no authorization header, no selected or generated text.
+      provider: activeId,
+      adapter: provider.id,
       model: this.options.modelId(),
       mode: request.mode,
       variation: request.variation,
@@ -106,15 +130,20 @@ export class AIService implements AIProvider {
       target,
       length: request.text.length,
     };
+    this.options.logger.info("AI request routing", {
+      provider: activeId,
+      adapter: provider.id,
+      model: this.options.modelId(),
+    });
 
-    if (this.authBlocked && provider.id !== "mock") {
+    if (this.authBlocked.has(activeId) && provider.id !== "mock") {
       this.options.logger.warn("AI request blocked until the API key is fixed", meta);
       throw new AIError("auth", "API key invalid (blocked)");
     }
 
     const key = cacheKey({
       promptVersion: PROMPT_VERSION,
-      provider: provider.id,
+      provider: activeId,
       modelId: this.options.modelId(),
       mode: request.mode,
       variation: request.variation,
@@ -172,7 +201,7 @@ export class AIService implements AIProvider {
           continue;
         }
         if (mapped.kind === "auth") {
-          this.authBlocked = true;
+          this.authBlocked.add(activeId);
           this.options.onAuthFailed?.();
         }
         this.options.logger.warn("AI request failed", {
@@ -217,6 +246,7 @@ export class AIService implements AIProvider {
           script: result.script ?? request.inputScript,
         });
       }
+      this.authBlocked.delete(activeId); // A successful request lifts any stale block for this provider.
       this.options.onSuccess?.();
       this.options.logger.info("AI request", {
         ...meta,
@@ -232,6 +262,150 @@ export class AIService implements AIProvider {
       });
       yield { ...result, warning };
       return;
+    }
+  }
+
+  /** Whether the active provider can produce "More variations" in one request. */
+  get supportsAlternatives(): boolean {
+    return typeof this.options.provider().generateAlternatives === "function";
+  }
+
+  /**
+   * Stage 8 "More variations": `count` alternatives from the ACTIVE provider in one request, with the same
+   * safety net as generate(): per-provider auth block, timeout, cancellation, one retry for temporary
+   * failures, and the script guard (one strict retry, then a per-alternative warning). Not cached here: the
+   * popup keeps results in its per-session cache. Logs never contain text.
+   */
+  async generateAlternatives(
+    request: GenerateRequest,
+    count: number,
+    signal: AbortSignal,
+  ): Promise<Alternative[]> {
+    if (signal.aborted) throw new GenerationCancelledError();
+    const provider = this.options.provider();
+    const activeId = this.options.activeProviderId?.() ?? provider.id;
+    const now = this.options.now ?? Date.now;
+    const started = now();
+    const target = resolveOutputLanguage(request.outputLanguage, request.inputLanguage);
+    const meta: LogMeta = {
+      provider: activeId,
+      adapter: provider.id,
+      model: this.options.modelId(),
+      mode: request.mode,
+      variation: request.variation,
+      target,
+      length: request.text.length,
+      count,
+    };
+    const generateAlternatives = provider.generateAlternatives?.bind(provider);
+    if (!generateAlternatives) throw new AIError("bad-request", "This provider cannot generate alternatives");
+    if (this.authBlocked.has(activeId) && provider.id !== "mock") {
+      this.options.logger.warn("AI alternatives blocked until the API key is fixed", meta);
+      throw new AIError("auth", "API key invalid (blocked)");
+    }
+
+    let strict = false;
+    let transientRetries = 0;
+    for (let attempts = 1; ; attempts++) {
+      let alternatives: Alternative[];
+      try {
+        alternatives = await this.withTimeout(
+          (inner) => generateAlternatives({ ...request, strictLanguage: strict }, count, inner),
+          signal,
+          this.options.timeoutMs ?? ALTERNATIVES_TIMEOUT_MS,
+        );
+      } catch (error) {
+        if (signal.aborted || (isCancellation(error) && !(error instanceof RequestTimeoutError))) {
+          throw new GenerationCancelledError();
+        }
+        const mapped = mapError(error, { online: this.options.online?.() ?? true });
+        if (mapped.transient && transientRetries < MAX_TRANSIENT_RETRIES) {
+          transientRetries++;
+          this.options.logger.warn("AI alternatives retrying", {
+            ...meta,
+            error: mapped.kind,
+            attempt: attempts,
+          });
+          await sleep((this.options.backoffMs ?? RETRY_BACKOFF_MS) * 2 ** (transientRetries - 1), signal);
+          continue;
+        }
+        if (mapped.kind === "auth") {
+          this.authBlocked.add(activeId);
+          this.options.onAuthFailed?.();
+        }
+        this.options.logger.warn("AI alternatives failed", {
+          ...meta,
+          result: "error",
+          error: mapped.kind,
+          status: mapped.options.status ?? null,
+          code: mapped.options.code ?? null,
+          attempts,
+          latencyMs: now() - started,
+        });
+        throw mapped;
+      }
+
+      const guards = alternatives.map((alternative) =>
+        checkScript({
+          input: request.text,
+          inputLanguage: request.inputLanguage,
+          inputScript: request.inputScript,
+          target,
+          explicitTarget: request.outputLanguage !== "same",
+          output: alternative.text,
+        }),
+      );
+      if (guards.some((guard) => !guard.ok) && !strict) {
+        strict = true;
+        this.options.logger.warn(
+          "Script guard: retrying alternatives with stronger language instructions",
+          meta,
+        );
+        continue;
+      }
+
+      this.authBlocked.delete(activeId);
+      this.options.onSuccess?.();
+      const warned = guards.filter((guard) => !guard.ok).length;
+      this.options.logger.info("AI alternatives", {
+        ...meta,
+        result: warned ? "language-warning" : "ok",
+        attempts,
+        latencyMs: now() - started,
+        outputLengths: alternatives.map((alternative) => alternative.text.length).join(","),
+      });
+      return alternatives.map((alternative, index) => ({
+        ...alternative,
+        warning: guards[index].ok ? null : LANGUAGE_WARNING,
+      }));
+    }
+  }
+
+  /** Run `task` with a timeout, linked to the caller's signal (timeouts surface as RequestTimeoutError). */
+  private async withTimeout<T>(
+    task: (signal: AbortSignal) => Promise<T>,
+    outer: AbortSignal,
+    timeoutMs: number,
+  ): Promise<T> {
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    outer.addEventListener("abort", onAbort, { once: true });
+    if (outer.aborted) controller.abort();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    try {
+      const result = await task(controller.signal);
+      if (timedOut) throw new RequestTimeoutError();
+      return result;
+    } catch (error) {
+      if (timedOut && !outer.aborted) throw new RequestTimeoutError();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      outer.removeEventListener("abort", onAbort);
     }
   }
 

@@ -104,7 +104,6 @@ export function positionPopup(input: PlacementInput): Placement {
   const px = (dip: number) => Math.round(dip * s);
 
   const cardW = px(input.card.width);
-  const cardH = px(input.card.height);
   const gap = px(input.gap ?? 8);
   const margin = px(input.margin ?? 8);
   const ins = {
@@ -113,6 +112,11 @@ export function positionPopup(input: PlacementInput): Placement {
     bottom: px(insetsDip.bottom),
     left: px(insetsDip.left),
   };
+  // Never taller than the work area (minus margins/insets): the popup must stay fully on screen.
+  const cardH = Math.min(
+    px(input.card.height),
+    wa.height - Math.max(margin, ins.top) - Math.max(margin, ins.bottom),
+  );
 
   const top = sel ? sel.y : anchor.y;
   const bottom = sel ? sel.y + sel.height : anchor.y;
@@ -158,6 +162,18 @@ export function positionPopup(input: PlacementInput): Placement {
 }
 
 /**
+ * The tallest card (DIP) that fits inside a display's work area with the window insets and margins. The popup
+ * renderer never grows its card beyond this, so a short work area cannot clip the footer.
+ */
+export function maxCardHeightDip(display: DisplayInfo, insets: Insets = NO_INSETS, marginDip = 8): number {
+  const usable =
+    display.workArea.height / display.scaleFactor -
+    Math.max(marginDip, insets.top) -
+    Math.max(marginDip, insets.bottom);
+  return Math.max(0, Math.floor(usable));
+}
+
+/**
  * Resize keeping the edge next to the selection fixed: below → top stays, above → bottom stays.
  * Re-clamps into the work area. Used when the content height changes (no jumping) and after a user drag
  * (`keepTop`).
@@ -171,7 +187,6 @@ export function resizeCard(
 ): Placement {
   const s = current.scaleFactor;
   const px = (dip: number) => Math.round(dip * s);
-  const h = px(newCardHeightDip);
   const ins = {
     top: px(insets.top),
     right: px(insets.right),
@@ -180,6 +195,10 @@ export function resizeCard(
   };
   const margin = px(options.margin ?? 8);
   const wa = display.workArea;
+  const h = Math.min(
+    px(newCardHeightDip),
+    wa.height - Math.max(margin, ins.top) - Math.max(margin, ins.bottom),
+  );
   const anchoredBottom = current.placement === "above" && !options.keepTop;
   let y = anchoredBottom ? current.card.y + current.card.height - h : current.card.y;
   y = clamp(y, wa.y + Math.max(margin, ins.top), wa.y + wa.height - Math.max(margin, ins.bottom) - h);

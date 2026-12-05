@@ -5,10 +5,10 @@
  * is why the language selector is a custom listbox instead of a native <select> (a native dropdown
  * would need focus), and tooltips are custom (a native title tooltip on a disabled button never shows).
  */
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Info, RotateCcw, Settings2, TextSelect, TriangleAlert, X } from "lucide-react";
 import { cn } from "../../shared/ui/cn";
-import { diffWords } from "../../shared/popup/diff";
+import { diffStats, diffWords } from "../../shared/popup/diff";
 import { OUTPUT_LANGUAGES, type OutputLanguage } from "../../shared/ai/types";
 import { primaryButton, secondaryButton } from "./styles";
 
@@ -54,19 +54,33 @@ export function Tooltip({
   );
 }
 
-/** Output-language selector: a non-focusing listbox that opens upwards from the footer. */
+/**
+ * Output-language selector: a non-focusing listbox that opens upwards from the footer (a native <select>
+ * would need keyboard focus, which the popup never takes). Frequently used choices come first; every other
+ * language follows alphabetically with its own name, in a compact scrollable list.
+ */
 export function LanguageSelect({
   value,
   disabled,
   onChange,
+  maxListHeight = 168,
 }: {
   value: OutputLanguage;
   disabled: boolean;
   onChange: (value: OutputLanguage) => void;
+  /** The list must fit inside the card above the footer. */
+  maxListHeight?: number;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const current = OUTPUT_LANGUAGES.find((l) => l.id === value) ?? OUTPUT_LANGUAGES[0];
+
+  // Opening scrolls the selected language into view (it may be far down the alphabetical list).
+  useLayoutEffect(() => {
+    if (!open) return;
+    list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -106,55 +120,188 @@ export function LanguageSelect({
       </button>
       {open && (
         <ul
+          ref={list}
           role="listbox"
           aria-label="Output language"
-          className="absolute bottom-full left-0 z-20 mb-1.5 max-h-[128px] w-44 animate-fade-in overflow-y-auto rounded-lg border border-line-strong bg-surface-3 p-1 shadow-lg"
+          style={{ maxHeight: Math.max(96, maxListHeight) }}
+          className="absolute bottom-full left-0 z-20 mb-1.5 w-56 animate-fade-in overflow-y-auto rounded-lg border border-line-strong bg-surface-3 p-1 shadow-lg"
         >
-          {OUTPUT_LANGUAGES.map((option, index) => (
-            <li
-              key={option.id}
-              role="option"
-              aria-selected={option.id === value}
-              onClick={() => {
-                setOpen(false);
-                if (option.id !== value) onChange(option.id);
-              }}
-              className={cn(
-                "flex h-7 shrink-0 items-center justify-between rounded-md px-2 text-label text-fg-muted",
-                index === 4 && "mt-1 border-t border-line-subtle pt-1",
-                "hover:bg-overlay-strong hover:text-fg",
-                option.id === value && "text-fg",
-              )}
-            >
-              {option.label}
-              {option.id === value && <Check className="size-3.5 text-accent-fg" aria-hidden="true" />}
-            </li>
-          ))}
+          {OUTPUT_LANGUAGES.map((option, index) => {
+            const selected = option.id === value;
+            const firstOfGroup = index === 0 || OUTPUT_LANGUAGES[index - 1].group !== option.group;
+            return (
+              <li key={option.id} role="presentation">
+                {firstOfGroup && (
+                  <div
+                    role="presentation"
+                    className={cn(
+                      "px-2 pb-0.5 pt-1 text-caption font-medium uppercase tracking-wide text-fg-subtle",
+                      index > 0 && "mt-1 border-t border-line-subtle pt-1.5",
+                    )}
+                  >
+                    {option.group === "frequent" ? "Frequently used" : "More languages"}
+                  </div>
+                )}
+                <div
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => {
+                    setOpen(false);
+                    if (!selected) onChange(option.id);
+                  }}
+                  className={cn(
+                    "flex h-7 items-center gap-2 rounded-md px-2 text-label text-fg-muted",
+                    "hover:bg-overlay-strong hover:text-fg",
+                    selected && "bg-accent-soft text-accent-fg hover:bg-accent-soft hover:text-accent-fg",
+                  )}
+                >
+                  <span className="flex-1 truncate">{option.label}</span>
+                  {option.native && (
+                    <span
+                      lang={option.id}
+                      dir="auto"
+                      className={cn("shrink-0 text-caption", selected ? "text-accent-fg" : "text-fg-subtle")}
+                    >
+                      {option.native}
+                    </span>
+                  )}
+                  <span className="flex size-3.5 shrink-0 items-center justify-center">
+                    {selected && <Check className="size-3.5" aria-hidden="true" />}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
   );
 }
 
-/** Word diff between the selection and the result: added words green, removed words red + struck through. */
+/**
+ * Word diff between the ORIGINAL selection and the shown result: added words on a subtle green background,
+ * removed words red and struck through, unchanged words plain. Hindi/CJK/RTL aware (see shared/popup/diff).
+ */
 export function DiffView({ original, output }: { original: string; output: string }) {
   const parts = useMemo(() => diffWords(original, output), [original, output]);
+  const stats = useMemo(() => diffStats(parts), [parts]);
   return (
     <>
-      {parts.map((part, index) =>
-        part.type === "same" ? (
-          <span key={index}>{part.text}</span>
-        ) : part.type === "added" ? (
-          <ins key={index} className="diff-added no-underline" aria-label={`added: ${part.text}`}>
-            {part.text}
-          </ins>
-        ) : (
-          <del key={index} className="diff-removed" aria-label={`removed: ${part.text}`}>
-            {part.text}
-          </del>
-        ),
-      )}
+      <span className="sr-only">
+        {stats.added === 0 && stats.removed === 0
+          ? "No changes."
+          : `${stats.removed} words removed, ${stats.added} words added.`}
+      </span>
+      {parts.map((part, index) => {
+        if (part.type === "same") return <span key={index}>{part.text}</span>;
+        // Highlight only the words; surrounding whitespace stays plain so boxes do not run into each other.
+        const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*)$/u.exec(part.text) ?? ["", "", part.text, ""];
+        if (part.type === "added") {
+          return (
+            <span key={index}>
+              {lead}
+              <ins className="diff-added no-underline" aria-label={`added: ${core}`}>
+                {core}
+              </ins>
+              {trail}
+            </span>
+          );
+        }
+        const previous = parts[index - 1]?.text ?? "";
+        const touchesPrevious = previous !== "" && !/\s$/u.test(previous) && /^[\p{L}\p{N}]/u.test(core);
+        return (
+          <span key={index}>
+            {touchesPrevious && " "}
+            {lead}
+            <del className="diff-removed" aria-label={`removed: ${core}`}>
+              {core}
+            </del>
+            {trail}
+            {/* A replacement follows: keep the struck words and the new words apart. */}
+            {parts[index + 1]?.type === "added" && !trail && " "}
+          </span>
+        );
+      })}
     </>
+  );
+}
+
+/** Two-way switch between the result text and the comparison with the original. */
+export function ViewToggle({
+  showChanges,
+  disabled,
+  onToggle,
+}: {
+  showChanges: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  const option = (active: boolean, label: string) => (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={active}
+      disabled={disabled}
+      onClick={() => !active && onToggle()}
+      className={cn(
+        "h-5 rounded px-1.5 text-caption font-medium transition-colors duration-150",
+        "disabled:pointer-events-none disabled:opacity-45",
+        active ? "bg-surface-3 text-fg shadow-sm" : "text-fg-muted hover:text-fg",
+      )}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Result view"
+      className="flex shrink-0 gap-0.5 rounded-md bg-surface-1 p-0.5"
+    >
+      {option(!showChanges, "Improved text")}
+      {option(showChanges, "Show changes")}
+    </div>
+  );
+}
+
+/** A variation chip: accent-soft when selected, a subtle shimmer while its result is being generated. */
+export function VariationChip({
+  label,
+  selected,
+  loading,
+  disabled,
+  onClick,
+  accessibleLabel,
+  icon,
+}: {
+  label: string;
+  selected: boolean;
+  loading: boolean;
+  disabled: boolean;
+  onClick: () => void;
+  accessibleLabel: string;
+  icon?: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      aria-busy={loading || undefined}
+      aria-label={`${accessibleLabel}${selected ? ", selected" : ""}${loading ? ", generating" : ""}`}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "relative flex h-6 shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded-full border px-2 text-caption font-medium",
+        "transition-colors duration-150 disabled:pointer-events-none disabled:opacity-50",
+        selected
+          ? "border-accent/50 bg-accent-soft text-accent-fg"
+          : "border-line text-fg-muted hover:border-line-strong hover:text-fg",
+        loading && "chip-loading",
+      )}
+    >
+      {icon}
+      {label}
+    </button>
   );
 }
 

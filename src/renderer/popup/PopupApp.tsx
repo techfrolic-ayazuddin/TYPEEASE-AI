@@ -1,13 +1,17 @@
 /**
- * TypeEase AI - Floating assistant popup (Stage 4, mock AI).
+ * TypeEase AI - Floating assistant popup (Stage 4; variations, comparison and language list since Stage 8).
  *
  * A pure view of PopupState (owned by main). Every interaction is sent to main as a validated action.
  * The window never takes focus, so the user's selection and caret in the other app stay intact.
  *
  * Geometry: the window is the card plus transparent insets for the shadow (POPUP_INSETS). The card's
- * height follows its content (180–380 px) with a 160 ms ease: when it grows, main enlarges the window
- * first; when it shrinks, the card animates first and the window follows. When the popup sits above the
- * selection the card is pinned to the window's bottom, so the edge next to the selection never moves.
+ * height follows its content (180–420 px, and never more than the display's work area allows) with a
+ * 160 ms ease: when it grows, main enlarges the window first; when it shrinks, the card animates first and
+ * the window follows. When the popup sits above the selection the card is pinned to the window's bottom,
+ * so the edge next to the selection never moves. The result area is the only part that shrinks (and
+ * scrolls) when the content would exceed the maximum, so the variation list and footer always stay visible.
+ * While a new result is generated the result area keeps its previous height, so switching chips does not
+ * make the popup jump.
  */
 import {
   type PointerEvent as ReactPointerEvent,
@@ -21,12 +25,11 @@ import {
   Check,
   Copy,
   CornerDownLeft,
-  Ellipsis,
-  GitCompareArrows,
   Info,
   Loader2,
   Pin,
   PinOff,
+  Sparkles,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -44,12 +47,41 @@ import {
   type PopupState,
 } from "../../shared/popup/types";
 import { LANGUAGE_LABEL, resolveOutputLanguage, VARIATIONS, WRITING_MODES } from "../../shared/ai/types";
-import { AI_ERROR_COPY } from "../../shared/ai/errors";
-import { DiffView, LanguageSelect, MessagePanel, Note, Skeleton, Tooltip } from "./parts";
+import { resolveAiErrorCopy } from "../../shared/ai/errors";
+import {
+  DiffView,
+  LanguageSelect,
+  MessagePanel,
+  Note,
+  Skeleton,
+  Tooltip,
+  VariationChip,
+  ViewToggle,
+} from "./parts";
 import { primaryButton, secondaryButton } from "./styles";
 
 const send = (action: PopupAction) => window.typeEasePopup.send(action);
 const HEIGHT_MS = 160;
+/** Footer height + gap: the language list must fit inside the card above it. */
+const FOOTER_SPACE = 52;
+
+/** What the result area shows, in words ("Concise · English"). */
+const RESULT_LABEL: Record<string, string> = {
+  improve: "Improved",
+  grammar: "Grammar fixed",
+  professional: "Professional",
+  friendly: "Friendly",
+  simple: "Simple",
+  polite: "Polite",
+  concise: "Concise",
+  natural: "Natural",
+};
+
+function resultLabel(state: PopupState): string {
+  const alternative = state.alternatives.find((a) => a.id === state.selectedAlternative);
+  const style = alternative ? alternative.label : RESULT_LABEL[state.variation ?? state.mode];
+  return state.outputLanguage === "same" ? style : `${style} · ${LANGUAGE_LABEL[state.outputLanguage]}`;
+}
 
 const BUSY_VERB: Record<string, string> = {
   improve: "Improving",
@@ -88,7 +120,8 @@ export function PopupApp() {
 
 function Card({ state }: { state: PopupState }) {
   const contentRef = useRef<HTMLDivElement>(null);
-  const height = useCardHeight(contentRef, state.reduceMotion);
+  const maxHeight = Math.max(POPUP_MIN_HEIGHT, Math.min(POPUP_MAX_HEIGHT, state.maxCardHeight));
+  const height = useCardHeight(contentRef, state.reduceMotion, maxHeight);
   const drag = useHeaderDrag();
 
   const busy = state.phase === "loading" || state.phase === "streaming";
@@ -117,7 +150,11 @@ function Card({ state }: { state: PopupState }) {
         ...(state.placement === "above" ? { bottom: POPUP_INSETS.bottom } : { top: POPUP_INSETS.top }),
       }}
     >
-      <div ref={contentRef} className="flex shrink-0 flex-col" style={{ minHeight: POPUP_MIN_HEIGHT - 2 }}>
+      <div
+        ref={contentRef}
+        className="flex shrink-0 flex-col overflow-hidden"
+        style={{ minHeight: POPUP_MIN_HEIGHT - 2, maxHeight: maxHeight - 2 }}
+      >
         {/* Header (32 px): drag handle, brand, language badge, pin, close. */}
         <header
           className="flex h-8 shrink-0 items-center gap-2 pl-3 pr-1.5"
@@ -210,6 +247,22 @@ function Card({ state }: { state: PopupState }) {
               </div>
             )}
 
+            {/* Result header: what is shown + Improved text / Show changes. */}
+            <div className="flex h-7 shrink-0 items-center gap-2 pl-4 pr-3">
+              <span
+                className="min-w-0 truncate text-caption font-medium text-fg-subtle"
+                data-testid="result-label"
+              >
+                {resultLabel(state)}
+              </span>
+              <span className="flex-1" />
+              <ViewToggle
+                showChanges={state.showChanges}
+                disabled={state.phase !== "result"}
+                onToggle={() => send({ type: "toggle-changes" })}
+              />
+            </div>
+
             <ResultArea state={state} busyLabel={busyLabel} />
 
             {state.note && state.phase !== "loading" && (
@@ -249,75 +302,74 @@ function Card({ state }: { state: PopupState }) {
               </div>
             )}
 
-            {/* Variations + Show changes */}
-            <div className="flex shrink-0 items-center gap-1 px-3 pb-2 pt-1">
-              <Tooltip
-                label={
-                  state.variationsAvailable
-                    ? "Writing variations (sample)"
-                    : "Variations arrive in a later update"
-                }
-              >
-                <span className="flex items-center gap-1">
-                  {VARIATIONS.map((variation) => {
-                    const active = state.variation === variation.id;
-                    return (
-                      <button
-                        key={variation.id}
-                        type="button"
-                        aria-pressed={active}
-                        disabled={!editable || !state.variationsAvailable}
-                        onClick={() =>
-                          send({ type: "set-variation", variation: active ? null : variation.id })
-                        }
-                        className={cn(
-                          "h-6 shrink-0 whitespace-nowrap rounded-full border px-2 text-caption font-medium transition-colors duration-150",
-                          "disabled:pointer-events-none disabled:opacity-50",
-                          active
-                            ? "border-accent/50 bg-accent-soft text-accent-fg"
-                            : "border-line text-fg-muted hover:border-line-strong hover:text-fg",
-                        )}
-                      >
-                        {variation.label}
-                      </button>
-                    );
-                  })}
-                </span>
-              </Tooltip>
-              <Tooltip label="More variations arrive in a later update">
-                <button
-                  type="button"
-                  aria-label="More variations (not available yet)"
-                  disabled
-                  className="flex size-6 items-center justify-center rounded-full border border-line text-fg-subtle opacity-60"
-                >
-                  <Ellipsis className="size-3.5" aria-hidden="true" />
-                </button>
-              </Tooltip>
-              <span className="flex-1" />
-              <button
-                type="button"
-                aria-pressed={state.showChanges}
-                disabled={state.phase !== "result"}
-                onClick={() => send({ type: "toggle-changes" })}
-                className={cn(
-                  "flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-caption font-medium transition-colors duration-150",
-                  "disabled:pointer-events-none disabled:opacity-45",
-                  state.showChanges
-                    ? "bg-accent-soft text-accent-fg"
-                    : "text-fg-muted hover:bg-overlay hover:text-fg",
-                )}
-              >
-                <GitCompareArrows className="size-3.5" aria-hidden="true" />
-                Show changes
-              </button>
+            {/* Variation list: six style chips, then "More variations" (or its two alternatives). */}
+            <div
+              role="group"
+              aria-label="Variations"
+              className="flex shrink-0 flex-wrap items-center gap-1 px-3 pb-2 pt-1"
+              data-testid="variation-list"
+            >
+              {VARIATIONS.map((variation) => {
+                const selected = state.variation === variation.id && state.selectedAlternative === null;
+                return (
+                  <VariationChip
+                    key={variation.id}
+                    label={variation.label}
+                    accessibleLabel={`${variation.label} variation`}
+                    selected={selected}
+                    loading={selected && busy}
+                    disabled={!editable || !state.variationsAvailable}
+                    onClick={() => send({ type: "set-variation", variation: selected ? null : variation.id })}
+                  />
+                );
+              })}
+              {state.alternatives.map((alternative) => {
+                const selected = state.selectedAlternative === alternative.id;
+                return (
+                  <VariationChip
+                    key={alternative.id}
+                    label={alternative.label}
+                    accessibleLabel={alternative.label}
+                    icon={<Sparkles className="size-3" aria-hidden="true" />}
+                    selected={selected}
+                    loading={false}
+                    disabled={!editable}
+                    onClick={() => send({ type: "select-alternative", id: selected ? null : alternative.id })}
+                  />
+                );
+              })}
+              {state.alternativesStatus !== "ready" && (
+                <Tooltip label="Two more alternatives in one request">
+                  <VariationChip
+                    label="More"
+                    accessibleLabel="More variations"
+                    icon={<Sparkles className="size-3" aria-hidden="true" />}
+                    selected={false}
+                    loading={state.alternativesStatus === "loading"}
+                    disabled={
+                      !editable || !state.variationsAvailable || state.alternativesStatus === "loading"
+                    }
+                    onClick={() => send({ type: "more-variations" })}
+                  />
+                </Tooltip>
+              )}
             </div>
+            {state.alternativesError && (
+              <div
+                role="alert"
+                className="mx-3 mb-1.5 flex shrink-0 items-start gap-1.5 rounded-md bg-warning/10 px-2 py-1 text-caption text-warning"
+              >
+                <TriangleAlert className="mt-px size-3 shrink-0" aria-hidden="true" />
+                <span>More variations: {state.alternativesError}</span>
+              </div>
+            )}
 
             {/* Footer (44 px): output language, Copy, Apply (Stage 6). */}
             <footer className="flex h-11 shrink-0 items-center gap-1.5 border-t border-line-subtle px-3">
               <LanguageSelect
                 value={state.outputLanguage}
                 disabled={!editable}
+                maxListHeight={height.value - FOOTER_SPACE}
                 onChange={(language) => send({ type: "set-output-language", language })}
               />
               <span className="flex-1" />
@@ -372,12 +424,32 @@ function ResultArea({ state, busyLabel }: { state: PopupState; busyLabel: string
   const scrollRef = useRef<HTMLDivElement>(null);
   const [fade, setFade] = useState(false);
   const stickToBottom = useRef(true);
+  // Height of the last finished result; held while the next one loads so the popup does not jump.
+  const settledHeight = useRef<number | null>(null);
+  const [lockHeight, setLockHeight] = useState<number | null>(null);
 
   const updateFade = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     setFade(el.scrollHeight - el.scrollTop - el.clientHeight > 2);
   }, []);
+
+  // A new selection starts without a held height.
+  useLayoutEffect(() => {
+    settledHeight.current = null;
+    setLockHeight(null);
+  }, [state.sessionId]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (state.phase === "result") {
+      setLockHeight(null);
+      settledHeight.current = el.offsetHeight;
+    } else if ((state.phase === "loading" || state.phase === "streaming") && settledHeight.current) {
+      setLockHeight(settledHeight.current);
+    }
+  }, [state.phase]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -391,7 +463,8 @@ function ResultArea({ state, busyLabel }: { state: PopupState; busyLabel: string
   }, [state.output, state.phase, state.showChanges, updateFade]);
 
   return (
-    <div className="relative mx-1 flex min-h-[64px] flex-1 flex-col">
+    // The one part of the card that shrinks (and scrolls) when everything would not fit.
+    <div className="relative mx-1 flex min-h-[64px] shrink flex-col">
       <div
         ref={scrollRef}
         onScroll={(event) => {
@@ -399,7 +472,17 @@ function ResultArea({ state, busyLabel }: { state: PopupState; busyLabel: string
           stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
           updateFade();
         }}
-        className="max-h-[200px] overflow-y-auto px-3 py-2"
+        style={
+          lockHeight
+            ? // Loading: exactly the previous height (the skeleton may be taller or shorter than the old text).
+              // Streaming: at least that height, growing if the new text is longer.
+              state.phase === "loading"
+              ? { height: lockHeight, minHeight: lockHeight, overflow: "hidden" }
+              : { minHeight: lockHeight }
+            : undefined
+        }
+        className="max-h-[240px] min-h-0 shrink overflow-y-auto px-3 py-1.5"
+        data-testid="result-scroll"
       >
         {state.phase === "loading" ? (
           <Skeleton label={busyLabel} />
@@ -449,7 +532,7 @@ function Message({ state }: { state: PopupState }) {
       />
     );
   }
-  const copy = AI_ERROR_COPY[state.errorKind ?? "unknown"];
+  const copy = resolveAiErrorCopy(state.errorKind ?? "unknown", state.providerName);
   return (
     <MessagePanel
       kind="error"
@@ -464,8 +547,12 @@ function Message({ state }: { state: PopupState }) {
   );
 }
 
-/** Card height = content height clamped to 180–380 px, kept in step with the window (see file header). */
-function useCardHeight(contentRef: React.RefObject<HTMLDivElement | null>, reduceMotion: boolean) {
+/** Card height = content height clamped to 180–maxHeight px, kept in step with the window (see file header). */
+function useCardHeight(
+  contentRef: React.RefObject<HTMLDivElement | null>,
+  reduceMotion: boolean,
+  maxHeight: number,
+) {
   const [value, setValue] = useState(POPUP_MIN_HEIGHT);
   const [instant, setInstant] = useState(true);
   const current = useRef(POPUP_MIN_HEIGHT);
@@ -476,7 +563,7 @@ function useCardHeight(contentRef: React.RefObject<HTMLDivElement | null>, reduc
     const el = contentRef.current;
     if (!el) return;
     const measure = () => {
-      const target = Math.round(Math.min(Math.max(el.offsetHeight + 2, POPUP_MIN_HEIGHT), POPUP_MAX_HEIGHT));
+      const target = Math.round(Math.min(Math.max(el.offsetHeight + 2, POPUP_MIN_HEIGHT), maxHeight));
       if (target === current.current && !first.current) return;
       window.clearTimeout(shrinkTimer.current);
       const growing = target > current.current;
@@ -503,7 +590,7 @@ function useCardHeight(contentRef: React.RefObject<HTMLDivElement | null>, reduc
       observer.disconnect();
       window.clearTimeout(shrinkTimer.current);
     };
-  }, [contentRef, reduceMotion]);
+  }, [contentRef, reduceMotion, maxHeight]);
 
   return { value, instant };
 }

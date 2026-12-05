@@ -353,3 +353,36 @@ Improve on a real Notepad selection streamed a genuine result (English "need" �
 provider.** OpenAI, Gemini, Anthropic, Qwen, Z.ai, DeepSeek, Groq, Cerebras, Mistral and Custom are
 implemented and unit-tested against mocked HTTP, but not yet live-tested (no keys). See
 `docs/stages/STAGE-07.md` for the provider table.
+
+## Stage 8: Variations, comparison and Settings → AI redesign
+
+```
+Popup action (chip / mode / language / More / select alternative)
+  └─ PopupController.handleAction ── batch(): every reducer event of one action → ONE view.send
+       ├─ session cache (per selection; key = text hash + PROMPT_VERSION + provider + model + style + language)
+       │     hit  → "cached-result" (instant, no request)
+       │     miss → loading (result area keeps its height) → 150 ms switch delay → AIService.generate
+       │            → AIManager.provider() (active provider) → stream → done → cache
+       └─ More variations → AIService.generateAlternatives (auth block, 30 s timeout, retry, script guard)
+             → adapter.generateAlternatives (OpenAI json_schema · Gemini responseSchema · Anthropic forced
+               tool call · Chat json_object where supported) → parseAlternatives (validated) → 2 extra chips
+```
+
+- **Variations** are prompt-level (`prompts/variations.ts` replaces the mode instruction; language rules are
+  unchanged), so every adapter supports them with no transport change. `cacheKey` ignores the mode when a
+  variation is set.
+- **Cancellation**: each request has its own AbortController and a `stillCurrent` check; superseded switches
+  within 150 ms never reach the provider; alternatives have a separate controller and are reset/cancelled when
+  the mode or output language changes, on a new selection and on close.
+- **Comparison**: `shared/popup/diff.ts` — Intl.Segmenter tokens (Devanagari/CJK/RTL aware), punctuation
+  tokens, whitespace-insensitive and case-sensitive comparison, prefix/suffix trim + Uint16 LCS, grouped
+  removed→added regions; rendered by `DiffView` (green background for added, red strikethrough for removed).
+- **Popup geometry**: width 380; height up to 420 and never more than the work area (`maxCardHeightDip`,
+  `PopupState.maxCardHeight`, positioning clamp). The result area is the only shrinking/scrolling part.
+- **Settings → AI**: `screens/settings/sections/ai/model.ts` (pure view model: organize providers into default /
+  connected / grouped available, filter and format models — never inventing prices), `ai/parts.tsx`
+  (presentational, container-query responsive), `AiSection.tsx` (IPC container, Change-provider menu,
+  configuration `Drawer` with key manager, provider-specific fields and the model selector).
+- **Provider checks**: registry `keyCheckPath` (OpenRouter `GET /key`) because OpenRouter's model list is
+  public; registry `regions` (Qwen) map a region to its endpoint; registry `capabilities.jsonMode`; Custom
+  `headers` field validated by `parseCustomHeaders` (no credential-like names; config is not encrypted).

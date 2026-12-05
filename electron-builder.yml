@@ -13,6 +13,10 @@ files:
 # Window and tray icons are read from disk at runtime (see src/main/**/?asset imports).
 asarUnpack:
   - resources/**
+# Stage 9: sql.js WASM binary — copied outside asar so the main process can readFileSync it.
+extraResources:
+  - from: node_modules/sql.js/dist/sql-wasm.wasm
+    to: sql-wasm.wasm
 win:
   target:
     - nsis

@@ -15,6 +15,7 @@ import {
   CardTitle,
 } from "../../../../shared/ui/Card";
 import { Chip } from "../../../../shared/ui/Chip";
+import { Drawer } from "../../../../shared/ui/Drawer";
 import { EmptyState } from "../../../../shared/ui/EmptyState";
 import { Input } from "../../../../shared/ui/Input";
 import { KeyCombo } from "../../../../shared/ui/Kbd";
@@ -45,6 +46,7 @@ export function DesignPreviewScreen() {
   const [toggles, setToggles] = useState({ a: true, b: false });
   const [chips, setChips] = useState<string[]>(["Improve"]);
   const [segment, setSegment] = useState("week");
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const toggleChip = (name: string) =>
     setChips((current) => (current.includes(name) ? current.filter((c) => c !== name) : [...current, name]));
@@ -278,6 +280,36 @@ export function DesignPreviewScreen() {
               description="Empty states explain what will appear and how to get started."
             />
           </Card>
+        </Showcase>
+        <Showcase
+          title="Drawer"
+          description="Right-side modal sheet: Esc or the backdrop closes it, focus stays inside and returns to the opener."
+        >
+          <Button variant="secondary" onClick={() => setDrawerOpen(true)}>
+            <Settings2 aria-hidden="true" />
+            Open drawer
+          </Button>
+          <Drawer
+            open={drawerOpen}
+            onClose={() => setDrawerOpen(false)}
+            title="Configure example"
+            description="Used by Settings → AI for provider configuration."
+            footer={
+              <>
+                <span className="flex-1" />
+                <Button variant="secondary" size="sm" onClick={() => setDrawerOpen(false)}>
+                  Done
+                </Button>
+              </>
+            }
+          >
+            <div className="space-y-3">
+              <Input placeholder="A field inside the drawer" aria-label="Example field" />
+              <p className="text-small text-fg-muted">
+                Content scrolls inside the sheet; the footer stays put.
+              </p>
+            </div>
+          </Drawer>
         </Showcase>
       </div>
     </div>

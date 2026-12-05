@@ -1,22 +1,25 @@
 /**
  * TypeEase AI - OpenAICompatibleProvider: Chat Completions for OpenAI-compatible endpoints.
  *
- * For BYO endpoints (OpenRouter, RunCrate, local llama.cpp/Ollama/vLLM...). Dev/BYO only; the shipping
- * default is the OpenAI Responses API (OpenAIProvider). Open models do not reliably honour strict JSON
+ * Serves the 8 OpenAI-compatible providers of the registry (OpenRouter, Qwen, Z.ai, DeepSeek, Groq, Cerebras,
+ * Mistral, Custom), each with its own base URL, key and model. Open models do not reliably honour strict JSON
  * schemas, so this provider asks for PLAIN TEXT and streams it directly; the language badge comes from the
  * on-device detector (layer 1), and the script guard still validates the result. Tolerant cleanup unwraps a
  * stray code fence / JSON object the model may add. Provider SDKs stay inside src/main/ai.
  */
+import { BadRequestError } from "openai";
 import type {
   ChatCompletionChunk,
   ChatCompletionCreateParamsStreaming,
 } from "openai/resources/chat/completions";
-import { maxOutputTokens, type ModelConfig } from "../config/models";
+import { LANGUAGE_SCRIPT } from "../../../shared/ai/types";
+import { alternativesOutputTokens, maxOutputTokens, type ModelConfig } from "../config/models";
 import { AIError } from "../errors";
-import { buildMessages, extractPlainText } from "../prompts";
+import { buildAlternativesPrompt, buildMessages, extractPlainText, parseAlternatives } from "../prompts";
 import {
   GenerationCancelledError,
   type AIProvider,
+  type Alternative,
   type GenerateEvent,
   type GenerateRequest,
 } from "../types";
@@ -35,6 +38,33 @@ export interface ChatClient {
 export interface ChatConnection {
   client: ChatClient;
   model: ModelConfig;
+  /** The provider documents `response_format: {type: "json_object"}` (registry capability). */
+  jsonMode?: boolean;
+}
+
+/** Chat body for "More variations": JSON requested in the prompt, plus JSON mode where supported. */
+export function buildAlternativesChatBody(
+  request: GenerateRequest,
+  model: ModelConfig,
+  count: number,
+  jsonMode: boolean,
+): ChatCompletionCreateParamsStreaming {
+  const prompt = buildAlternativesPrompt(request, count);
+  const nonLatinTarget = prompt.translating && LANGUAGE_SCRIPT[prompt.target] !== "latin";
+  return {
+    model: model.id,
+    messages: [
+      { role: "system", content: prompt.system },
+      { role: "user", content: prompt.user },
+    ],
+    stream: true,
+    max_tokens: alternativesOutputTokens(request.text, model.maxOutputTokensCap, count, nonLatinTarget),
+    ...(jsonMode ? { response_format: { type: "json_object" as const } } : {}),
+  };
+}
+
+function isBadRequest(error: unknown): boolean {
+  return error instanceof BadRequestError || (error as { status?: unknown } | null)?.status === 400;
 }
 
 /** Leading characters that a code fence or quote wrapper can start with (held back briefly while streaming). */
@@ -55,7 +85,7 @@ export function buildChatBody(
 
 export class OpenAICompatibleProvider implements AIProvider {
   readonly id = "openai-compatible";
-  readonly supportsVariations = false;
+  readonly supportsVariations = true;
 
   constructor(private readonly connect: () => Promise<ChatConnection>) {}
 
@@ -101,4 +131,41 @@ export class OpenAICompatibleProvider implements AIProvider {
     if (text.trim() === "") throw new AIError("bad-response", "The model returned an empty answer");
     yield { type: "done", text };
   }
+
+  /**
+   * "More variations" in one request. JSON mode is used where the provider supports it; a model that rejects
+   * `response_format` (400) is retried once without it. The answer is always validated locally.
+   */
+  async generateAlternatives(
+    request: GenerateRequest,
+    count: number,
+    signal: AbortSignal,
+  ): Promise<Alternative[]> {
+    const { client, model, jsonMode = false } = await this.connect();
+    if (signal.aborted) throw new GenerationCancelledError();
+    let raw: string;
+    try {
+      raw = await collectText(client, buildAlternativesChatBody(request, model, count, jsonMode), signal);
+    } catch (error) {
+      if (!jsonMode || signal.aborted || !isBadRequest(error)) throw error;
+      raw = await collectText(client, buildAlternativesChatBody(request, model, count, false), signal);
+    }
+    if (signal.aborted) throw new GenerationCancelledError();
+    return parseAlternatives(raw, request.text, count);
+  }
+}
+
+async function collectText(
+  client: ChatClient,
+  body: ChatCompletionCreateParamsStreaming,
+  signal: AbortSignal,
+): Promise<string> {
+  const stream = await client.chat.completions.create(body, { signal });
+  let raw = "";
+  for await (const chunk of stream) {
+    if (signal.aborted) throw new GenerationCancelledError();
+    raw += chunk.choices?.[0]?.delta?.content ?? "";
+  }
+  if (raw.trim() === "") throw new AIError("bad-response", "The model returned no alternatives");
+  return raw;
 }

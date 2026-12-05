@@ -1,14 +1,23 @@
 /**
- * TypeEase AI - Floating assistant controller (Stage 4).
+ * TypeEase AI - Floating assistant controller (Stage 4; variations and session cache since Stage 8).
  *
  * Owns the popup state (pure reducer in shared/popup/state.ts), runs the AI provider with cancellation,
- * places and sizes the popup, and handles dismiss/pin/drag/copy. Electron-specific work is injected
+ * places and sizes the popup, and handles dismiss/pin/drag/copy/apply. Electron-specific work is injected
  * through PopupView and PopupEnvironment, so this class is unit tested without Electron.
+ *
+ * Stage 8: every result (mode, variation chip, "More variations") is kept in a per-session cache keyed by
+ * original-text hash + prompt version + provider + model + style + output language. Re-selecting a chip shows
+ * the cached text at once and sends no request; a new selection or closing the popup drops the cache. Only
+ * the newest request may update the view (every request has its own AbortController and is checked with
+ * `stillCurrent` before each dispatch), so rapid chip switching never lets an old answer overwrite a new one.
  */
-import { type AIProvider, GenerationCancelledError } from "../ai/types";
+import { createHash } from "node:crypto";
+import { type AIProvider, type Alternative, GenerationCancelledError } from "../ai/types";
 import { AIError, mapError } from "../ai/errors";
+import { PROMPT_VERSION } from "../ai/config/models";
+import { ALTERNATIVES_COUNT } from "../ai/prompts";
 import { detectLanguage } from "../language/detector";
-import { AI_ERROR_COPY } from "../../shared/ai/errors";
+import { resolveAiErrorCopy } from "../../shared/ai/errors";
 import type { SelectionDetected } from "../../shared/types/helper";
 import type { TextReplaceResult as ApplyResult } from "../helper/protocol";
 import { canRegenerate, popupReducer, type PopupEvent } from "../../shared/popup/state";
@@ -28,6 +37,7 @@ import {
   type Point,
   type Rect,
   displayIndexFor,
+  maxCardHeightDip,
   positionPopup,
   resizeCard,
 } from "../windows/positioning";
@@ -38,6 +48,13 @@ export const CLOSE_AFTER_COPY_MS = 650;
 export const APPLY_MIN_VISIBLE_MS = 160;
 /** Show "Applied · Ctrl+Z to undo" this long before the popup closes. */
 export const CLOSE_AFTER_APPLY_MS = 1100;
+/**
+ * Mode/variation/language switches wait this long before the request is sent (the loading state shows at
+ * once). Rapid chip clicks therefore send only the last request instead of one per click (cost control).
+ */
+export const SWITCH_START_DELAY_MS = 150;
+
+const chipsOf = (items: Alternative[]) => items.map(({ id, label }) => ({ id, label }));
 
 /** Headlines for a blocked or failed Apply (copy in the popup renderer uses these too). */
 const APPLY_MESSAGE: Record<string, string> = {
@@ -70,6 +87,11 @@ export interface PopupEnvironment {
   displays(): DisplayInfo[];
   cursorPhysical(): Point;
   reduceMotion(): boolean;
+  /**
+   * Where a request goes right now (provider id + display name + model id). Keys the session cache so a
+   * result is never reused across providers or models, and names the provider in error copy. No secrets.
+   */
+  activeRoute(): ActiveRoute;
   copyText(text: string): Promise<boolean>;
   /** Stage 6: replace the captured selection with the result, safely, via the native helper. */
   applyText(capture: SelectionDetected, replacement: string): Promise<ApplyResult>;
@@ -78,7 +100,36 @@ export interface PopupEnvironment {
   openSettings(): void;
   setTimer(callback: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
+  /**
+   * Stage 9: record a user action (copy or apply) for history and analytics.
+   * Called only on explicit, successful user actions. Never called on errors or cancellations.
+   * Never called with text if historyEnabled is false (the recorder decides based on its own state).
+   */
+  recordAction?: (params: {
+    action: "applied" | "copied";
+    original: string;
+    result: string;
+    mode: string;
+    variationLabel: string | null;
+    inputLanguage: string;
+    outputLanguage: string;
+    appId: string;
+    appName: string;
+    wordCount: number;
+  }) => void;
+  /** Stage 9: record a "shown" usage event (popup opened for a selection). No text ever passed. */
+  recordShown?: (params: { appId: string; mode: string; inputLanguage: string; wordCount: number }) => void;
 }
+
+export interface ActiveRoute {
+  providerId: string;
+  providerName: string;
+  modelId: string;
+}
+
+/** One cached result of this session: a mode/variation answer, or a "More variations" set. */
+type SessionEntry =
+  { kind: "result"; text: string; warning: string | null } | { kind: "alternatives"; items: Alternative[] };
 
 interface Session {
   id: number;
@@ -88,10 +139,14 @@ interface Session {
   userMoved: boolean;
   dragging: { startPointer: Point; startWindow: Point } | null;
   cardHeight: number;
+  /** Tallest card that fits the display's work area (DIP). */
+  maxCardHeight: number;
   retryCapture: (() => void) | null;
   /** The successful capture (Stage 6: Apply replaces this exact selection). Null for the error state. */
   capture: SelectionDetected | null;
   applying: boolean;
+  /** Stage 8: results generated in this session (memory only; dropped with the session). */
+  cache: Map<string, SessionEntry>;
 }
 
 export class PopupController {
@@ -99,6 +154,10 @@ export class PopupController {
   private session: Session | null = null;
   private nextSessionId = 1;
   private generation: AbortController | null = null;
+  /** The in-flight "More variations" request (independent of the main generation). */
+  private alternativesRequest: AbortController | null = null;
+  /** A switch-triggered generation waiting for SWITCH_START_DELAY_MS before it is sent. */
+  private startTimer: unknown = null;
   private closeTimer: unknown = null;
 
   constructor(
@@ -136,8 +195,19 @@ export class PopupController {
       appName: capture.app?.appName ?? capture.app?.processName ?? null,
       placement,
       reduceMotion: this.env.reduceMotion(),
+      maxCardHeight: session.maxCardHeight,
     });
     if (this.state.phase === "loading") this.generate();
+    // Stage 9: record "shown" usage event (no text, just metadata).
+    if (this.env.recordShown) {
+      const app = capture.app;
+      this.env.recordShown({
+        appId: app?.processName ?? "",
+        mode: this.state.mode,
+        inputLanguage: detection.language,
+        wordCount: roughWordCount(text),
+      });
+    }
   }
 
   /** Open in the error state (e.g. the selection could not be read). */
@@ -160,24 +230,43 @@ export class PopupController {
       canRetry: retryCapture !== null,
       placement,
       reduceMotion: this.env.reduceMotion(),
+      maxCardHeight: session.maxCardHeight,
     });
   }
 
   handleAction(action: PopupAction): void {
     if (!this.state.visible) return;
+    // One user action = one state push: e.g. a language switch must not paint "Hindi" over the old English
+    // text for a frame before the loading state arrives.
+    this.batch(() => this.handle(action));
+  }
+
+  private handle(action: PopupAction): void {
     switch (action.type) {
       case "set-mode":
-        if (action.mode === this.state.mode && this.state.variation === null) return;
+        if (
+          action.mode === this.state.mode &&
+          this.state.variation === null &&
+          this.state.selectedAlternative === null
+        )
+          return;
+        if (action.mode !== this.state.mode) this.resetAlternatives(); // They belonged to the previous mode.
         this.dispatch({ type: "set-mode", mode: action.mode });
         return this.regenerate();
       case "set-variation":
         if (!this.state.variationsAvailable) return;
+        if (action.variation === this.state.variation && this.state.selectedAlternative === null) return;
         this.dispatch({ type: "set-variation", variation: action.variation });
         return this.regenerate();
       case "set-output-language":
         if (action.language === this.state.outputLanguage) return;
+        this.resetAlternatives(); // They were written in the previous language.
         this.dispatch({ type: "set-output-language", language: action.language });
         return this.regenerate();
+      case "more-variations":
+        return this.moreVariations();
+      case "select-alternative":
+        return this.selectAlternative(action.id);
       case "toggle-changes":
         return this.dispatch({ type: "toggle-changes" });
       case "toggle-pin":
@@ -236,6 +325,7 @@ export class PopupController {
   close(): void {
     if (!this.state.visible || this.state.closing) return;
     this.cancelGeneration();
+    this.cancelAlternatives();
     this.dispatch({ type: "closing" });
     this.cancelClose();
     this.closeTimer = this.env.setTimer(
@@ -253,6 +343,7 @@ export class PopupController {
 
   private newSession(targetWindow: string | null, refresh: boolean): Session {
     this.cancelGeneration();
+    this.cancelAlternatives();
     const previous = this.session;
     this.session = {
       id: this.nextSessionId++,
@@ -263,9 +354,11 @@ export class PopupController {
       userMoved: refresh && previous ? previous.userMoved : false,
       dragging: null,
       cardHeight: refresh && previous ? previous.cardHeight : POPUP_MIN_HEIGHT,
+      maxCardHeight: refresh && previous ? previous.maxCardHeight : POPUP_MAX_HEIGHT,
       retryCapture: null,
       capture: null,
       applying: false,
+      cache: new Map(), // A new selection never sees the previous selection's results.
     };
     return this.session;
   }
@@ -279,6 +372,8 @@ export class PopupController {
     if (session.userMoved && session.placement) return "below"; // Stays where the user put it (top-anchored).
     const placement = this.place(selection, anchor, session.cardHeight);
     session.placement = placement;
+    const display = this.env.displays()[placement.displayIndex];
+    if (display) session.maxCardHeight = Math.min(POPUP_MAX_HEIGHT, maxCardHeightDip(display, POPUP_INSETS));
     this.view.show(placement);
     return placement.placement;
   }
@@ -296,7 +391,8 @@ export class PopupController {
   private resize(requestedHeight: number): void {
     const session = this.session;
     if (!session?.placement) return;
-    const height = Math.round(Math.min(Math.max(requestedHeight, POPUP_MIN_HEIGHT), POPUP_MAX_HEIGHT));
+    const max = Math.max(POPUP_MIN_HEIGHT, Math.min(POPUP_MAX_HEIGHT, session.maxCardHeight));
+    const height = Math.round(Math.min(Math.max(requestedHeight, POPUP_MIN_HEIGHT), max));
     if (height === session.cardHeight) return;
     session.cardHeight = height;
     if (session.userMoved) {
@@ -335,6 +431,8 @@ export class PopupController {
     if (this.state.phase !== "result" || !this.state.output || this.state.copied) return;
     const ok = await this.env.copyText(this.state.output);
     if (!ok) return;
+    // Stage 9: record history/usage event (lengths/metadata only logged; text goes to recorder only).
+    this.emitAction("copied");
     const sessionId = this.state.sessionId;
     this.dispatch({ type: "copied" });
     this.cancelClose();
@@ -371,6 +469,8 @@ export class PopupController {
     if (this.state.sessionId !== sessionId || this.state.applyStatus !== "applying") return; // Superseded.
 
     if (result.outcome === "applied") {
+      // Stage 9: record history/usage event before dispatching the state change.
+      this.emitAction("applied");
       this.dispatch({ type: "applied" });
       this.cancelClose();
       this.closeTimer = this.env.setTimer(() => {
@@ -396,28 +496,79 @@ export class PopupController {
 
   private regenerate(): void {
     if (!canRegenerate(this.state) || !this.state.original) return;
-    this.generate();
+    this.generate(SWITCH_START_DELAY_MS);
   }
 
-  private generate(): void {
-    this.cancelGeneration();
-    const controller = new AbortController();
-    this.generation = controller;
-    const sessionId = this.state.sessionId;
-    const request = {
+  /** The request for the current mode/variation/language (the original text is never modified). */
+  private currentRequest(variation = this.state.variationsAvailable ? this.state.variation : null) {
+    return {
       text: this.state.original,
       mode: this.state.mode,
-      variation: this.state.variationsAvailable ? this.state.variation : null,
+      variation,
       // After the model confirmed the language, later requests (mode/language changes) use its answer.
       inputLanguage: this.state.inputLanguage,
       inputScript: this.state.inputScript,
       languageConfident: !this.state.languageUncertain,
       outputLanguage: this.state.outputLanguage,
     };
+  }
+
+  /**
+   * Session-cache key: original-text hash + prompt version + provider + model + style + output language.
+   * Provider and model come from the active route at request time, so a result is never reused after the
+   * user switches provider or model.
+   */
+  private sessionKey(route: ActiveRoute, style: string): string {
+    const textHash = createHash("sha256").update(this.state.original).digest("hex").slice(0, 32);
+    return [textHash, PROMPT_VERSION, route.providerId, route.modelId, style, this.state.outputLanguage].join(
+      "\u0000",
+    );
+  }
+
+  private styleKey(): string {
+    const variation = this.state.variationsAvailable ? this.state.variation : null;
+    return variation ? `variation:${variation}` : `mode:${this.state.mode}`;
+  }
+
+  private generate(delayMs = 0): void {
+    this.cancelGeneration();
+    const session = this.session;
+    const route = this.env.activeRoute();
+    const key = session ? this.sessionKey(route, this.styleKey()) : null;
+    const cached = key ? session?.cache.get(key) : undefined;
+    if (cached?.kind === "result") {
+      // Already generated in this session with this provider/model: show it at once, no request.
+      this.dispatch({ type: "cached-result", text: cached.text, warning: cached.warning });
+      return;
+    }
+
+    const controller = new AbortController();
+    this.generation = controller;
+    const sessionId = this.state.sessionId;
+    const request = this.currentRequest();
     const stillCurrent = () => this.generation === controller && this.state.sessionId === sessionId;
     // Show the loading state at once (no stale text from a cancelled generation).
     this.dispatch({ type: "generation-started", note: null });
 
+    if (delayMs > 0) {
+      // A switch superseded within the delay (rapid chip clicks) never reaches the provider at all.
+      this.startTimer = this.env.setTimer(() => {
+        this.startTimer = null;
+        if (stillCurrent()) this.run(request, controller, stillCurrent, key, session, route);
+      }, delayMs);
+      return;
+    }
+    this.run(request, controller, stillCurrent, key, session, route);
+  }
+
+  private run(
+    request: ReturnType<PopupController["currentRequest"]>,
+    controller: AbortController,
+    stillCurrent: () => boolean,
+    key: string | null,
+    session: Session | null,
+    route: ActiveRoute,
+  ): void {
     void (async () => {
       try {
         for await (const event of this.provider.generate(request, controller.signal)) {
@@ -427,16 +578,21 @@ export class PopupController {
             this.dispatch({ type: "language", language: event.language, script: event.script });
           else if (event.type === "restart") this.dispatch({ type: "restart" });
           else if (event.type === "delta") this.dispatch({ type: "delta", text: event.text });
-          else this.dispatch({ type: "done", text: event.text, warning: event.warning ?? null });
+          else {
+            const warning = event.warning ?? null;
+            if (key && session) session.cache.set(key, { kind: "result", text: event.text, warning });
+            this.dispatch({ type: "done", text: event.text, warning });
+          }
         }
       } catch (error) {
         if (error instanceof GenerationCancelledError || !stillCurrent()) return;
         const failure = error instanceof AIError ? error : mapError(error);
-        const copy = AI_ERROR_COPY[failure.kind];
+        const copy = resolveAiErrorCopy(failure.kind, route.providerName);
         this.dispatch({
           type: "failed",
           kind: failure.kind,
           message: copy.message,
+          providerName: route.providerName,
           canRetry: copy.retry,
           retryAt: failure.retryAfterMs ? this.env.now() + failure.retryAfterMs : null,
         });
@@ -446,9 +602,89 @@ export class PopupController {
     })();
   }
 
+  /**
+   * "More variations": ALTERNATIVES_COUNT alternatives for the current mode + output language in ONE
+   * request, shown as extra chips. Cached per session; asking again for the same combination is free.
+   */
+  private moreVariations(): void {
+    const session = this.session;
+    const generateAlternatives = this.provider.generateAlternatives?.bind(this.provider);
+    if (!session || !generateAlternatives || !this.state.original) return;
+    if (this.state.phase === "too-short" || this.state.phase === "too-long") return;
+    if (this.state.alternativesStatus === "loading" || this.state.alternativesStatus === "ready") return;
+
+    const route = this.env.activeRoute();
+    const key = this.sessionKey(route, `alternatives:${this.state.mode}`);
+    const cached = session.cache.get(key);
+    if (cached?.kind === "alternatives") {
+      this.dispatch({ type: "alternatives-ready", alternatives: chipsOf(cached.items) });
+      return;
+    }
+
+    this.cancelAlternatives();
+    const controller = new AbortController();
+    this.alternativesRequest = controller;
+    const sessionId = this.state.sessionId;
+    const request = this.currentRequest(null);
+    const stillCurrent = () => this.alternativesRequest === controller && this.state.sessionId === sessionId;
+    this.dispatch({ type: "alternatives-started" });
+
+    void (async () => {
+      try {
+        const items = await generateAlternatives(request, ALTERNATIVES_COUNT, controller.signal);
+        if (!stillCurrent()) return;
+        session.cache.set(key, { kind: "alternatives", items });
+        this.dispatch({ type: "alternatives-ready", alternatives: chipsOf(items) });
+      } catch (error) {
+        if (error instanceof GenerationCancelledError || !stillCurrent()) return;
+        const failure = error instanceof AIError ? error : mapError(error);
+        this.dispatch({
+          type: "alternatives-failed",
+          message: resolveAiErrorCopy(failure.kind, route.providerName).message,
+        });
+      } finally {
+        if (this.alternativesRequest === controller) this.alternativesRequest = null;
+      }
+    })();
+  }
+
+  /** Show one "More variations" result (or, with null, go back to the mode/variation result). */
+  private selectAlternative(id: string | null): void {
+    const session = this.session;
+    if (!session || this.state.alternativesStatus !== "ready") return;
+    if (id === null || id === this.state.selectedAlternative) {
+      if (this.state.selectedAlternative === null) return;
+      this.dispatch({ type: "set-variation", variation: this.state.variation });
+      return this.regenerate(); // Usually a session-cache hit: instant, no request.
+    }
+    const cached = session.cache.get(
+      this.sessionKey(this.env.activeRoute(), `alternatives:${this.state.mode}`),
+    );
+    const item = cached?.kind === "alternatives" ? cached.items.find((a) => a.id === id) : undefined;
+    if (!item) return;
+    this.cancelGeneration(); // An in-flight chip request must not overwrite the chosen alternative.
+    this.dispatch({ type: "select-alternative", id, text: item.text, warning: item.warning ?? null });
+  }
+
+  private resetAlternatives(): void {
+    this.cancelAlternatives();
+    if (this.state.alternativesStatus !== "idle" || this.state.selectedAlternative !== null) {
+      this.dispatch({ type: "alternatives-reset" });
+    }
+  }
+
   private cancelGeneration(): void {
     this.generation?.abort();
     this.generation = null;
+    if (this.startTimer !== null) {
+      this.env.clearTimer(this.startTimer);
+      this.startTimer = null;
+    }
+  }
+
+  private cancelAlternatives(): void {
+    this.alternativesRequest?.abort();
+    this.alternativesRequest = null;
   }
 
   private cancelClose(): void {
@@ -456,8 +692,54 @@ export class PopupController {
     this.closeTimer = null;
   }
 
+  private batchDepth = 0;
+  private batchDirty = false;
+
+  /** Apply several events, then push the final state once. */
+  private batch(fn: () => void): void {
+    this.batchDepth++;
+    try {
+      fn();
+    } finally {
+      this.batchDepth--;
+      if (this.batchDepth === 0 && this.batchDirty) {
+        this.batchDirty = false;
+        this.view.send(this.state);
+      }
+    }
+  }
+
   private dispatch(event: PopupEvent): void {
     this.state = popupReducer(this.state, event);
-    this.view.send(this.state);
+    if (this.batchDepth > 0) this.batchDirty = true;
+    else this.view.send(this.state);
   }
+
+  /** Stage 9: emit a completed-action event to the history/usage recorder. */
+  private emitAction(action: "applied" | "copied"): void {
+    if (!this.env.recordAction) return;
+    const { original, output, mode, variation, inputLanguage, outputLanguage } = this.state;
+    if (!original || !output) return;
+    const capture = this.session?.capture;
+    const variationLabel = variation
+      ? variation.charAt(0).toUpperCase() + variation.slice(1)
+      : null;
+    this.env.recordAction({
+      action,
+      original,
+      result: output,
+      mode,
+      variationLabel,
+      inputLanguage,
+      outputLanguage,
+      appId: capture?.app?.processName ?? "",
+      appName: capture?.app?.appName ?? capture?.app?.processName ?? "",
+      wordCount: roughWordCount(original),
+    });
+  }
+}
+
+/** Approximate word count using whitespace splitting (privacy-safe numeric metric). */
+function roughWordCount(text: string): number {
+  return text.trim().split(/\s+/).filter((w) => w.length > 0).length;
 }

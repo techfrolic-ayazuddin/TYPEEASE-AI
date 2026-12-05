@@ -4,7 +4,13 @@
  */
 import type { AIErrorKind } from "../ai/errors";
 import type { Language, OutputLanguage, Script, Variation, WritingMode } from "../ai/types";
-import { INITIAL_POPUP_STATE, type PopupState, validateLength } from "./types";
+import {
+  type AlternativeChip,
+  INITIAL_POPUP_STATE,
+  POPUP_MAX_HEIGHT,
+  type PopupState,
+  validateLength,
+} from "./types";
 
 export type PopupEvent =
   | {
@@ -18,6 +24,8 @@ export type PopupEvent =
       appName: string | null;
       placement: "below" | "above";
       reduceMotion: boolean;
+      /** Tallest card that fits the display (DIP); defaults to POPUP_MAX_HEIGHT. */
+      maxCardHeight?: number;
     }
   | {
       type: "open-error";
@@ -26,7 +34,17 @@ export type PopupEvent =
       canRetry: boolean;
       placement: "below" | "above";
       reduceMotion: boolean;
+      maxCardHeight?: number;
     }
+  /** Stage 8: a result already generated in this session is shown at once (no request, no loading flash). */
+  | { type: "cached-result"; text: string; warning: string | null }
+  | { type: "alternatives-started" }
+  | { type: "alternatives-ready"; alternatives: AlternativeChip[] }
+  | { type: "alternatives-failed"; message: string }
+  /** Mode or output language changed: the alternatives belonged to the previous combination. */
+  | { type: "alternatives-reset" }
+  /** Show a "More variations" result (its text comes from main's session store). */
+  | { type: "select-alternative"; id: string; text: string; warning: string | null }
   | { type: "generation-started"; note: string | null }
   /** The AI model identified the input language. */
   | { type: "language"; language: Language; script: Script }
@@ -34,7 +52,14 @@ export type PopupEvent =
   | { type: "restart" }
   | { type: "delta"; text: string }
   | { type: "done"; text: string; warning?: string | null }
-  | { type: "failed"; kind: AIErrorKind; message: string; canRetry: boolean; retryAt?: number | null }
+  | {
+      type: "failed";
+      kind: AIErrorKind;
+      message: string;
+      providerName?: string | null;
+      canRetry: boolean;
+      retryAt?: number | null;
+    }
   | { type: "set-mode"; mode: WritingMode }
   | { type: "set-variation"; variation: Variation | null }
   | { type: "set-output-language"; language: OutputLanguage }
@@ -49,6 +74,12 @@ export type PopupEvent =
   | { type: "apply-failed"; message: string }
   | { type: "closing" }
   | { type: "hidden" };
+
+function clampMaxHeight(value: number | undefined): number {
+  return value && Number.isFinite(value) && value > 0
+    ? Math.min(POPUP_MAX_HEIGHT, Math.floor(value))
+    : POPUP_MAX_HEIGHT;
+}
 
 /** Phases in which a new generation may be requested (mode/variation/language changes, retry). */
 export function canRegenerate(state: PopupState): boolean {
@@ -80,6 +111,7 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         appName: event.appName,
         placement: event.placement,
         reduceMotion: event.reduceMotion,
+        maxCardHeight: clampMaxHeight(event.maxCardHeight),
         mode: keep ? state.mode : "improve",
         showChanges: keep ? state.showChanges : false,
         pinned: keep ? state.pinned : false,
@@ -97,7 +129,60 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         canRetry: event.canRetry,
         placement: event.placement,
         reduceMotion: event.reduceMotion,
+        maxCardHeight: clampMaxHeight(event.maxCardHeight),
         pinned: state.visible && !state.closing ? state.pinned : false,
+      };
+    case "cached-result":
+      if (!state.visible || state.phase === "too-short" || state.phase === "too-long") return state;
+      return {
+        ...state,
+        phase: "result",
+        output: event.text,
+        warning: event.warning,
+        error: null,
+        errorKind: null,
+        retryAt: null,
+        note: null,
+        copied: false,
+        applyStatus: "idle",
+        applyMessage: null,
+      };
+    case "alternatives-started":
+      return state.visible
+        ? { ...state, alternativesStatus: "loading", alternativesError: null, alternatives: [] }
+        : state;
+    case "alternatives-ready":
+      return state.visible
+        ? { ...state, alternativesStatus: "ready", alternativesError: null, alternatives: event.alternatives }
+        : state;
+    case "alternatives-failed":
+      return state.visible
+        ? { ...state, alternativesStatus: "error", alternativesError: event.message, alternatives: [] }
+        : state;
+    case "alternatives-reset":
+      return {
+        ...state,
+        alternatives: [],
+        alternativesStatus: "idle",
+        alternativesError: null,
+        selectedAlternative: null,
+      };
+    case "select-alternative":
+      if (!state.visible || !state.alternatives.some((a) => a.id === event.id)) return state;
+      return {
+        ...state,
+        selectedAlternative: event.id,
+        variation: null,
+        phase: "result",
+        output: event.text,
+        warning: event.warning,
+        error: null,
+        errorKind: null,
+        retryAt: null,
+        note: null,
+        copied: false,
+        applyStatus: "idle",
+        applyMessage: null,
       };
     case "generation-started":
       if (!state.visible || state.phase === "too-short" || state.phase === "too-long") return state;
@@ -146,13 +231,14 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         phase: "error",
         error: event.message,
         errorKind: event.kind,
+        providerName: event.providerName ?? null,
         canRetry: event.canRetry,
         retryAt: event.retryAt ?? null,
       };
     case "set-mode":
-      return { ...state, mode: event.mode, variation: null };
+      return { ...state, mode: event.mode, variation: null, selectedAlternative: null };
     case "set-variation":
-      return { ...state, variation: event.variation };
+      return { ...state, variation: event.variation, selectedAlternative: null };
     case "set-output-language":
       return { ...state, outputLanguage: event.language };
     case "toggle-changes":

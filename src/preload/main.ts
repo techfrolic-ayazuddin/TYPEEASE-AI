@@ -66,6 +66,17 @@ const electronAPI: ElectronAPI = {
     clear: () => ipcRenderer.invoke(IpcChannels.SELECTION_CLEAR),
     setStrategy: (strategy) => ipcRenderer.invoke(IpcChannels.SELECTION_SET_STRATEGY, strategy),
   },
+  history: {
+    list: (params) => ipcRenderer.invoke(IpcChannels.HISTORY_LIST, params),
+    get: (id) => ipcRenderer.invoke(IpcChannels.HISTORY_GET, { id }),
+    delete: (id) => ipcRenderer.invoke(IpcChannels.HISTORY_DELETE, { id }),
+    clear: () => ipcRenderer.invoke(IpcChannels.HISTORY_CLEAR),
+    stats: () => ipcRenderer.invoke(IpcChannels.HISTORY_STATS),
+  },
+  dashboard: {
+    getStats: () => ipcRenderer.invoke(IpcChannels.DASHBOARD_GET_STATS),
+    getRecent: (historyEnabled) => ipcRenderer.invoke(IpcChannels.DASHBOARD_GET_RECENT, { historyEnabled }),
+  },
   log: {
     write: (entry) => ipcRenderer.invoke(IpcChannels.LOG_WRITE, entry),
   },

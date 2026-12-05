@@ -7,7 +7,12 @@ import { z } from "zod";
 export const WritingModeSchema = z.enum(["improve", "grammar", "professional", "friendly"]);
 export type WritingMode = z.infer<typeof WritingModeSchema>;
 
-export const VariationSchema = z.enum(["simple", "polite", "concise", "natural"]);
+/**
+ * Stage 8: AI variations of the result. A variation replaces the writing mode's style instruction (it is a
+ * self-contained rewrite of the original), so "Professional" the chip and "Professional" the mode produce the
+ * same kind of text; the chips live next to each other in one list for quick comparison.
+ */
+export const VariationSchema = z.enum(["professional", "friendly", "simple", "polite", "concise", "natural"]);
 export type Variation = z.infer<typeof VariationSchema>;
 
 /**
@@ -124,17 +129,22 @@ export const SCRIPT_LABEL: Record<Script, string> = {
   other: "Other",
 };
 
-/** Output language choice in the popup: "same" keeps the input language and script. */
+/**
+ * Output language choice in the popup: "same" keeps the input language and script. Every language the
+ * on-device detector identifies is also a valid target (all LANGUAGE_CODES except "unknown").
+ */
 export const OUTPUT_LANGUAGE_CODES = [
   "same",
   "en",
   "hi",
   "hinglish",
+  "mixed",
   "fr",
   "de",
   "es",
   "pt",
   "it",
+  "nl",
   "ar",
   "ur",
   "bn",
@@ -142,12 +152,35 @@ export const OUTPUT_LANGUAGE_CODES = [
   "gu",
   "ta",
   "ru",
+  "uk",
   "zh",
   "ja",
   "ko",
 ] as const;
 export const OutputLanguageSchema = z.enum(OUTPUT_LANGUAGE_CODES);
 export type OutputLanguage = z.infer<typeof OutputLanguageSchema>;
+
+/** The language's own name, shown next to the English label in the language list (clear for native readers). */
+export const NATIVE_LANGUAGE_NAME: Partial<Record<Language, string>> = {
+  hi: "हिन्दी",
+  fr: "Français",
+  de: "Deutsch",
+  es: "Español",
+  pt: "Português",
+  it: "Italiano",
+  nl: "Nederlands",
+  ar: "العربية",
+  ur: "اردو",
+  bn: "বাংলা",
+  pa: "ਪੰਜਾਬੀ",
+  gu: "ગુજરાતી",
+  ta: "தமிழ்",
+  ru: "Русский",
+  uk: "Українська",
+  zh: "中文",
+  ja: "日本語",
+  ko: "한국어",
+};
 
 export const WRITING_MODES: Array<{ id: WritingMode; label: string }> = [
   { id: "improve", label: "Improve" },
@@ -157,19 +190,37 @@ export const WRITING_MODES: Array<{ id: WritingMode; label: string }> = [
 ];
 
 export const VARIATIONS: Array<{ id: Variation; label: string }> = [
+  { id: "professional", label: "Professional" },
+  { id: "friendly", label: "Friendly" },
   { id: "simple", label: "Simple" },
   { id: "polite", label: "Polite" },
   { id: "concise", label: "Concise" },
   { id: "natural", label: "Natural" },
 ];
 
-/** The first four are the primary choices; the rest are listed after a divider. */
-export const OUTPUT_LANGUAGES: Array<{ id: OutputLanguage; label: string; primary: boolean }> =
-  OUTPUT_LANGUAGE_CODES.map((id, index) => ({
-    id,
-    label: id === "same" ? "Same as input" : LANGUAGE_LABEL[id],
-    primary: index < 4,
-  }));
+export interface OutputLanguageOption {
+  id: OutputLanguage;
+  label: string;
+  /** The language's own name, when it differs from the English label. */
+  native: string | null;
+  /** "frequent" options come first; "more" options follow, alphabetically, after a divider. */
+  group: "frequent" | "more";
+}
+
+/** The four most used choices, in this order, before every other language. */
+export const FREQUENT_OUTPUT_LANGUAGES: readonly OutputLanguage[] = ["same", "en", "hi", "hinglish"];
+
+export const OUTPUT_LANGUAGES: OutputLanguageOption[] = [
+  ...FREQUENT_OUTPUT_LANGUAGES.map((id) => languageOption(id, "frequent")),
+  ...OUTPUT_LANGUAGE_CODES.filter((id) => !FREQUENT_OUTPUT_LANGUAGES.includes(id))
+    .map((id) => languageOption(id, "more"))
+    .sort((a, b) => a.label.localeCompare(b.label, "en")),
+];
+
+function languageOption(id: OutputLanguage, group: OutputLanguageOption["group"]): OutputLanguageOption {
+  if (id === "same") return { id, label: "Same as input", native: null, group };
+  return { id, label: LANGUAGE_LABEL[id], native: NATIVE_LANGUAGE_NAME[id] ?? null, group };
+}
 
 /** The language the result is written in. "same" keeps the input language (possibly "unknown"). */
 export function resolveOutputLanguage(output: OutputLanguage, input: Language): Language {

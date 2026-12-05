@@ -12,6 +12,7 @@ import type {
   ProviderField,
   ProviderId,
   ProviderProtocol,
+  ProviderRegion,
   PricingTier,
 } from "../../../shared/ai/providers";
 
@@ -38,14 +39,28 @@ export interface ProviderDef {
   keyHint: string;
   discovery: DiscoveryKind;
   curated: CuratedModel[];
-  capabilities: { streaming: boolean; structuredOutput: boolean };
+  /**
+   * structuredOutput: native JSON-schema output (OpenAI Responses). jsonMode: the provider documents
+   * Chat Completions `response_format: {type: "json_object"}` (used for "More variations"; a model that still
+   * rejects it is retried without it, and the answer is always validated locally).
+   */
+  capabilities: { streaming: boolean; structuredOutput: boolean; jsonMode: boolean };
   fields: ProviderField[];
   hasFreeOption: boolean;
   freeNote?: string;
   docsUrl: string;
+  /** Region-bound providers: each region's endpoint (keys only work in their own region). */
+  regions?: ProviderRegion[];
+  /**
+   * For providers whose model list is PUBLIC (answers 200 without a valid key), an authenticated, token-free
+   * endpoint that Test connection calls first so an invalid key is not reported as "Connected".
+   */
+  keyCheckPath?: string;
 }
 
-const CHAT_CAP = { streaming: true, structuredOutput: false };
+const CHAT_CAP = { streaming: true, structuredOutput: false, jsonMode: false };
+/** OpenAI-compatible providers whose docs list JSON mode for chat completions. */
+const CHAT_JSON_CAP = { streaming: true, structuredOutput: false, jsonMode: true };
 
 export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   openai: {
@@ -58,7 +73,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     keyHint: "sk-…",
     discovery: "openai-list",
     curated: [], // Model tiers come from config/models.ts (Fast / Quality).
-    capabilities: { streaming: true, structuredOutput: true },
+    capabilities: { streaming: true, structuredOutput: true, jsonMode: false },
     fields: [],
     hasFreeOption: false,
     docsUrl: "https://platform.openai.com/api-keys",
@@ -78,6 +93,9 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     hasFreeOption: true,
     freeNote: "Models ending in :free are free, gated by daily rate limits.",
     docsUrl: "https://openrouter.ai/keys",
+    // GET /models is public on OpenRouter (200 even for a bogus key, verified 2026-12-05); GET /key is
+    // authenticated (401 for an invalid key) and costs no tokens.
+    keyCheckPath: "/key",
   },
   google: {
     id: "google",
@@ -131,11 +149,19 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
       { id: "qwen-plus", name: "Qwen Plus", pricing: "unknown" },
       { id: "qwen-max", name: "Qwen Max", pricing: "unknown" },
     ],
-    capabilities: CHAT_CAP,
+    capabilities: CHAT_JSON_CAP,
     fields: ["region", "baseURL"],
     hasFreeOption: true,
     freeNote: "New accounts get a time-limited free token quota per model; keys are region-bound.",
     docsUrl: "https://www.alibabacloud.com/help/en/model-studio/get-api-key",
+    regions: [
+      {
+        id: "intl",
+        label: "International (Singapore)",
+        baseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+      },
+      { id: "cn", label: "China (Beijing)", baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1" },
+    ],
   },
   zai: {
     id: "zai",
@@ -147,7 +173,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     keyHint: "your Z.ai key",
     discovery: "openai-list",
     curated: [{ id: "glm-5.1", name: "GLM-5.1", pricing: "unknown" }],
-    capabilities: CHAT_CAP,
+    capabilities: CHAT_JSON_CAP,
     fields: ["baseURL"],
     hasFreeOption: false,
     freeNote: "Free GLM models may exist; check the catalog.",
@@ -166,7 +192,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
       { id: "deepseek-flash", name: "DeepSeek Flash", pricing: "unknown" },
       { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", pricing: "unknown" },
     ],
-    capabilities: CHAT_CAP,
+    capabilities: CHAT_JSON_CAP,
     fields: [],
     hasFreeOption: false,
     docsUrl: "https://platform.deepseek.com/api_keys",
@@ -186,7 +212,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
       { id: "openai/gpt-oss-20b", name: "GPT-OSS 20B", pricing: "unknown" },
       { id: "openai/gpt-oss-120b", name: "GPT-OSS 120B", pricing: "unknown" },
     ],
-    capabilities: CHAT_CAP,
+    capabilities: CHAT_JSON_CAP,
     fields: [],
     hasFreeOption: true,
     freeNote: "Free developer tier gated by rate limits.",
@@ -202,7 +228,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     keyHint: "csk-…",
     discovery: "openai-list",
     curated: [],
-    capabilities: CHAT_CAP,
+    capabilities: CHAT_JSON_CAP,
     fields: [],
     hasFreeOption: true,
     freeNote: "Free tier gated by daily token and rate limits.",
@@ -222,7 +248,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
       { id: "mistral-medium-latest", name: "Mistral Medium (latest)", pricing: "unknown" },
       { id: "mistral-large-latest", name: "Mistral Large (latest)", pricing: "unknown" },
     ],
-    capabilities: CHAT_CAP,
+    capabilities: CHAT_JSON_CAP,
     fields: [],
     hasFreeOption: true,
     freeNote: "Free Experiment plan gated by rate limits; requires opting into data-sharing terms.",
@@ -239,7 +265,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     discovery: "openai-list",
     curated: [],
     capabilities: CHAT_CAP,
-    fields: ["displayName", "baseURL", "modelId"],
+    fields: ["displayName", "baseURL", "modelId", "headers"],
     hasFreeOption: false,
     docsUrl: "https://platform.openai.com/docs/api-reference",
   },
@@ -264,6 +290,7 @@ export function toDescriptor(def: ProviderDef): ProviderDescriptor {
     freeNote: def.freeNote,
     docsUrl: def.docsUrl,
     discovery: def.discovery !== "none",
+    ...(def.regions ? { regions: def.regions } : {}),
   };
 }
 

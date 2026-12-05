@@ -34,6 +34,9 @@ const TARGET_DETAILS: Partial<Record<Language, string>> = {
   hinglish:
     "Hinglish: Hindi written in Latin (Roman) letters, the way people type it in chat. Keep common English words where Hinglish speakers use them.",
   hi: "Hindi in Devanagari script. Keep English technical terms (frontend, backend, API, database, deployment, integration, website) in Latin letters.",
+  mixed:
+    "Hindi in Devanagari script mixed naturally with English words in Latin letters, the way Indian professionals write (English for technical and business terms, Hindi for the rest).",
+  uk: "Ukrainian in Cyrillic script.",
   ur: "Urdu in Arabic (Nastaliq) script.",
   pa: "Punjabi in Gurmukhi script.",
   zh: "Simplified Chinese.",

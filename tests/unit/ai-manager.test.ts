@@ -6,6 +6,7 @@ import { OpenAIProvider } from "../../src/main/ai/providers/openai-provider";
 import { OpenAICompatibleProvider } from "../../src/main/ai/providers/openai-compatible-provider";
 import { GeminiProvider } from "../../src/main/ai/providers/gemini-adapter";
 import { AnthropicProvider } from "../../src/main/ai/providers/anthropic-adapter";
+import type { GenerateEvent, GenerateRequest } from "../../src/main/ai/types";
 
 const crypto: SecretCrypto = {
   isEncryptionAvailable: () => true,
@@ -186,5 +187,412 @@ describe("AIManager connection test and discovery", () => {
     expect(fetchFn).not.toHaveBeenCalled();
     expect(cat.models.map((x) => x.id)).toContain("claude-sonnet-5-5");
     expect(cat.models.every((x) => x.source === "curated")).toBe(true);
+  });
+});
+
+// A client that satisfies both the Responses API and Chat Completions with a tiny valid stream.
+function fakeStreamClient(): unknown {
+  return {
+    responses: {
+      create: () =>
+        Promise.resolve(
+          (async function* () {
+            yield {
+              type: "response.output_text.delta",
+              delta: JSON.stringify({ detectedLanguage: "en", script: "latin", text: "Hi" }),
+            };
+            yield { type: "response.completed", response: { usage: null } };
+          })(),
+        ),
+    },
+    chat: {
+      completions: {
+        create: () =>
+          Promise.resolve(
+            (async function* () {
+              yield { choices: [{ delta: { content: "Hi there" }, finish_reason: null }] };
+              yield { choices: [{ delta: {}, finish_reason: "stop" }] };
+            })(),
+          ),
+      },
+    },
+  };
+}
+
+const genRequest = (): GenerateRequest => ({
+  text: "hi",
+  mode: "improve",
+  variation: null,
+  inputLanguage: "en",
+  inputScript: "latin",
+  languageConfident: true,
+  outputLanguage: "same",
+});
+
+async function collectEvents(it: AsyncIterable<GenerateEvent>): Promise<GenerateEvent[]> {
+  const out: GenerateEvent[] = [];
+  for await (const e of it) out.push(e);
+  return out;
+}
+
+/** Build a manager that captures every OpenAI-SDK client it constructs (apiKey + baseURL). */
+function managerWithCapture(activeProvider: string) {
+  const built: Array<{ apiKey: string; baseURL: string | undefined }> = [];
+  const secrets = new SecretStore(crypto, memoryPersistence());
+  const settings = memorySettings({ activeProvider });
+  const m = new AIManager({
+    secrets,
+    settings,
+    online: () => true,
+    logger: silent,
+    fetchFn: (async () => new Response("{}", { status: 200 })) as never,
+    allowLocalHttp: false,
+    openAiModel: () => MODELS.fast,
+    createOpenAIClient: (apiKey, baseURL) => {
+      built.push({ apiKey, baseURL });
+      return fakeStreamClient() as never;
+    },
+  });
+  return { m, secrets, settings, built };
+}
+
+describe("AIManager provider routing uses the right adapter AND credentials", () => {
+  const OPENAI_KEY = "sk-openai-key-aaaaaaaaaaaa";
+  const OPENROUTER_KEY = "sk-or-v1-router-bbbbbbbb";
+
+  it("OpenRouter: the OpenAI-compatible adapter with the OpenRouter base URL and key (not OpenAI's)", async () => {
+    const { m, secrets, settings, built } = managerWithCapture("openrouter");
+    secrets.save("openai", OPENAI_KEY);
+    secrets.save("openrouter", OPENROUTER_KEY);
+    settings.setModel("openrouter", "x/y:free");
+
+    const provider = m.provider();
+    expect(provider).toBeInstanceOf(OpenAICompatibleProvider);
+    const events = await collectEvents(provider.generate(genRequest(), new AbortController().signal));
+
+    expect(events.at(-1)).toMatchObject({ type: "done", text: "Hi there" });
+    expect(built).toEqual([{ apiKey: OPENROUTER_KEY, baseURL: "https://openrouter.ai/api/v1" }]);
+  });
+
+  it("OpenAI: the Responses adapter with the OpenAI key (not OpenRouter's) and the default base URL", async () => {
+    const { m, secrets, built } = managerWithCapture("openai");
+    secrets.save("openai", OPENAI_KEY);
+    secrets.save("openrouter", OPENROUTER_KEY);
+
+    const provider = m.provider();
+    expect(provider).toBeInstanceOf(OpenAIProvider);
+    const events = await collectEvents(provider.generate(genRequest(), new AbortController().signal));
+
+    expect(events.at(-1)).toMatchObject({ type: "done" });
+    expect(built).toHaveLength(1);
+    expect(built[0].apiKey).toBe(OPENAI_KEY);
+    expect(built[0].baseURL).toBeUndefined();
+  });
+
+  it("activeProviderName returns the active provider's display name", () => {
+    const { m, settings } = managerWithCapture("openrouter");
+    expect(m.activeProviderName()).toBe("OpenRouter");
+    settings.setActiveProvider("openai");
+    expect(m.activeProviderName()).toBe("OpenAI");
+  });
+});
+
+// ---- Stage 8: variations and More variations go to the ACTIVE provider, with ITS key ---------------------
+
+const KEYS = {
+  openai: "sk-openai-key-aaaaaaaaaaaa",
+  openrouter: "sk-or-v1-router-bbbbbbbb",
+  google: "AIza-google-key-cccccccc",
+  anthropic: "sk-ant-anthropic-dddddddd",
+};
+
+function sse(blocks: string[]): Response {
+  return new Response(blocks.join(""), { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
+/** A manager with every test key saved, a capturing fetch (Gemini/Anthropic) and a capturing SDK client. */
+function routedManager(activeProvider: string) {
+  const fetches: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+  const clients: Array<{
+    apiKey: string;
+    baseURL: string | undefined;
+    bodies: Array<Record<string, unknown>>;
+  }> = [];
+  const fetchFn = async (url: string | URL, init?: RequestInit) => {
+    const entry = {
+      url: String(url),
+      headers: (init?.headers ?? {}) as Record<string, string>,
+      body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {},
+    };
+    fetches.push(entry);
+    const answer = JSON.stringify({ variations: [{ text: "Version one." }, { text: "Version two." }] });
+    if (entry.url.includes(":generateContent"))
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: answer }] } }] }));
+    if (entry.url.includes(":streamGenerateContent"))
+      return sse([
+        `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "Gemini text." }] } }] })}\n\n`,
+      ]);
+    if (entry.url.endsWith("/messages") && entry.body.tools)
+      return new Response(
+        JSON.stringify({
+          content: [{ type: "tool_use", name: "submit_alternatives", input: JSON.parse(answer) }],
+        }),
+      );
+    if (entry.url.endsWith("/messages"))
+      return sse([
+        `event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", delta: { type: "text_delta", text: "Claude text." } })}\n\n`,
+      ]);
+    return new Response("{}", { status: 200 });
+  };
+  const secrets = new SecretStore(crypto, memoryPersistence());
+  for (const [id, key] of Object.entries(KEYS)) secrets.save(id, key);
+  const settings = memorySettings({ activeProvider });
+  settings.setModel("openrouter", "x/y:free");
+  settings.setModel("google", "gemini-3.5-flash");
+  settings.setModel("anthropic", "claude-sonnet-5-5");
+  const m = new AIManager({
+    secrets,
+    settings,
+    online: () => true,
+    logger: silent,
+    fetchFn: fetchFn as never,
+    allowLocalHttp: false,
+    openAiModel: () => MODELS.fast,
+    createOpenAIClient: (apiKey, baseURL) => {
+      const record = { apiKey, baseURL, bodies: [] as Array<Record<string, unknown>> };
+      clients.push(record);
+      const answer = JSON.stringify({ variations: [{ text: "Version one." }, { text: "Version two." }] });
+      return {
+        responses: {
+          create: async (body: Record<string, unknown>) => {
+            record.bodies.push(body);
+            const json =
+              body.text && (body.text as { format: { name: string } }).format.name === "typeease_alternatives"
+                ? answer
+                : JSON.stringify({ detectedLanguage: "en", script: "latin", text: "OpenAI text." });
+            return (async function* () {
+              yield { type: "response.output_text.delta", delta: json };
+              yield { type: "response.completed", response: { usage: null } };
+            })();
+          },
+        },
+        chat: {
+          completions: {
+            create: async (body: Record<string, unknown>) => {
+              record.bodies.push(body);
+              const text =
+                body.max_tokens &&
+                String((body.messages as Array<{ content: string }>)[0].content).includes("alternative")
+                  ? answer
+                  : "OpenRouter text.";
+              return (async function* () {
+                yield { choices: [{ delta: { content: text }, finish_reason: "stop" }] };
+              })();
+            },
+          },
+        },
+      } as never;
+    },
+  });
+  return { m, settings, fetches, clients };
+}
+
+const variationRequest = (): GenerateRequest => ({ ...genRequest(), variation: "polite" });
+
+describe("Stage 8 provider regression: variations use the selected provider and its credentials", () => {
+  it("OpenRouter variations use OpenRouter (base URL + key) and carry the variation instruction", async () => {
+    const { m, clients, fetches } = routedManager("openrouter");
+    const events = await collectEvents(
+      m.provider().generate(variationRequest(), new AbortController().signal),
+    );
+    expect(events.at(-1)).toMatchObject({ type: "done", text: "OpenRouter text." });
+    expect(clients).toHaveLength(1);
+    expect(clients[0]).toMatchObject({ apiKey: KEYS.openrouter, baseURL: "https://openrouter.ai/api/v1" });
+    const system = (clients[0].bodies[0].messages as Array<{ content: string }>)[0].content;
+    expect(system).toContain("Variation: Polite");
+    expect(fetches).toHaveLength(0); // nothing went to Gemini/Anthropic
+  });
+
+  it("OpenAI variations use OpenAI with the OpenAI key", async () => {
+    const { m, clients } = routedManager("openai");
+    await collectEvents(m.provider().generate(variationRequest(), new AbortController().signal));
+    expect(clients[0].apiKey).toBe(KEYS.openai);
+    expect(String(clients[0].bodies[0].instructions)).toContain("Variation: Polite");
+  });
+
+  it("Gemini variations use the native Gemini API with the Google key", async () => {
+    const { m, fetches, clients } = routedManager("google");
+    const events = await collectEvents(
+      m.provider().generate(variationRequest(), new AbortController().signal),
+    );
+    expect(events.at(-1)).toMatchObject({ type: "done", text: "Gemini text." });
+    expect(fetches[0].url).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:streamGenerateContent?alt=sse",
+    );
+    expect(fetches[0].headers["x-goog-api-key"]).toBe(KEYS.google);
+    expect(JSON.stringify(fetches[0].body)).toContain("Variation: Polite");
+    expect(clients).toHaveLength(0); // never the OpenAI SDK
+  });
+
+  it("Anthropic variations use the Claude Messages API with the Anthropic key", async () => {
+    const { m, fetches } = routedManager("anthropic");
+    const events = await collectEvents(
+      m.provider().generate(variationRequest(), new AbortController().signal),
+    );
+    expect(events.at(-1)).toMatchObject({ type: "done", text: "Claude text." });
+    expect(fetches[0].url).toBe("https://api.anthropic.com/v1/messages");
+    expect(fetches[0].headers["x-api-key"]).toBe(KEYS.anthropic);
+    expect(String(fetches[0].body.system)).toContain("Variation: Polite");
+  });
+
+  it("More variations also go to the active provider with its key", async () => {
+    for (const [id, check] of [
+      [
+        "google",
+        (r: ReturnType<typeof routedManager>) => r.fetches[0].headers["x-goog-api-key"] === KEYS.google,
+      ],
+      [
+        "anthropic",
+        (r: ReturnType<typeof routedManager>) => r.fetches[0].headers["x-api-key"] === KEYS.anthropic,
+      ],
+      ["openrouter", (r: ReturnType<typeof routedManager>) => r.clients[0].apiKey === KEYS.openrouter],
+      ["openai", (r: ReturnType<typeof routedManager>) => r.clients[0].apiKey === KEYS.openai],
+    ] as const) {
+      const routed = routedManager(id);
+      const alternatives = await routed.m.provider().generateAlternatives!(
+        genRequest(),
+        2,
+        new AbortController().signal,
+      );
+      expect(
+        alternatives.map((a) => a.text),
+        id,
+      ).toEqual(["Version one.", "Version two."]);
+      expect(check(routed), id).toBe(true);
+    }
+  });
+
+  it("switching provider never reuses another provider's key", async () => {
+    const routed = routedManager("google");
+    await collectEvents(routed.m.provider().generate(genRequest(), new AbortController().signal));
+    routed.settings.setActiveProvider("anthropic");
+    await collectEvents(routed.m.provider().generate(genRequest(), new AbortController().signal));
+    expect(routed.fetches.map((f) => f.headers["x-goog-api-key"] ?? f.headers["x-api-key"])).toEqual([
+      KEYS.google,
+      KEYS.anthropic,
+    ]);
+    expect(routed.fetches[1].headers).not.toHaveProperty("x-goog-api-key");
+  });
+
+  it("activeRoute names the provider and model used for the session cache and error copy", () => {
+    const { m, settings } = routedManager("openrouter");
+    expect(m.activeRoute()).toEqual({
+      providerId: "openrouter",
+      providerName: "OpenRouter",
+      modelId: "x/y:free",
+    });
+    settings.setActiveProvider("anthropic");
+    expect(m.activeRoute()).toEqual({
+      providerId: "anthropic",
+      providerName: "Anthropic Claude",
+      modelId: "claude-sonnet-5-5",
+    });
+  });
+});
+
+describe("Stage 8 provider configuration", () => {
+  it("custom headers: non-secret headers are saved and sent; credential-like headers are refused", async () => {
+    const fetchFn = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: "local-model" }] })));
+    const { manager: m } = manager({ fetchFn: fetchFn as never });
+    m.saveKey("custom", "sk-custom-key-0000");
+    expect(m.setConfig("custom", "baseURL", "https://llm.example.com/v1").ok).toBe(true);
+    expect(m.setConfig("custom", "headers", "X-Org-Id: team-1\n  X-Region : eu ").ok).toBe(true);
+    expect(m.statusOf("custom").config.headers).toBe("X-Org-Id: team-1\nX-Region: eu");
+    for (const bad of [
+      "Authorization: Bearer x",
+      "X-Api-Key: secret",
+      "Cookie: a=b",
+      "no colon here",
+      "Host: x",
+    ]) {
+      const result = m.setConfig("custom", "headers", bad);
+      expect(result.ok, bad).toBe(false);
+    }
+    expect(m.setConfig("openrouter", "headers", "X-Org-Id: a").ok).toBe(false); // only Custom has headers
+    await m.testConnection("custom");
+    const headers = (fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1].headers as Record<
+      string,
+      string
+    >;
+    expect(headers["X-Org-Id"]).toBe("team-1");
+    expect(headers.authorization).toBe("Bearer sk-custom-key-0000");
+  });
+
+  it("Qwen: choosing a region sets that region's endpoint", () => {
+    const { manager: m } = manager();
+    expect(m.setConfig("qwen", "region", "cn").ok).toBe(true);
+    expect(m.statusOf("qwen").config).toMatchObject({
+      region: "cn",
+      baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    });
+    expect(m.setConfig("qwen", "region", "mars").ok).toBe(false);
+    expect(
+      m
+        .state()
+        .providers.find((p) => p.id === "qwen")
+        ?.regions?.map((r) => r.id),
+    ).toEqual(["intl", "cn"]);
+  });
+});
+
+describe("OpenRouter key check (public model list)", () => {
+  it("an invalid key is reported as invalid even though /models answers 200", async () => {
+    const urls: string[] = [];
+    const fetchFn = async (url: string | URL) => {
+      urls.push(String(url));
+      if (String(url).endsWith("/key"))
+        return new Response('{"error":{"message":"User not found.","code":401}}', { status: 401 });
+      return new Response(
+        JSON.stringify({ data: [{ id: "a/b:free", pricing: { prompt: "0", completion: "0" } }] }),
+      );
+    };
+    const { manager: m } = manager({ fetchFn: fetchFn as never });
+    m.saveKey("openrouter", "sk-or-v1-revoked-0000000000");
+    const status = await m.testConnection("openrouter");
+    expect(status.connection).toBe("invalid");
+    expect(urls[0]).toBe("https://openrouter.ai/api/v1/key");
+    expect(urls.some((u) => u.endsWith("/models"))).toBe(false); // never reached
+  });
+
+  it("a valid key passes the key check, then lists models", async () => {
+    const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+    const fetchFn = async (url: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), headers: init?.headers as Record<string, string> });
+      if (String(url).endsWith("/key"))
+        return new Response(JSON.stringify({ data: { label: "test", is_free_tier: true } }));
+      return new Response(
+        JSON.stringify({ data: [{ id: "a/b:free", pricing: { prompt: "0", completion: "0" } }] }),
+      );
+    };
+    const { manager: m } = manager({ fetchFn: fetchFn as never });
+    m.saveKey("openrouter", "sk-or-v1-valid-00000000000");
+    expect((await m.testConnection("openrouter")).connection).toBe("connected");
+    expect(calls.map((c) => c.url)).toEqual([
+      "https://openrouter.ai/api/v1/key",
+      "https://openrouter.ai/api/v1/models",
+    ]);
+    expect(calls[0].headers.authorization).toBe("Bearer sk-or-v1-valid-00000000000");
+  });
+
+  it("providers whose model list is authenticated need no extra call", async () => {
+    const urls: string[] = [];
+    const fetchFn = async (url: string | URL) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify({ data: [{ id: "llama-3.3-70b-versatile" }] }));
+    };
+    const { manager: m } = manager({ fetchFn: fetchFn as never });
+    m.saveKey("groq", "gsk_abcdefabcdef1234");
+    await m.testConnection("groq");
+    expect(urls).toEqual(["https://api.groq.com/openai/v1/models"]);
   });
 });

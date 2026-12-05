@@ -68,6 +68,17 @@ export const IpcChannels = {
   SELECTION_BUTTON_HOVER: "selection-button:hover",
   SELECTION_BUTTON_RESIZE: "selection-button:resize",
 
+  // History (Stage 9)
+  HISTORY_LIST: "history:list",
+  HISTORY_SEARCH: "history:search",
+  HISTORY_GET: "history:get",
+  HISTORY_DELETE: "history:delete",
+  HISTORY_CLEAR: "history:clear",
+  HISTORY_STATS: "history:stats",
+  // Dashboard (Stage 9)
+  DASHBOARD_GET_STATS: "dashboard:get-stats",
+  DASHBOARD_GET_RECENT: "dashboard:get-recent",
+
   // Logging (renderer -> main)
   LOG_WRITE: "log:write",
 

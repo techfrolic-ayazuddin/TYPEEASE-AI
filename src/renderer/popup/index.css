@@ -130,16 +130,35 @@
   );
 }
 
+/* Show changes: added words on a subtle green background (text stays readable), removed words red + struck. */
 .diff-added {
-  color: var(--color-success);
-  background: color-mix(in srgb, var(--color-success) 14%, transparent);
+  color: var(--color-fg);
+  background: color-mix(in srgb, var(--color-success) 18%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-success) 22%, transparent) inset;
   border-radius: 3px;
+  padding: 0 1px;
 }
 .diff-removed {
   color: var(--color-danger);
   text-decoration: line-through;
   text-decoration-thickness: 1px;
   opacity: 0.85;
+}
+
+/* Variation chip while its result is generated: a subtle sweep across the chip. */
+.chip-loading::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--color-accent-fg) 22%, transparent) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: popup-shimmer 1.1s linear infinite;
 }
 
 /* Reduced motion: from the OS (media query) or the app setting (data attribute on <html>). */
@@ -151,8 +170,12 @@
     animation-duration: 0.01ms !important;
   }
   .skeleton-line,
-  .stream-caret {
+  .stream-caret,
+  .chip-loading::after {
     animation: none !important;
+  }
+  .chip-loading::after {
+    background: color-mix(in srgb, var(--color-accent-fg) 12%, transparent);
   }
 }
 html[data-reduce-motion="true"] *,
@@ -162,8 +185,13 @@ html[data-reduce-motion="true"] *::after {
   animation-duration: 0.01ms !important;
 }
 html[data-reduce-motion="true"] .skeleton-line,
-html[data-reduce-motion="true"] .stream-caret {
+html[data-reduce-motion="true"] .stream-caret,
+html[data-reduce-motion="true"] .chip-loading::after {
   animation: none !important;
+}
+/* Reduced motion: a static tint instead of the sweep. */
+html[data-reduce-motion="true"] .chip-loading::after {
+  background: color-mix(in srgb, var(--color-accent-fg) 12%, transparent);
 }
 
 @keyframes popup-shimmer {

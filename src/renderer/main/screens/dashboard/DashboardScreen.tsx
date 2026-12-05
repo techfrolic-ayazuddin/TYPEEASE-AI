@@ -1,8 +1,8 @@
 /**
- * TypeEase AI - Dashboard.
+ * TypeEase AI - Dashboard (Stage 9).
  *
- * Stage 1 shows real application status and honest zero values. Usage numbers start
- * counting once the writing assistant ships in a later stage.
+ * Real usage stats from UsageRepository, recent activity from history/usage events,
+ * language breakdown SVG bar chart, quick actions.
  */
 import {
   ArrowRight,
@@ -24,7 +24,7 @@ import {
   WandSparkles,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { AIState } from "../../../../shared/ai/providers";
 import { Badge } from "../../../../shared/ui/Badge";
 import { Button } from "../../../../shared/ui/Button";
@@ -38,18 +38,56 @@ import { statusDetail, useAppStore } from "../../stores/appStore";
 import type { AppStatus } from "../../../../shared/types/ipc";
 import { useStore } from "../../stores/uiStore";
 import { HELPER_STATE_LABEL, helperTone, useHelperStore } from "../../stores/helperStore";
+import { useSettingsStore } from "../../stores/settingsStore";
+import type { DashboardStats, RecentActivityItem } from "../../../../shared/types/history";
+
+function formatDate(ms: number): string {
+  const d = new Date(ms);
+  const now = new Date();
+  const diff = now.getTime() - ms;
+  if (diff < 60_000) return "Just now";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return d.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: sameYear ? undefined : "numeric",
+  });
+}
 
 export function DashboardScreen() {
   const openSettings = useStore((s) => s.openSettings);
   const setActiveScreen = useStore((s) => s.setActiveScreen);
   const status = useAppStore((s) => s.status);
+  const keepHistory = useSettingsStore((s) => s.settings.privacy.keepHistory);
+
+  const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [recentItems, setRecentItems] = useState<RecentActivityItem[]>([]);
+
+  const loadStats = useCallback(async () => {
+    try {
+      const [s, r] = await Promise.all([
+        window.electronAPI.dashboard.getStats(),
+        window.electronAPI.dashboard.getRecent(),
+      ]);
+      setStats(s);
+      setRecentItems(r.items);
+    } catch {
+      // Graceful degradation: stats stay null
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats]);
 
   return (
     <div className="space-y-8">
       <PageHeader
         eyebrow={greetingFor(new Date())}
         title="Welcome to TypeEase AI"
-        description="A calm writing assistant for every Windows app. Select text and click Improve: TypeEase AI rewrites it with your chosen AI provider in the same language and script. Connect a provider with your own API key in Settings → AI to start."
+        description="A calm writing assistant for every Windows app. Select text and click Improve: TypeEase AI rewrites it with your chosen AI provider in the same language and script."
         actions={
           <Button variant="secondary" onClick={() => openSettings("general")}>
             <Settings2 />
@@ -65,10 +103,27 @@ export function DashboardScreen() {
           <span id="overview-heading">Overview</span>
         </SectionTitle>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <MetricCard icon={WandSparkles} label="Improvements" value="0" />
-          <MetricCard icon={Type} label="Words refined" value="0" />
-          <MetricCard icon={Clock3} label="Time saved" value="0" unit="min" />
-          <MetricCard icon={Languages} label="Languages used" value="0" />
+          <MetricCard
+            icon={WandSparkles}
+            label="Improvements"
+            value={stats ? String(stats.totalImprovements) : "—"}
+            sub={stats ? `${stats.thisWeek} this week` : undefined}
+          />
+          <MetricCard
+            icon={Type}
+            label="Words refined"
+            value={stats ? formatNumber(stats.wordsImproved) : "—"}
+          />
+          <MetricCard
+            icon={Clock3}
+            label="Top language"
+            value={stats?.topLanguage ?? "—"}
+          />
+          <MetricCard
+            icon={Languages}
+            label="Languages"
+            value={stats ? String(stats.languageBreakdown.length) : "—"}
+          />
         </div>
       </section>
 
@@ -85,47 +140,131 @@ export function DashboardScreen() {
             <span id="activity-heading">Recent activity</span>
           </SectionTitle>
           <Card padding="none">
-            <EmptyState
-              compact
-              icon={<History />}
-              title="No activity yet"
-              description="When you improve text with TypeEase AI, your latest edits will appear here so you can review or reuse them."
-            />
+            {recentItems.length === 0 ? (
+              <EmptyState
+                compact
+                icon={<History />}
+                title="No activity yet"
+                description="When you improve text with TypeEase AI, your latest edits will appear here."
+              />
+            ) : (
+              <ul role="list" aria-label="Recent activity">
+                {recentItems.map((item) => (
+                  <RecentRow
+                    key={item.id}
+                    item={item}
+                    historyEnabled={keepHistory}
+                  />
+                ))}
+              </ul>
+            )}
           </Card>
         </section>
 
-        <section aria-labelledby="actions-heading">
-          <SectionTitle>
-            <span id="actions-heading">Quick actions</span>
-          </SectionTitle>
-          <Card padding="none" className="divide-y divide-line-subtle overflow-hidden">
-            <QuickAction
-              icon={Settings2}
-              title="Open settings"
-              hint={<KeyCombo keys={["Ctrl", ","]} />}
-              onClick={() => openSettings("general")}
-            />
-            <QuickAction
-              icon={Keyboard}
-              title="Keyboard shortcuts"
-              onClick={() => openSettings("shortcuts")}
-            />
-            <QuickAction
-              icon={History}
-              title="Browse history"
-              hint={<KeyCombo keys={["Ctrl", "2"]} />}
-              onClick={() => setActiveScreen("history")}
-            />
-            <QuickAction
-              icon={EyeOff}
-              title="Hide to tray"
-              onClick={() => void window.electronAPI.app.hideToTray()}
-            />
-          </Card>
-        </section>
+        <div className="space-y-6">
+          {stats && stats.languageBreakdown.length > 0 && (
+            <section aria-labelledby="languages-heading">
+              <SectionTitle>
+                <span id="languages-heading">Languages</span>
+              </SectionTitle>
+              <Card padding="sm">
+                <LanguageChart breakdown={stats.languageBreakdown} />
+              </Card>
+            </section>
+          )}
+
+          <section aria-labelledby="actions-heading">
+            <SectionTitle>
+              <span id="actions-heading">Quick actions</span>
+            </SectionTitle>
+            <Card padding="none" className="divide-y divide-line-subtle overflow-hidden">
+              <QuickAction
+                icon={Settings2}
+                title="Open settings"
+                hint={<KeyCombo keys={["Ctrl", ","]} />}
+                onClick={() => openSettings("general")}
+              />
+              <QuickAction
+                icon={Keyboard}
+                title="Keyboard shortcuts"
+                onClick={() => openSettings("shortcuts")}
+              />
+              <QuickAction
+                icon={History}
+                title="Browse history"
+                hint={<KeyCombo keys={["Ctrl", "2"]} />}
+                onClick={() => setActiveScreen("history")}
+              />
+              <QuickAction
+                icon={EyeOff}
+                title="Hide to tray"
+                onClick={() => void window.electronAPI.app.hideToTray()}
+              />
+            </Card>
+          </section>
+        </div>
       </div>
 
       <HowItWorks />
+    </div>
+  );
+}
+
+function formatNumber(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+function RecentRow({ item, historyEnabled }: { item: RecentActivityItem; historyEnabled: boolean }) {
+  return (
+    <li className="border-b border-line-subtle px-5 py-3.5 last:border-0">
+      <div className="mb-1 flex items-center gap-2">
+        <span className="text-label font-medium capitalize text-accent-fg">{item.mode}</span>
+        {item.input_language && (
+          <span className="text-label text-fg-subtle">{item.input_language}</span>
+        )}
+        <span className="ml-auto text-label text-fg-subtle">{formatDate(item.created_at)}</span>
+      </div>
+      {historyEnabled && item.result_preview ? (
+        <p className="line-clamp-2 text-small text-fg-muted">{item.result_preview}</p>
+      ) : (
+        <p className="text-small text-fg-subtle italic">
+          {historyEnabled ? item.app_name : "Text not saved — history is off"}
+        </p>
+      )}
+    </li>
+  );
+}
+
+function LanguageChart({
+  breakdown,
+}: {
+  breakdown: Array<{ language: string; count: number }>;
+}) {
+  const max = Math.max(...breakdown.map((b) => b.count), 1);
+  const display = breakdown.slice(0, 6);
+
+  return (
+    <div className="space-y-2" aria-label="Language breakdown">
+      {display.map(({ language, count }) => {
+        const pct = Math.round((count / max) * 100);
+        return (
+          <div key={language} className="space-y-1">
+            <div className="flex items-center justify-between text-label">
+              <span className="text-fg">{language || "Unknown"}</span>
+              <span className="tabular-nums text-fg-muted">{count}</span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-surface-3">
+              <div
+                className="h-full rounded-full bg-accent transition-all duration-500"
+                style={{ width: `${pct}%` }}
+                role="presentation"
+              />
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -219,7 +358,6 @@ function HelperStatusItem() {
   );
 }
 
-/** Writing assistant readiness from the active provider's status (Stage 7, multi-provider). */
 function AssistantStatusItem() {
   const [state, setState] = useState<AIState | null>(null);
   useEffect(() => {
@@ -276,12 +414,12 @@ function MetricCard({
   icon: Icon,
   label,
   value,
-  unit,
+  sub,
 }: {
   icon: LucideIcon;
   label: string;
   value: string;
-  unit?: string;
+  sub?: string;
 }) {
   return (
     <Card padding="sm" className="group">
@@ -294,9 +432,8 @@ function MetricCard({
       </div>
       <p className="mt-3 flex items-baseline gap-1">
         <span className="text-metric font-semibold tabular-nums text-fg">{value}</span>
-        {unit ? <span className="text-small text-fg-subtle">{unit}</span> : null}
       </p>
-      <p className="mt-1 text-label text-fg-subtle">No activity yet</p>
+      <p className="mt-1 text-label text-fg-subtle">{sub ?? " "}</p>
     </Card>
   );
 }
@@ -356,7 +493,7 @@ function HowItWorks() {
       <SectionTitle action={<Badge variant="accent">How it works</Badge>}>
         <span id="how-heading" className="flex items-center gap-2">
           <Sparkles className="size-4 text-accent-fg" aria-hidden="true" />
-          How TypeEase AI will work
+          How TypeEase AI works
         </span>
       </SectionTitle>
       <ol className="grid gap-3 md:grid-cols-3">

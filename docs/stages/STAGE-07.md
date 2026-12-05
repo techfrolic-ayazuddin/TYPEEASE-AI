@@ -101,6 +101,10 @@ context badges, Refresh + last-updated).
 | Improve (English) in Notepad          | ✅ real streaming, "need" → "needs"                                                |
 | Improve (Hinglish)                    | ✅ "…aane me…" → "…aane mein…", stayed Latin-script Hinglish (script guard passed) |
 
+> **Correction (Stage 8):** OpenRouter's `GET /models` is public — it answers 200 even for an invalid key — so
+> the "connected" Test connection result above did not prove the key. The live **generation** results above
+> were genuine. Since Stage 8, Test connection validates OpenRouter keys on `GET /key` (see STAGE-08.md).
+
 The normalized events, cache, cancellation, timeout, script guard and Apply are shared with Stages 5–6, so
 they behave identically regardless of provider.
 
@@ -108,6 +112,19 @@ they behave identically regardless of provider.
 
 - `maxOutputTokens` took a whole `ModelConfig`; the fetch adapters only have a cap, so it now takes a cap number.
 - `SecretStore` was single-key; refactored to per-provider with a migration from the Stage 5 `openaiApiKey`.
+- **Auth block was global and mislabelled (post-release fix).** A 401 set one process-wide `authBlocked`
+  boolean that was only cleared on `key-changed`, so a failure under any provider blocked _every_ provider —
+  and switching the active provider to a working one (e.g. OpenRouter) did not clear it. The error copy also
+  hardcoded "OpenAI", so it read "Update your OpenAI API key" even when OpenRouter was active. Fixes:
+  (1) `AIService` now keys the auth block by the **active provider id** (`activeProviderId` option); a 401 on
+  one provider never blocks another, and a success or a `key-changed` for a provider lifts only its own block.
+  (2) `AIManager.provider()`'s adapter id was a constant (`openai-compatible`) so logs/cache could not tell
+  providers apart — the cache key and the "AI request"/"AI request routing" logs now use the active provider
+  id (safe diagnostics: provider + adapter + model, never keys/headers/text). (3) `resolveAiErrorCopy(kind,
+providerName)` substitutes the active provider's display name into the copy, plumbed to the popup via
+  `PopupState.providerName`. Regression tests: `ai-service.test.ts` (per-provider block scoping),
+  `ai-manager.test.ts` (OpenRouter vs OpenAI adapter + credential + base-URL isolation), `ai-error-copy.test.ts`
+  (provider-specific copy, no hardcoded brand), `popup-controller.test.ts` (failure names the active provider).
 
 ## Limitations
 

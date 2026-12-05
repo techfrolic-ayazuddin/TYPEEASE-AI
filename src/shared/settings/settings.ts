@@ -25,7 +25,7 @@ export const PauseStateSchema = z.object({
 });
 export type PauseState = z.infer<typeof PauseStateSchema>;
 
-export const SETTINGS_VERSION = 2;
+export const SETTINGS_VERSION = 3;
 
 /** Stage 5: OpenAI model tier (model IDs live in src/main/ai/config/models.ts). */
 export const ModelTierSchema = z.enum(["fast", "quality"]);
@@ -102,8 +102,10 @@ export const SettingsSchema = z.object({
     .prefault({}),
   privacy: z
     .object({
-      /** Preference only: writing history itself arrives in a later stage. */
+      /** Stage 9: whether to store original + improved text in writing history. */
       keepHistory: z.boolean().catch(true).default(true),
+      /** Stage 9: how long to keep history entries before automatic pruning. */
+      historyRetention: z.enum(["7d", "30d", "90d", "forever"]).catch("forever").default("forever"),
     })
     .prefault({}),
 });
@@ -120,6 +122,12 @@ export const SettingsUpdateSchema = z.discriminatedUnion("path", [
   z.object({ path: z.literal("appearance.interfaceScale"), value: InterfaceScaleSchema }).strict(),
   z.object({ path: z.literal("appearance.reduceMotion"), value: z.boolean() }).strict(),
   z.object({ path: z.literal("privacy.keepHistory"), value: z.boolean() }).strict(),
+  z
+    .object({
+      path: z.literal("privacy.historyRetention"),
+      value: z.enum(["7d", "30d", "90d", "forever"]),
+    })
+    .strict(),
   z.object({ path: z.literal("selection.showButton"), value: z.boolean() }).strict(),
   z.object({ path: z.literal("selection.hotkeyEnabled"), value: z.boolean() }).strict(),
   z.object({ path: z.literal("selection.enabled"), value: z.boolean() }).strict(),

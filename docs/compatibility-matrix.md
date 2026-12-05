@@ -7,6 +7,24 @@ Compatibility Lab) over the DevTools protocol.
 
 Legend: ✅ verified · ❌ verified to be refused (by design) · — not tested
 
+## Microsoft Teams (new client) investigation (2026-12-05)
+
+Investigated read-only on the user's self-chat ("… (You)"), composer only; nothing typed or sent.
+
+| Check                     | Finding                                                                                                                                                          |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Process / identity        | Foreground window `ms-teams.exe` (MSIX, `MSTeams_26288.2004.5269.3420`), class `TeamsWebView`. Content is rendered by `msedgewebview2.exe` in child windows.      |
+| Per-app rule              | `ms-teams.exe` → Auto (`uia-auto`). Not blocked.                                                                                                                 |
+| SecurityFilter            | Not involved (Teams and WebView2 are not terminals or password managers).                                                                                        |
+| UI Automation             | Composer = `Edit` "Type a message" (CKEditor 5), **process `msedgewebview2.exe`**, TextPattern + ValuePattern, not read-only, not password, keyboard-focusable. |
+| Cause (before the fix)    | The helper rejected any focused element whose process differs from the foreground window's (`FocusMismatch` → `unsupported-application`), so no button.          |
+| Fix (TypeEase.Agent)      | `Apps/HostedContent.cs`: focus in another process is accepted only if that process owns a window **inside** the target's top-level window and is not blocked.     |
+| Live check after the fix  | — not completed: Teams was switched away/minimized during the test window, so the guarded script clicked nothing. Pending (Stage 12).                            |
+
+Unit tests: `HostedContentTests` (renderer inside the window accepted; unrelated process, embedded terminal or
+password manager, unreadable process name rejected). Same pattern likely affects other WebView2/CEF hosts
+(WhatsApp Desktop, new Outlook `olk.exe`); not tested.
+
 ## Stage 5: real AI engine (2026-12-04)
 
 No OpenAI API key was available, so **no live generation was verified**. Real OpenAI was reached with an

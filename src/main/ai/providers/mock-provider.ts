@@ -8,8 +8,10 @@
  * Stage 5 replaces it with a real provider implementing the same AIProvider interface.
  */
 import { resolveOutputLanguage, type Language, LANGUAGE_LABEL } from "../../../shared/ai/types";
+import { parseAlternatives } from "../prompts";
 import {
   type AIProvider,
+  type Alternative,
   type GenerateEvent,
   type GenerateRequest,
   GenerationCancelledError,
@@ -185,4 +187,31 @@ export class MockAIProvider implements AIProvider {
     }
     yield { type: "done", text: streamed };
   }
+
+  /** Deterministic "More variations": two distinct rewrites, validated by the same parser as real providers. */
+  async generateAlternatives(
+    request: GenerateRequest,
+    count: number,
+    signal: AbortSignal,
+  ): Promise<Alternative[]> {
+    const seed = hash(`${request.text}|alternatives|${request.mode}|${request.outputLanguage}`);
+    await sleep(between(this.timing.firstToken, seed), signal);
+    if (this.allowErrorToken && request.text.includes(MOCK_ERROR_TOKEN)) {
+      throw new Error("The mock AI service is unavailable. Try again.");
+    }
+    return parseAlternatives({ variations: mockAlternatives(request, count) }, request.text, count);
+  }
+}
+
+/** `count` distinct mock rewrites (pure, unit tested): different variation styles, then numbered fallbacks. */
+export function mockAlternatives(request: GenerateRequest, count: number): Array<{ text: string }> {
+  const texts: string[] = [];
+  for (const variation of ["natural", "simple", "polite", "concise", "friendly"] as const) {
+    if (texts.length === count) break;
+    const text = mockImprove({ ...request, variation }).text;
+    if (!texts.includes(text)) texts.push(text);
+  }
+  const base = mockImprove(request).text;
+  for (let i = texts.length; i < count; i++) texts.push(`${base} (${i + 1})`);
+  return texts.map((text) => ({ text }));
 }

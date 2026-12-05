@@ -14,11 +14,20 @@ import type {
 } from "openai/resources/responses/responses";
 import { LANGUAGE_SCRIPT, LanguageSchema, ScriptSchema } from "../../../shared/ai/types";
 import { AIError } from "../errors";
-import { maxOutputTokens, type ModelConfig } from "../config/models";
-import { buildPrompt, ModelAnswerSchema, RESPONSE_SCHEMA, stripCommentary } from "../prompts";
+import { alternativesOutputTokens, maxOutputTokens, type ModelConfig } from "../config/models";
+import {
+  ALTERNATIVES_SCHEMA,
+  buildAlternativesPrompt,
+  buildPrompt,
+  ModelAnswerSchema,
+  parseAlternatives,
+  RESPONSE_SCHEMA,
+  stripCommentary,
+} from "../prompts";
 import {
   GenerationCancelledError,
   type AIProvider,
+  type Alternative,
   type GenerateEvent,
   type GenerateRequest,
 } from "../types";
@@ -39,6 +48,39 @@ export interface OpenAIConnection {
 }
 
 export const RESPONSE_FORMAT_NAME = "typeease_rewrite";
+export const ALTERNATIVES_FORMAT_NAME = "typeease_alternatives";
+
+/** Responses API body for "More variations": Structured Outputs with the alternatives schema (exported for tests). */
+export function buildAlternativesBody(
+  request: GenerateRequest,
+  model: ModelConfig,
+  count: number,
+): ResponseCreateParamsStreaming {
+  const prompt = buildAlternativesPrompt(request, count);
+  const nonLatinTarget = prompt.translating && LANGUAGE_SCRIPT[prompt.target] !== "latin";
+  return {
+    model: model.id,
+    instructions: prompt.system,
+    input: [{ role: "user", content: prompt.user }],
+    stream: true,
+    store: false,
+    max_output_tokens: alternativesOutputTokens(
+      request.text,
+      model.maxOutputTokensCap,
+      count,
+      nonLatinTarget,
+    ),
+    ...(model.reasoningEffort ? { reasoning: { effort: model.reasoningEffort } } : {}),
+    text: {
+      format: {
+        type: "json_schema",
+        name: ALTERNATIVES_FORMAT_NAME,
+        strict: true,
+        schema: ALTERNATIVES_SCHEMA as unknown as Record<string, unknown>,
+      },
+    },
+  };
+}
 
 /** Build the Responses API request body (exported for tests). */
 export function buildRequestBody(
@@ -90,7 +132,7 @@ function errorFromStreamCode(code: string | null | undefined, message: string): 
 
 export class OpenAIProvider implements AIProvider {
   readonly id = "openai";
-  readonly supportsVariations = false; // Real variations arrive in a later stage.
+  readonly supportsVariations = true; // Stage 8: variations are part of the prompt (prompts/variations.ts).
 
   /** `connect` throws AIError("not-configured") when no API key is saved. */
   constructor(private readonly connect: () => Promise<OpenAIConnection>) {}
@@ -179,5 +221,40 @@ export class OpenAIProvider implements AIProvider {
       script: answer.data.script,
       usage,
     };
+  }
+
+  /** "More variations": Structured Outputs guarantee the JSON shape; the answer is still validated locally. */
+  async generateAlternatives(
+    request: GenerateRequest,
+    count: number,
+    signal: AbortSignal,
+  ): Promise<Alternative[]> {
+    const { client, model } = await this.connect();
+    if (signal.aborted) throw new GenerationCancelledError();
+    const stream = await client.responses.create(buildAlternativesBody(request, model, count), { signal });
+    let buffer = "";
+    for await (const event of stream) {
+      if (signal.aborted) throw new GenerationCancelledError();
+      switch (event.type) {
+        case "response.output_text.delta":
+          buffer += event.delta;
+          break;
+        case "response.incomplete": {
+          const reason = event.response.incomplete_details?.reason ?? "unknown";
+          throw new AIError("bad-response", `Response incomplete (${reason})`, { code: reason });
+        }
+        case "response.failed": {
+          const failure = event.response.error;
+          throw errorFromStreamCode(failure?.code ?? null, failure?.message ?? "Response failed");
+        }
+        case "error":
+          throw errorFromStreamCode(event.code, event.message || "Stream error");
+        default:
+          break;
+      }
+    }
+    if (signal.aborted) throw new GenerationCancelledError();
+    if (buffer === "") throw new AIError("bad-response", "The model returned no alternatives");
+    return parseAlternatives(buffer, request.text, count);
   }
 }

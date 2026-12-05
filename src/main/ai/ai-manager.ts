@@ -14,11 +14,15 @@ import type {
   SaveKeyResult,
 } from "../../shared/ai/providers";
 import { type ModelConfig } from "./config/models";
-import { AIError, mapError } from "./errors";
+import { AIError, aiErrorFromStatus, mapError } from "./errors";
 import { discoverModels, type FetchLike } from "./models/discovery";
 import { AnthropicProvider } from "./providers/anthropic-adapter";
 import { GeminiProvider } from "./providers/gemini-adapter";
-import { OpenAICompatibleProvider, type ChatClient } from "./providers/openai-compatible-provider";
+import {
+  OpenAICompatibleProvider,
+  type ChatClient,
+  type ChatConnection,
+} from "./providers/openai-compatible-provider";
 import { OpenAIProvider } from "./providers/openai-provider";
 import {
   getProvider,
@@ -27,7 +31,7 @@ import {
   toDescriptor,
   type ProviderDef,
 } from "./providers/registry";
-import { validateBaseURL } from "./providers/transport";
+import { authHeaders, parseCustomHeaders, validateBaseURL } from "./providers/transport";
 import { SecretStore, SecretStoreError } from "../storage/secret-store";
 import type { AILogger } from "./ai-service";
 import type { FetchConnection } from "./providers/fetch-adapter";
@@ -85,6 +89,24 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
     return getProvider(id) ? (id as ProviderId) : "openai";
   }
 
+  /** The active provider's display name (e.g. "OpenRouter"), for user-facing error copy. Never a secret. */
+  activeProviderName(): string {
+    const def = getProvider(this.activeId)!;
+    // A custom endpoint may carry the user's own display name.
+    const custom = def.fields.includes("displayName")
+      ? this.options.settings.getConfig(def.id).displayName
+      : "";
+    return custom?.trim() || def.name;
+  }
+
+  /**
+   * Where a request would go right now: provider id, display name and model id. The popup keys its session
+   * cache on this so a result from one provider/model is never reused for another. No secrets.
+   */
+  activeRoute(): { providerId: ProviderId; providerName: string; modelId: string } {
+    return { providerId: this.activeId, providerName: this.activeProviderName(), modelId: this.modelId() };
+  }
+
   /** The model id the active provider will use (selected, else a sensible default). */
   modelId(): string {
     const def = getProvider(this.activeId)!;
@@ -104,10 +126,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
         return new AnthropicProvider(() => this.fetchConnection(def), this.options.online);
       case "openai-chat":
       default:
-        return new OpenAICompatibleProvider(async () => {
-          const { client, model } = await this.chatConnection(def);
-          return { client, model };
-        });
+        return new OpenAICompatibleProvider(() => this.chatConnection(def));
     }
   }
 
@@ -178,6 +197,34 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
       return { ok: false, error: "This provider has no such setting.", status: this.status(def) };
     }
     let clean = String(value).slice(0, 2048).trim();
+    if (field === "headers" && clean) {
+      try {
+        const headers = parseCustomHeaders(clean);
+        clean = Object.entries(headers)
+          .map(([name, headerValue]) => `${name}: ${headerValue}`)
+          .join("\n");
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : "Invalid headers.",
+          status: this.status(def),
+        };
+      }
+    }
+    if (field === "region" && clean && def.regions) {
+      // A known region also selects its endpoint (the registry is the only place naming endpoints).
+      const region = def.regions.find((r) => r.id === clean);
+      if (!region) return { ok: false, error: "Unknown region.", status: this.status(def) };
+      const config = {
+        ...this.options.settings.getConfig(def.id),
+        region: region.id,
+        baseURL: region.baseURL,
+      };
+      this.options.settings.setConfig(def.id, config);
+      this.catalogs.delete(def.id);
+      this.emitState();
+      return { ok: true, status: this.status(def) };
+    }
     if (field === "baseURL" && clean) {
       try {
         clean = validateBaseURL(clean, this.options.allowLocalHttp);
@@ -216,12 +263,15 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
     this.setConn(def.id, "testing", null);
     const started = Date.now();
     try {
+      // A public model list proves nothing about the key: check it on an authenticated endpoint first.
+      if (def.keyCheckPath) await withTimeout(this.checkKey(def, baseURL ?? "", apiKey), TEST_TIMEOUT_MS);
       const models = await withTimeout(
         discoverModels(def, {
           baseURL: baseURL ?? "",
           apiKey,
           fetchFn: this.options.fetchFn,
           online: this.options.online,
+          extraHeaders: this.customHeaders(def),
         }),
         TEST_TIMEOUT_MS,
       );
@@ -276,6 +326,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
           apiKey,
           fetchFn: this.options.fetchFn,
           online: this.options.online,
+          extraHeaders: this.customHeaders(def),
         }),
         TEST_TIMEOUT_MS,
       );
@@ -375,14 +426,15 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
     return { client: this.openAIClient(key, this.options.devOpenAiBaseURL), model };
   }
 
-  private async chatConnection(def: ProviderDef): Promise<{ client: ChatClient; model: ModelConfig }> {
+  private async chatConnection(def: ProviderDef): Promise<ChatConnection> {
     const key = this.readKey(def);
     if (!key) throw new AIError("not-configured", "No API key");
     const baseURL = this.baseURLFor(def);
     if (baseURL === "") throw new AIError("bad-request", "Set the base URL for this provider.");
     const modelId = this.selectedModel(def);
     if (!modelId) throw new AIError("bad-request", "Choose a model for this provider.");
-    const client = this.openAIClient(key, baseURL ?? undefined, def.extraHeaders);
+    const headers = { ...this.customHeaders(def), ...(def.extraHeaders ?? {}) };
+    const client = this.openAIClient(key, baseURL ?? undefined, headers);
     const model: ModelConfig = {
       tier: "fast",
       id: modelId,
@@ -391,7 +443,34 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
       reasoningEffort: null,
       maxOutputTokensCap: DEFAULT_MAX_OUTPUT,
     };
-    return { client: client as unknown as ChatClient, model };
+    return { client: client as unknown as ChatClient, model, jsonMode: def.capabilities.jsonMode };
+  }
+
+  /** GET {base}{keyCheckPath} with the provider's auth; any non-2xx becomes the matching AIError (no tokens). */
+  private async checkKey(def: ProviderDef, baseURL: string, apiKey: string): Promise<void> {
+    let response: Response;
+    try {
+      response = await this.options.fetchFn(`${baseURL}${def.keyCheckPath}`, {
+        method: "GET",
+        headers: { ...this.customHeaders(def), ...authHeaders(def, apiKey) },
+      });
+    } catch (error) {
+      throw aiErrorFromStatus(0, String(error), this.options.online());
+    }
+    if (!response.ok) {
+      const body = await response.text().catch(() => "");
+      throw aiErrorFromStatus(response.status, body.slice(0, 500), this.options.online());
+    }
+  }
+
+  /** A custom endpoint's extra (non-secret, validated on save) headers; {} for every other provider. */
+  private customHeaders(def: ProviderDef): Record<string, string> {
+    if (!def.fields.includes("headers")) return {};
+    try {
+      return parseCustomHeaders(this.options.settings.getConfig(def.id).headers ?? "");
+    } catch {
+      return {}; // Saved values are validated; a hand-edited invalid value is ignored rather than sent.
+    }
   }
 
   private async fetchConnection(def: ProviderDef): Promise<FetchConnection> {

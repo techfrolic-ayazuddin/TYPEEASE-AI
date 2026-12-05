@@ -56,7 +56,7 @@ describe("provider registry", () => {
   });
 
   it("marks custom with the right fields and no default base URL", () => {
-    expect(PROVIDERS.custom.fields).toEqual(["displayName", "baseURL", "modelId"]);
+    expect(PROVIDERS.custom.fields).toEqual(["displayName", "baseURL", "modelId", "headers"]);
     expect(PROVIDERS.custom.defaultBaseURL).toBeNull();
     expect(resolveBaseURL(PROVIDERS.custom, {})).toBeNull();
     expect(resolveBaseURL(PROVIDERS.custom, { baseURL: "https://x.test/v1/" })).toBe("https://x.test/v1");
