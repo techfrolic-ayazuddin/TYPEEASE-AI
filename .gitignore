@@ -1,6 +1,9 @@
 # Dependencies
 node_modules
 
+# Local project documentation
+/docs/
+
 # Build outputs (build/ holds electron-builder resources and is tracked)
 out
 dist
