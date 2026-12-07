@@ -1,7 +1,7 @@
 /**
  * TypeEase AI - Main process entry point.
  */
-import { app, Menu, net, safeStorage } from "electron";
+import { app, dialog, Menu, net, safeStorage } from "electron";
 import { createMainWindow, applyInterfaceScale } from "./windows/main-window";
 import { SelectionButtonWindow } from "./windows/selection-button-window";
 import { initializeAppLifecycle, setMainWindow, showMainWindow, getMainWindow } from "./app/lifecycle";
@@ -170,6 +170,8 @@ if (!initializeSingleInstance()) {
     let popup: PopupController | null = null;
     const popupWindow = new PopupWindow((action) => popup?.handleAction(action));
     popup = new PopupController(popupWindow, aiService, {
+      writingStyle: () => getSettings().writingStyle,
+      defaultMode: (process) => getSettings().apps.defaultWritingModes[process] ?? getSettings().apps.globalWritingMode,
       now: () => Date.now(),
       displays: physicalDisplays,
       cursorPhysical,
@@ -183,7 +185,9 @@ if (!initializeSingleInstance()) {
           logger.warn("Popup copy failed", { error: String(error) });
           return false;
         }),
-      applyText: (capture, replacement) => applyFlow.apply(capture, replacement),
+      applyText: (capture, replacement) => getSettings().selection.enabled && capture.app && policy.resolve(capture.app.processName).mode !== "disabled"
+        ? applyFlow.apply(capture, replacement)
+        : Promise.resolve({ outcome: "unsupported", reason: "application-disabled" }),
       openMainApp: () => showMainWindow(),
       openSettings: () => {
         showMainWindow();
@@ -194,7 +198,7 @@ if (!initializeSingleInstance()) {
       // Stage 9: record history and usage events on successful Copy/Apply.
       recordAction: (params) => {
         const keepHistory = getSettings().privacy.keepHistory;
-        if (keepHistory && historyRepo) {
+        if (keepHistory && params.storeText !== false && historyRepo) {
           historyRepo.insert({
             created_at: Date.now(),
             app_id: params.appId,
@@ -273,6 +277,7 @@ if (!initializeSingleInstance()) {
 
     let previous = settings;
     subscribeToSettings((next) => {
+      if (JSON.stringify(next.writingStyle) !== JSON.stringify(previous.writingStyle)) popup?.writingStyleChanged();
       if (next.general.launchAtStartup !== previous.general.launchAtStartup) applyLoginItem(next);
       const window = getMainWindow();
       if (window && next.appearance.interfaceScale !== previous.appearance.interfaceScale) {
@@ -292,6 +297,15 @@ if (!initializeSingleInstance()) {
   });
 
   app.on("before-quit", (event) => {
+    try {
+      closeDb();
+      historyRepo = null;
+      usageRepo = null;
+    } catch {
+      event.preventDefault();
+      dialog.showErrorBox("History could not be saved", "Free disk space or check folder permissions, then try exiting again.");
+      return;
+    }
     // Stop the native helper before exiting so it never outlives the app.
     if (helper && !helperStopped) {
       event.preventDefault();
@@ -299,8 +313,7 @@ if (!initializeSingleInstance()) {
       void helper.stop().finally(() => app.quit());
       return;
     }
-    // Stage 9: flush the database to disk before quitting.
-    closeDb();
+
     logShutdown();
     destroyTray();
   });

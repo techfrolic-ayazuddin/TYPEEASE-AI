@@ -1,3 +1,4 @@
+import { ContentSubtypeSchema, validContentSubtype, type ContentSubtype } from "../ai/content-actions";
 /**
  * TypeEase AI - Floating assistant popup: state (main → popup) and actions (popup → main, Zod-validated).
  * The popup renderer is a pure view of PopupState; main owns all state and logic.
@@ -11,11 +12,14 @@ import {
   type OutputLanguage,
   VariationSchema,
   type Variation,
+  ToneSchema,
+  type Tone,
   WritingModeSchema,
   type WritingMode,
 } from "../ai/types";
 
-export type PopupPhase = "hidden" | "loading" | "streaming" | "result" | "error" | "too-short" | "too-long";
+export type PopupPhase =
+  "hidden" | "loading" | "streaming" | "result" | "error" | "too-short" | "too-long" | "choose-action";
 
 /** A "More variations" result as the renderer sees it (no text until selected). */
 export interface AlternativeChip {
@@ -26,7 +30,15 @@ export interface AlternativeChip {
 /** Alternative ids are "variation-1", "variation-2", … (bounded so the action schema stays strict). */
 export const AlternativeIdSchema = z.string().regex(/^variation-\d{1,2}$/);
 
+import { CustomInstructionSchema } from "../settings/writing-style";
+
 export interface PopupState {
+  contentSubtype: ContentSubtype | null;
+  customReply: boolean;
+  readOnly: boolean;
+  editingInstructions: boolean;
+  customInstruction: string;
+  preferredLanguage: OutputLanguage;
   /** Increments for every new selection session; the renderer replays the open animation only on a new open. */
   sessionId: number;
   visible: boolean;
@@ -37,6 +49,7 @@ export interface PopupState {
   original: string;
   output: string;
   mode: WritingMode;
+  tone: Tone;
   variation: Variation | null;
   /** Input language: local detection first, then confirmed by the AI model ("ai"). */
   inputLanguage: Language;
@@ -75,7 +88,7 @@ export interface PopupState {
   /** The tallest card (DIP) that fits the current display's work area; the card never grows beyond it. */
   maxCardHeight: number;
   copied: boolean;
-  /** Stage 6: Apply progress. "blocked" = safety check failed (Copy offered); "failed" = auto-copied instead. */
+  /** Apply progress. A blocked or failed replacement leaves Copy Instead available. */
   applyStatus: "idle" | "applying" | "applied" | "blocked" | "failed";
   /** Headline shown for a blocked/failed Apply. */
   applyMessage: string | null;
@@ -86,6 +99,12 @@ export interface PopupState {
 }
 
 export const INITIAL_POPUP_STATE: PopupState = {
+  contentSubtype: null,
+  customReply: false,
+  readOnly: false,
+  editingInstructions: false,
+  customInstruction: "",
+  preferredLanguage: "same",
   sessionId: 0,
   visible: false,
   closing: false,
@@ -93,6 +112,7 @@ export const INITIAL_POPUP_STATE: PopupState = {
   original: "",
   output: "",
   mode: "improve",
+  tone: "polite",
   variation: null,
   inputLanguage: "unknown",
   inputScript: "other",
@@ -124,30 +144,59 @@ export const INITIAL_POPUP_STATE: PopupState = {
 };
 
 /** Everything the popup renderer may ask for. Strict: unknown fields are rejected. */
-export const PopupActionSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("set-mode"), mode: WritingModeSchema }).strict(),
-  z.object({ type: z.literal("set-variation"), variation: VariationSchema.nullable() }).strict(),
-  z.object({ type: z.literal("set-output-language"), language: OutputLanguageSchema }).strict(),
-  z.object({ type: z.literal("more-variations") }).strict(),
-  z.object({ type: z.literal("select-alternative"), id: AlternativeIdSchema.nullable() }).strict(),
-  z.object({ type: z.literal("toggle-changes") }).strict(),
-  z.object({ type: z.literal("toggle-pin") }).strict(),
-  z.object({ type: z.literal("copy") }).strict(),
-  z.object({ type: z.literal("apply") }).strict(),
-  z.object({ type: z.literal("retry") }).strict(),
-  z.object({ type: z.literal("close") }).strict(),
-  z.object({ type: z.literal("open-app") }).strict(),
-  z.object({ type: z.literal("open-settings") }).strict(),
-  z.object({ type: z.literal("resize"), height: z.number().finite().min(40).max(2000) }).strict(),
-  z
-    .object({
-      type: z.literal("drag"),
-      phase: z.enum(["start", "move", "end"]),
-      screenX: z.number().finite(),
-      screenY: z.number().finite(),
-    })
-    .strict(),
-]);
+export const PopupActionSchema = z
+  .discriminatedUnion("type", [
+    z
+      .object({
+        type: z.literal("content-action"),
+        sessionId: z.number().int().positive(),
+        mode: z.enum(["smart-reply", "summarize", "explain"]),
+        subtype: ContentSubtypeSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("edit-instructions"),
+        customReply: z.boolean().optional(),
+        sessionId: z.number().int().positive(),
+      })
+      .strict(),
+    z.object({ type: z.literal("cancel-instructions"), sessionId: z.number().int().positive() }).strict(),
+    z
+      .object({
+        type: z.literal("custom-instructions"),
+        sessionId: z.number().int().positive(),
+        instruction: CustomInstructionSchema,
+        language: OutputLanguageSchema,
+      })
+      .strict(),
+    z.object({ type: z.literal("set-mode"), mode: WritingModeSchema, tone: ToneSchema.optional() }).strict(),
+    z.object({ type: z.literal("set-variation"), variation: VariationSchema.nullable() }).strict(),
+    z.object({ type: z.literal("set-output-language"), language: OutputLanguageSchema }).strict(),
+    z.object({ type: z.literal("more-variations") }).strict(),
+    z.object({ type: z.literal("select-alternative"), id: AlternativeIdSchema.nullable() }).strict(),
+    z.object({ type: z.literal("toggle-changes") }).strict(),
+    z.object({ type: z.literal("toggle-pin") }).strict(),
+    z.object({ type: z.literal("copy") }).strict(),
+    z.object({ type: z.literal("apply") }).strict(),
+    z.object({ type: z.literal("retry") }).strict(),
+    z.object({ type: z.literal("close") }).strict(),
+    z.object({ type: z.literal("open-app") }).strict(),
+    z.object({ type: z.literal("open-settings") }).strict(),
+    z.object({ type: z.literal("resize"), height: z.number().finite().min(40).max(2000) }).strict(),
+    z
+      .object({
+        type: z.literal("drag"),
+        phase: z.enum(["start", "move", "end"]),
+        screenX: z.number().finite(),
+        screenY: z.number().finite(),
+      })
+      .strict(),
+  ])
+  .superRefine((action, ctx) => {
+    if (action.type === "content-action" && !validContentSubtype(action.mode, action.subtype))
+      ctx.addIssue({ code: "custom", message: "Subtype does not belong to this action", path: ["subtype"] });
+  });
 export type PopupAction = z.infer<typeof PopupActionSchema>;
 
 /**

@@ -46,7 +46,7 @@ export const MODELS: Record<ModelTier, ModelConfig> = {
 export const DEFAULT_MODEL_TIER: ModelTier = "fast";
 
 /** Changing prompts invalidates cached results. 2 = Stage 8 variation instructions. */
-export const PROMPT_VERSION = 2;
+export const PROMPT_VERSION = 4;
 
 /** Rough token estimate: ~4 Latin characters per token; other scripts ~1.5 characters per token. */
 export function estimateTokens(text: string): number {

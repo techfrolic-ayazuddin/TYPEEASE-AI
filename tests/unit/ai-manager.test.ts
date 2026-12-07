@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { MORE_ACTIONS, ToneSchema } from "../../src/shared/ai/types";
+import { styleInstruction } from "../../src/main/ai/prompts";
 import { AIManager, type ManagerSettings } from "../../src/main/ai/ai-manager";
 import { SecretStore, type SecretCrypto, type StoredSecret } from "../../src/main/storage/secret-store";
 import { MODELS } from "../../src/main/ai/config/models";
@@ -394,7 +396,7 @@ function routedManager(activeProvider: string) {
       } as never;
     },
   });
-  return { m, settings, fetches, clients };
+  return { m, settings, fetches, clients, secrets };
 }
 
 const variationRequest = (): GenerateRequest => ({ ...genRequest(), variation: "polite" });
@@ -595,4 +597,26 @@ describe("OpenRouter key check (public model list)", () => {
     await m.testConnection("groq");
     expect(urls).toEqual(["https://api.groq.com/openai/v1/models"]);
   });
+});
+
+it("routes every additional action and tone through each registered adapter with the selected model", async () => {
+  for (const {id} of routedManager("openai").m.state().providers) {
+    const {m, secrets, settings, clients, fetches} = routedManager(id);
+    const key = "unit-test-credential-" + id;
+    secrets.save(id, key);
+    settings.setModel(id, "fixture-model");
+    if (id === "custom") m.setConfig(id, "baseURL", "https://custom.test/v1");
+    const actions = MORE_ACTIONS.flatMap<GenerateRequest>(({id: mode}) => mode === "change-tone"
+      ? ToneSchema.options.map((tone) => ({...genRequest(), mode, tone}))
+      : [{...genRequest(), mode}]);
+    for (const req of actions) {
+      const events = await collectEvents(m.provider().generate(req, new AbortController().signal));
+      expect(events.at(-1), id).toMatchObject({type: "done"});
+      const client = clients.at(-1), fetched = fetches.at(-1);
+      const body = client?.bodies.at(-1) ?? fetched?.body;
+      expect(JSON.stringify(body), id).toContain(JSON.stringify(styleInstruction(req)).slice(1, -1));
+      expect(JSON.stringify(body) + (fetched?.url ?? ""), id).toContain("fixture-model");
+      expect(client?.apiKey ?? fetched?.headers["x-goog-api-key"] ?? fetched?.headers["x-api-key"], id).toBe(key);
+    }
+  }
 });

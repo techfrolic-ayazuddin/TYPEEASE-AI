@@ -1,3 +1,4 @@
+import { isContentAction, contentLabel } from "../../../../shared/ai/content-actions";
 /**
  * TypeEase AI - Dashboard (Stage 9).
  *
@@ -24,7 +25,7 @@ import {
   WandSparkles,
   type LucideIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AIState } from "../../../../shared/ai/providers";
 import { Badge } from "../../../../shared/ui/Badge";
 import { Button } from "../../../../shared/ui/Button";
@@ -65,22 +66,32 @@ export function DashboardScreen() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [recentItems, setRecentItems] = useState<RecentActivityItem[]>([]);
 
+  const [error, setError] = useState("");
+  const requestId = useRef(0);
   const loadStats = useCallback(async () => {
+    const id = ++requestId.current;
+    setError("");
+    setStats(null);
+    setRecentItems([]);
     try {
       const [s, r] = await Promise.all([
         window.electronAPI.dashboard.getStats(),
         window.electronAPI.dashboard.getRecent(),
       ]);
+      if (id !== requestId.current) return;
       setStats(s);
       setRecentItems(r.items);
-    } catch {
-      // Graceful degradation: stats stay null
+    } catch (cause) {
+      if (id === requestId.current) setError(String(cause).includes("DATABASE_UNAVAILABLE")
+        ? "Local database unavailable" : "Could not load dashboard activity");
     }
   }, []);
 
   useEffect(() => {
+    const generation = requestId;
     void loadStats();
-  }, [loadStats]);
+    return () => { generation.current++; };
+  }, [loadStats, keepHistory]);
 
   return (
     <div className="space-y-8">
@@ -98,7 +109,9 @@ export function DashboardScreen() {
 
       <StatusPanel status={status} />
 
-      <section aria-labelledby="overview-heading">
+      {error && <Card><div role="alert" className="flex items-center justify-between"><span>{error}</span>
+        <Button onClick={() => void loadStats()}>Retry</Button></div></Card>}
+      {!error && <section aria-labelledby="overview-heading">
         <SectionTitle action={<span className="text-label text-fg-subtle">All time</span>}>
           <span id="overview-heading">Overview</span>
         </SectionTitle>
@@ -125,7 +138,7 @@ export function DashboardScreen() {
             value={stats ? String(stats.languageBreakdown.length) : "—"}
           />
         </div>
-      </section>
+      </section>}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
         <section aria-labelledby="activity-heading">
@@ -140,7 +153,7 @@ export function DashboardScreen() {
             <span id="activity-heading">Recent activity</span>
           </SectionTitle>
           <Card padding="none">
-            {recentItems.length === 0 ? (
+            {error ? <p className="p-4 text-fg-muted">Recent activity unavailable.</p> : !stats ? <p role="status" className="p-4 text-fg-muted">Loading activity…</p> : recentItems.length === 0 ? (
               <EmptyState
                 compact
                 icon={<History />}
@@ -220,7 +233,7 @@ function RecentRow({ item, historyEnabled }: { item: RecentActivityItem; history
   return (
     <li className="border-b border-line-subtle px-5 py-3.5 last:border-0">
       <div className="mb-1 flex items-center gap-2">
-        <span className="text-label font-medium capitalize text-accent-fg">{item.mode}</span>
+        <span className="text-label font-medium capitalize text-accent-fg">{isContentAction(item.mode) ? contentLabel(item.mode, null) : item.mode}</span>
         {item.input_language && (
           <span className="text-label text-fg-subtle">{item.input_language}</span>
         )}

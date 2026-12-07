@@ -79,11 +79,12 @@ export function buildReplaceRequest(
 ): TextReplaceRequest | null {
   const targetWindow = capture.app?.windowHandle;
   const expected = capture.text;
-  if (!targetWindow || !expected || replacement.trim().length === 0) return null;
+  if (!capture.app?.processId || !targetWindow || !expected || replacement.trim().length === 0) return null;
   // The helper caps at 4,000 characters; the Unicode-typing fallback is bounded there too.
   if (replacement.length > 4000) return null;
   return {
     targetWindow,
+    targetPid: capture.app.processId,
     expected,
     replacement: preserveEdgeNewlines(expected, replacement),
     method: capture.method === "clipboard" ? "clipboard" : "uia",

@@ -3,18 +3,11 @@
 **Write anywhere. Improve everywhere.** TypeEase AI is a Windows desktop writing assistant for
 English, Hindi and Hinglish.
 
-This repository is at **Stage 8: AI variations, comparison and Settings → AI redesign**. It contains the secure Electron app (Dashboard, History,
-Settings, tray) and a native Windows helper, `TypeEase.Agent.exe` (C# .NET 10), that captures selected text
-from other apps. Select text with the mouse and a small **Improve** button appears next to it; click it (or
-press **Ctrl+Alt+Space**) and a floating assistant opens next to the selection. TypeEase AI detects the
-language on your device (English, Hindi, Hinglish, mixed Hindi-English and 15+ others), sends the text to the
-**AI provider you choose** with **your own API key**, and streams an improved version **in the same language
-and script**. Switch between Improve, Fix Grammar, Professional and Friendly, or pick an output language to
-translate. Try a variation (Professional, Friendly, Simple, Polite, Concise, Natural) or **More** for two
-alternatives, compare any version with your original (**Show changes**), then click **Apply** to replace the
-original text in the app (Ctrl+Z there undoes it) or **Copy** it. Variations are generated only when you click
-them and are remembered for that selection, so switching back costs nothing. You can pause detection from the tray, choose per-app behaviour in Settings → Apps, and
-inspect detection results in Settings → Advanced → Compatibility Lab.
+Stage 10 is on the review branch. On Windows, select text with the mouse and click **Improve**, or press **Ctrl+Alt+Space**. The floating assistant detects the language locally and streams a rewrite from your selected provider and model.
+
+The four tabs offer Improve, Fix Grammar, Professional and Friendly. The header’s **More actions** menu adds Simplify, Shorten, Rewrite, Expand and Change Tone. Choose Polite, Confident, Apologetic, Persuasive or Concise under Change Tone. The **More** control beside the variation chips requests two alternatives. Choose an output language to translate, or use **Show changes** to compare a result with the selection.
+
+Settings → Apps sets the initial writing mode globally or for a particular executable. Settings → Appearance offers Dark, Light and Follow Windows. History supports text search and filters by mode, language, app and date. See the [Stage 10 verification record](docs/stages/STAGE-10.md) for compatibility results and outstanding checks.
 
 **Bring your own provider.** Connect any of 11 providers in Settings → AI, each with its own key: OpenAI,
 OpenRouter (with free `:free` models), Google Gemini, Anthropic Claude, Alibaba Qwen, Z.ai (GLM), DeepSeek,
@@ -56,7 +49,7 @@ npm run dev
 | Switch default provider  | Settings → AI → **Change provider**, or **Make default** on a connected provider                                                 |
 | Improve selected text    | Select with the mouse → click **Improve**; or select any way and press **Ctrl+Alt+Space**                                        |
 | Use the assistant        | Pick a mode or a variation chip, **More** for two alternatives, change the output language, **Show changes**                     |
-| Apply or copy            | **Apply** replaces the selected text in the app (Ctrl+Z to undo); **Copy** copies it                                             |
+| Apply or copy            | **Apply** replaces the selected text in the app (undo in the target app); **Copy** copies it                                     |
 | Keep the assistant open  | Pin it (header); drag it by the header to move it                                                                                |
 | Close the assistant      | ✕, click anywhere outside it, or switch to another app                                                                           |
 | See captures (dev)       | Sidebar → Developer → Selection Debug                                                                                            |
@@ -89,13 +82,9 @@ tested against mocked HTTP.
 
 ## Data and privacy
 
-TypeEase AI stores only your preferences (`settings.json`) and window position in
-`%APPDATA%\typeease-ai\`, plus technical logs in `%APPDATA%\typeease-ai\logs\`. Captured text stays in
-memory and is never written to logs or disk. Password fields are never read. When the clipboard is used to
-read a selection, your clipboard content (text, HTML, images) is restored afterwards. The assistant writes
-to the clipboard only when you click **Copy**.
+Preferences, window state and the local SQLite database live in the app’s user data folder. When writing history is enabled, copying or applying a result can save the original and improved text locally. Settings → Privacy controls history and retention. Usage events record metadata. Technical logging excludes selected and generated text.
 
-**Apply** replaces the selected text through the native helper only after you click it, and only if the app, the focused field and the selection still match what was captured; otherwise it copies the result instead. Your clipboard is restored afterwards (a Ctrl+C during Apply is kept), and the target app's own Ctrl+Z undoes the change.
+**Apply** asks the native helper to verify the foreground window, process, focused field and captured selection before replacement. The helper checks clipboard ownership before restoration. If replacement fails, the result stays open and **Copy Instead** requires a click. Undo depends on the target application.
 
 **AI and your text:** the selected text is sent to your chosen AI provider only when you click **Improve** (or
 press Ctrl+Alt+Space), using your API key (OpenAI requests use `store: false`). Each provider's API key is
@@ -110,3 +99,13 @@ must be HTTPS. Logs never contain your text. No telemetry is collected.
 - [docs/ipc-protocol.md](docs/ipc-protocol.md): Electron ↔ native helper JSON-RPC contract
 - [docs/compatibility-matrix.md](docs/compatibility-matrix.md): which apps are verified
 - [docs/stages/STAGE-01.md](docs/stages/STAGE-01.md), [STAGE-02.md](docs/stages/STAGE-02.md), [STAGE-03.md](docs/stages/STAGE-03.md), [STAGE-04.md](docs/stages/STAGE-04.md), [STAGE-05.md](docs/stages/STAGE-05.md), [STAGE-06.md](docs/stages/STAGE-06.md), [STAGE-07.md](docs/stages/STAGE-07.md), [STAGE-08.md](docs/stages/STAGE-08.md): stage scope and verification
+
+## Stage 10.5B
+
+Stage 10.5B adds More Actions > Smart Reply (five styles), Summarize (three types) and Explain (two types). These actions are always Copy-only: review the result, explicitly copy it and choose where to paste. They never send messages. Source/result text from these actions is not added to History, including when Keep History is enabled; usage remains metadata-only.
+
+For readable non-editable selections, use Ctrl+Alt+Space. Safe UI Automation capture opens an action chooser without requesting AI. Availability depends on the application's accessible selection; password fields, excluded apps and Windows security restrictions still apply. There is no OCR or forced clipboard capture for unknown apps. Scanned PDFs are unsupported. The existing minimum of three words / 12 characters and maximum of 4,000 characters still apply; select a shorter passage when needed. See [Stage 10.5B](docs/stages/STAGE-10.5B.md) for implementation evidence and unverified native compatibility checks.
+
+## Stage 10.5A
+
+More Actions > Custom Instructions opens a keyboard editor (2,000 characters). Generate uses the active provider and model. Entering the editor makes that capture Copy-only; capture again before Apply. Settings > Writing Style offers optional tone, length, language, writing instructions and protected vocabulary. Personalization starts off. Saved language is offered explicitly in the popup and never translates automatically. Preferences stay in local settings and relevant enabled instructions accompany explicit AI requests. Custom instructions are session-only and are not saved in history. See [the Stage 10.5A record](docs/stages/STAGE-10.5A.md) for verification and remaining checks.

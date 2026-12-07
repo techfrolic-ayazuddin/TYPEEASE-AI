@@ -4,7 +4,8 @@
  */
 import { z } from "zod";
 
-export const WritingModeSchema = z.enum(["improve", "grammar", "professional", "friendly"]);
+export const WritingModeSchema = z.enum(["improve", "grammar", "professional", "friendly", "simplify", "shorten", "rewrite", "expand", "change-tone", "custom-instructions", "smart-reply", "summarize", "explain"]);
+export const DefaultWritingModeSchema = WritingModeSchema.exclude(["custom-instructions", "smart-reply", "summarize", "explain"]);
 export type WritingMode = z.infer<typeof WritingModeSchema>;
 
 /**
@@ -188,6 +189,17 @@ export const WRITING_MODES: Array<{ id: WritingMode; label: string }> = [
   { id: "professional", label: "Professional" },
   { id: "friendly", label: "Friendly" },
 ];
+
+export const MORE_ACTIONS: Array<{ id: WritingMode; label: string }> = [
+  { id: "simplify", label: "Simplify" },
+  { id: "shorten", label: "Shorten" },
+  { id: "rewrite", label: "Rewrite" },
+  { id: "expand", label: "Expand" },
+  { id: "change-tone", label: "Change Tone" },
+];
+export const ToneSchema = z.enum(["polite", "confident", "apologetic", "persuasive", "concise"]);
+export type Tone = z.infer<typeof ToneSchema>;
+export const ALL_ACTIONS = [...WRITING_MODES, ...MORE_ACTIONS];
 
 export const VARIATIONS: Array<{ id: Variation; label: string }> = [
   { id: "professional", label: "Professional" },

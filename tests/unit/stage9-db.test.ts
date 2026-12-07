@@ -194,6 +194,22 @@ describe("HistoryRepository", () => {
     expect(repo.count()).toBe(0);
   });
 
+  it("combines full-text search with mode, app, language, date and pagination", async () => {
+    const repo = await getRepo();
+    const now = Date.now();
+    const entry = { created_at: now, app_id: "sample.exe", app_name: "Sample", mode: "rewrite",
+      variation_label: null, input_language: "en", output_language: "en",
+      original_text: "needle", result_text: "needle", action: "copied" as const };
+    const first = repo.insert(entry);
+    const second = repo.insert({ ...entry, created_at: now - 1 });
+    for (const change of [{ mode: "improve" }, { app_id: "other.exe" }, { input_language: "fr" },
+      { created_at: now - 3 * 86_400_000 }, { original_text: "other", result_text: "other" }])
+      repo.insert({ ...entry, ...change });
+    const filters = { query: "needle", filterMode: "rewrite", filterAppId: "sample.exe", filterLanguage: "en", filterDays: 1, limit: 1 };
+    expect(repo.list({ ...filters, offset: 0 })).toMatchObject({ total: 2, hasMore: true, entries: [{ id: first }] });
+    expect(repo.list({ ...filters, offset: 1 })).toMatchObject({ total: 2, hasMore: false, entries: [{ id: second }] });
+  });
+
   it("filters by mode", async () => {
     const repo = await getRepo();
     repo.insert({
@@ -358,6 +374,7 @@ describe("Performance", () => {
     const store = { db, close: () => {}, save: () => {}, markDirty: () => {} };
     const repo = new HistoryRepository(store as never);
 
+    const seedStart = performance.now();
     // Seed 10,000 entries in a transaction for speed
     const words = ["improve", "grammar", "translate", "formal", "casual", "concise", "natural"];
     db.run("BEGIN");
@@ -379,9 +396,11 @@ describe("Performance", () => {
 
     expect(repo.count()).toBe(10_000);
 
-    const start = Date.now();
+    const seedMs = performance.now() - seedStart;
+    const start = performance.now();
     const result = repo.list({ query: "quick brown", limit: 50, offset: 0 });
-    const elapsed = Date.now() - start;
+    const elapsed = performance.now() - start;
+    process.stdout.write(`10,000 rows: seed ${seedMs.toFixed(1)} ms, repo.list ${elapsed.toFixed(1)} ms\n`);
 
     expect(result.entries.length).toBeGreaterThan(0);
     expect(elapsed).toBeLessThan(500);

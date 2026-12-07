@@ -1,3 +1,5 @@
+import { isContentAction, validContentSubtype } from "../../shared/ai/content-actions";
+import { MAX_CHARS } from "../../shared/popup/types";
 /**
  * TypeEase AI - AIService: the single AIProvider the popup uses.
  *
@@ -112,6 +114,16 @@ export class AIService implements AIProvider {
 
   async *generate(request: GenerateRequest, signal: AbortSignal): AsyncIterable<GenerateEvent> {
     if (signal.aborted) throw new GenerationCancelledError();
+    if (!request.text.trim() || request.text.length > MAX_CHARS)
+      throw new AIError(
+        "bad-request",
+        "Selection must contain 1 to 4,000 characters. Select a shorter passage.",
+      );
+    if (
+      isContentAction(request.mode) &&
+      (!request.contentSubtype || !validContentSubtype(request.mode, request.contentSubtype))
+    )
+      throw new AIError("bad-request", "Invalid action subtype");
     const provider = this.options.provider();
     const activeId = this.options.activeProviderId?.() ?? provider.id;
     const now = this.options.now ?? Date.now;
@@ -125,6 +137,7 @@ export class AIService implements AIProvider {
       model: this.options.modelId(),
       mode: request.mode,
       variation: request.variation,
+      tone: request.tone ?? null,
       inputLanguage: request.inputLanguage,
       languageConfident: request.languageConfident,
       target,
@@ -147,8 +160,12 @@ export class AIService implements AIProvider {
       modelId: this.options.modelId(),
       mode: request.mode,
       variation: request.variation,
+      tone: request.tone ?? null,
       outputLanguage: request.outputLanguage,
       text: request.text,
+      contentSubtype: request.contentSubtype,
+      customInstruction: request.customInstruction,
+      writingStyle: request.writingStyle,
     });
     const hit = this.cache.get(key);
     if (hit) {
@@ -293,6 +310,7 @@ export class AIService implements AIProvider {
       model: this.options.modelId(),
       mode: request.mode,
       variation: request.variation,
+      tone: request.tone ?? null,
       target,
       length: request.text.length,
       count,

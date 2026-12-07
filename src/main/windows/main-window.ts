@@ -4,17 +4,30 @@
  * Frameless (titleBarStyle "hidden") with the native Windows caption buttons drawn by
  * titleBarOverlay. The renderer reserves the overlay area and provides drag regions.
  */
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, nativeTheme } from "electron";
 import { join } from "path";
 import appIconPath from "../../../resources/icon.png?asset";
 import { MIN_WINDOW_SIZE } from "../app/bounds";
 import { getInitialWindowState, trackWindowState } from "../app/window-state";
-import { getSettings } from "../utils/settings";
+import { getSettings, subscribeToSettings } from "../utils/settings";
 import { logger } from "../utils/logging";
 
 /** Matches the renderer title bar (h-12) so caption buttons align with the breadcrumb. */
 export const TITLEBAR_HEIGHT = 48;
-const BACKGROUND = "#0B0B10";
+function setTheme(preference: ReturnType<typeof getSettings>["appearance"]["theme"]) {
+  try {
+    if (nativeTheme.themeSource !== preference) nativeTheme.themeSource = preference;
+  } catch {
+    logger.warn("Could not apply the selected theme");
+  }
+}
+function windowPalette() {
+  let dark = true;
+  try { dark = nativeTheme.shouldUseDarkColors; } catch { logger.warn("Could not read the system theme"); }
+  return dark
+    ? { color: "#0b0b10", symbolColor: "#a1a1b0" }
+    : { color: "#f7f7fb", symbolColor: "#504e60" };
+}
 
 /** URL of the renderer document. The Vite root is src/renderer, so the page lives at /main/. */
 function getRendererTarget(): { kind: "url"; value: string } | { kind: "file"; value: string } {
@@ -32,6 +45,8 @@ export function applyInterfaceScale(window: BrowserWindow): void {
 export function createMainWindow(): BrowserWindow {
   const { bounds, isMaximized } = getInitialWindowState();
 
+  setTheme(getSettings().appearance.theme);
+  const palette = windowPalette();
   const window = new BrowserWindow({
     ...bounds,
     minWidth: MIN_WINDOW_SIZE.width,
@@ -39,8 +54,8 @@ export function createMainWindow(): BrowserWindow {
     show: false,
     title: "TypeEase AI",
     titleBarStyle: "hidden",
-    titleBarOverlay: { color: BACKGROUND, symbolColor: "#A1A1B0", height: TITLEBAR_HEIGHT },
-    backgroundColor: BACKGROUND,
+    titleBarOverlay: { ...palette, height: TITLEBAR_HEIGHT },
+    backgroundColor: palette.color,
     icon: appIconPath,
     webPreferences: {
       preload: join(__dirname, "../preload/main.js"),
@@ -55,6 +70,19 @@ export function createMainWindow(): BrowserWindow {
     },
   });
 
+  const refreshPalette = () => {
+    const colors = windowPalette();
+    window.setBackgroundColor(colors.color);
+    window.setTitleBarOverlay({ ...colors, height: TITLEBAR_HEIGHT });
+  };
+  nativeTheme.on("updated", refreshPalette);
+  const unsubscribe = subscribeToSettings(({ appearance }) => {
+    setTheme(appearance.theme);
+  });
+  window.once("closed", () => {
+    unsubscribe();
+    nativeTheme.off("updated", refreshPalette);
+  });
   trackWindowState(window);
   hardenWebContents(window);
   if (!app.isPackaged) attachDevDiagnostics(window);

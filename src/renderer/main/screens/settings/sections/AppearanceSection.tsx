@@ -15,12 +15,13 @@ export function AppearanceSection() {
       <SettingsGroup title="Display">
         <SettingRow
           title="Theme"
-          description="Light and system themes are on the way."
+          className="max-[960px]:flex-col max-[960px]:items-start"
+          description="Use a fixed theme or follow Windows."
           control={
-            <SegmentedControl
+            <SegmentedControl<typeof appearance.theme>
               aria-label="Theme"
               value={appearance.theme}
-              onChange={() => undefined}
+              onChange={(value) => void update({ path: "appearance.theme", value })}
               options={[
                 {
                   value: "dark",
@@ -39,19 +40,15 @@ export function AppearanceSection() {
                       Light
                     </>
                   ),
-                  disabled: true,
-                  hint: "Coming soon",
                 },
                 {
                   value: "system",
                   label: (
                     <>
                       <Monitor className="size-3.5" />
-                      System
+                      Follow Windows
                     </>
                   ),
-                  disabled: true,
-                  hint: "Coming soon",
                 },
               ]}
             />
@@ -59,6 +56,7 @@ export function AppearanceSection() {
         />
         <SettingRow
           title="Interface scale"
+          className="max-[960px]:flex-col max-[960px]:items-start"
           description="Make text and controls smaller or larger."
           control={
             <SegmentedControl<InterfaceScale>

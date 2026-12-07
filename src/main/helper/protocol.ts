@@ -114,6 +114,7 @@ export type TextReplaceResult = z.infer<typeof TextReplaceResultSchema>;
 /** Parameters of a text.replace request (built in main from the stored capture; never from the renderer). */
 export interface TextReplaceRequest {
   targetWindow: string;
+  targetPid: number;
   expected: string;
   replacement: string;
   method: "uia" | "clipboard";

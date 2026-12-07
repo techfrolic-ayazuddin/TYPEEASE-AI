@@ -74,7 +74,7 @@ export function visibleNavItems(isDev: boolean): NavItem[] {
 }
 
 export type SettingsSectionId =
-  "general" | "language" | "ai" | "shortcuts" | "apps" | "appearance" | "privacy" | "advanced" | "about";
+  "general" | "language" | "ai" | "writing-style" | "shortcuts" | "apps" | "appearance" | "privacy" | "advanced" | "about";
 
 export interface SettingsSection {
   id: SettingsSectionId;
@@ -89,6 +89,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "general", label: "General", description: "Startup and window behavior", icon: SlidersHorizontal },
   { id: "language", label: "Language", description: "Interface and writing languages", icon: Languages },
   { id: "ai", label: "AI", description: "OpenAI key and model", icon: Brain },
+  { id: "writing-style", label: "Writing Style", description: "Personal writing preferences", icon: SlidersHorizontal },
   { id: "shortcuts", label: "Shortcuts", description: "Keyboard shortcuts", icon: Keyboard },
   { id: "apps", label: "Apps", description: "Where TypeEase AI appears", icon: Blocks },
   { id: "appearance", label: "Appearance", description: "Theme, scale and motion", icon: Palette },

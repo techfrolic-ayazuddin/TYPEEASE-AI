@@ -35,7 +35,10 @@ export function SegmentedControl<T extends string | number>({
     const index = enabled.findIndex((o) => o.value === value);
     const delta = event.key === "ArrowRight" ? 1 : -1;
     const next = enabled[(index + delta + enabled.length) % enabled.length];
-    if (next) onChange(next.value);
+    if (next) {
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')[enabled.indexOf(next)]?.focus();
+      onChange(next.value);
+    }
   };
 
   return (

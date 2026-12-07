@@ -259,7 +259,7 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
   // All text operations stay in main; renderer receives only serialized rows.
   handle(IpcChannels.HISTORY_LIST, (_event, payload) => {
     const repo = services.getHistoryRepo();
-    if (!repo) return { entries: [], total: 0, hasMore: false };
+    if (!repo) throw new Error("DATABASE_UNAVAILABLE");
     const parsed = HistoryListParamsSchema.safeParse(payload);
     if (!parsed.success) throw new Error("Invalid history list params");
     return repo.list(parsed.data);
@@ -267,7 +267,7 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
 
   handle(IpcChannels.HISTORY_GET, (_event, payload) => {
     const repo = services.getHistoryRepo();
-    if (!repo) return null;
+    if (!repo) throw new Error("DATABASE_UNAVAILABLE");
     const parsed = HistoryGetParamsSchema.safeParse(payload);
     if (!parsed.success) throw new Error("Invalid history get params");
     return repo.getById(parsed.data.id);
@@ -275,7 +275,7 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
 
   handle(IpcChannels.HISTORY_DELETE, (_event, payload) => {
     const repo = services.getHistoryRepo();
-    if (!repo) return false;
+    if (!repo) throw new Error("DATABASE_UNAVAILABLE");
     const parsed = HistoryDeleteParamsSchema.safeParse(payload);
     if (!parsed.success) throw new Error("Invalid history delete params");
     return repo.deleteById(parsed.data.id);
@@ -283,13 +283,13 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
 
   handle(IpcChannels.HISTORY_CLEAR, () => {
     const repo = services.getHistoryRepo();
-    if (!repo) return;
+    if (!repo) throw new Error("DATABASE_UNAVAILABLE");
     repo.clearAll();
   });
 
   handle(IpcChannels.HISTORY_STATS, () => {
     const repo = services.getHistoryRepo();
-    if (!repo) return { count: 0, distinctApps: [], distinctModes: [], distinctLanguages: [] };
+    if (!repo) throw new Error("DATABASE_UNAVAILABLE");
     return {
       count: repo.count(),
       distinctApps: repo.distinctApps(),
@@ -301,15 +301,7 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
   // ---- Dashboard (Stage 9) -----------------------------------------------
   handle(IpcChannels.DASHBOARD_GET_STATS, () => {
     const repo = services.getUsageRepo();
-    if (!repo) {
-      return {
-        totalImprovements: 0,
-        thisWeek: 0,
-        wordsImproved: 0,
-        topLanguage: null,
-        languageBreakdown: [],
-      };
-    }
+    if (!repo) throw new Error("DATABASE_UNAVAILABLE");
     return repo.getStats();
   });
 
@@ -320,7 +312,7 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
       payload && typeof payload === "object" && "limit" in payload && typeof payload.limit === "number"
         ? payload.limit
         : 10;
-    if (!usageRepo) return { items: [], historyEnabled: false };
+    if (!usageRepo || (getSettings().privacy.keepHistory && !historyEnabled)) throw new Error("DATABASE_UNAVAILABLE");
     return usageRepo.getRecentActivity(historyEnabled, limit);
   });
 

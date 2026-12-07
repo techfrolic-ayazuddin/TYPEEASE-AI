@@ -17,6 +17,7 @@ import {
 import { Chip } from "../../../../shared/ui/Chip";
 import { Drawer } from "../../../../shared/ui/Drawer";
 import { EmptyState } from "../../../../shared/ui/EmptyState";
+import { Textarea } from "../../../../shared/ui/Textarea";
 import { Input } from "../../../../shared/ui/Input";
 import { KeyCombo } from "../../../../shared/ui/Kbd";
 import { SegmentedControl } from "../../../../shared/ui/SegmentedControl";
@@ -53,6 +54,7 @@ export function DesignPreviewScreen() {
 
   return (
     <div className="space-y-8">
+      <Textarea aria-label="Writing instructions preview" placeholder="Your writing instructions" rows={3} />
       <PageHeader
         eyebrow="Development only"
         title="Design Preview"

@@ -155,9 +155,9 @@ describe("popup reducer", () => {
     expect(blocked).toMatchObject({ applyStatus: "blocked", applyMessage: "Selection changed in the app." });
     const failed = popupReducer(applying, {
       type: "apply-failed",
-      message: "Couldn't apply here — copied instead.",
+      message: "Couldn't apply here.",
     });
-    expect(failed).toMatchObject({ applyStatus: "failed", copied: true });
+    expect(failed).toMatchObject({ applyStatus: "failed", copied: false });
     // apply events are ignored unless we are mid-apply.
     expect(popupReducer(done, { type: "applied" }).applyStatus).toBe("idle");
     // A new generation clears any apply state.

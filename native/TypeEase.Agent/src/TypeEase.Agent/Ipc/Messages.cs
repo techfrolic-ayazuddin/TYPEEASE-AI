@@ -151,7 +151,8 @@ internal sealed record TextReplaceParams(
     string? RuntimeId,
     long SessionId,
     bool AllowTyping,
-    int PasteDelayMs);
+    int PasteDelayMs,
+    uint TargetPid);
 
 /// <summary>
 /// Result of <c>text.replace</c>. <c>Outcome</c> is one of applied, selection-changed, target-changed,

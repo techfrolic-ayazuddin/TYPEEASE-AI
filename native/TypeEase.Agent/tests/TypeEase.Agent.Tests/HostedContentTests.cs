@@ -8,24 +8,24 @@ public class HostedContentTests
     private const uint WebView = 12624;
 
     [Fact]
-    public void AcceptsFocusInTheTargetProcessOrUnknownPid()
+    public void AcceptsFocusInTheTargetProcessAndRejectsUnknownPid()
     {
-        Assert.True(HostedContent.Accept(Teams, Teams, [], "ms-teams.exe"));
-        Assert.True(HostedContent.Accept(0, Teams, [], null));
+        Assert.True(HostedContent.Accept(Teams, Teams, true, Teams, "ms-teams.exe"));
+        Assert.False(HostedContent.Accept(0, Teams, true, 0, null));
     }
 
     [Fact]
     public void AcceptsARendererProcessWhoseWindowIsInsideTheTargetWindow()
     {
         // New Teams: the composer lives in msedgewebview2.exe, whose Chrome_RenderWidgetHostHWND is a child of ms-teams.exe's window.
-        Assert.True(HostedContent.Accept(WebView, Teams, [Teams, Teams, WebView, 8072], "msedgewebview2.exe"));
+        Assert.True(HostedContent.Accept(WebView, Teams, true, WebView, "msedgewebview2.exe"));
     }
 
     [Fact]
     public void RejectsFocusInAProcessWithNoWindowInsideTheTarget()
     {
-        Assert.False(HostedContent.Accept(WebView, Teams, [Teams, 8072], "msedgewebview2.exe"));
-        Assert.False(HostedContent.Accept(WebView, Teams, [], "msedgewebview2.exe"));
+        Assert.False(HostedContent.Accept(WebView, Teams, false, WebView, "msedgewebview2.exe"));
+        Assert.False(HostedContent.Accept(WebView, Teams, true, Teams, "msedgewebview2.exe"));
     }
 
     [Theory]
@@ -34,12 +34,12 @@ public class HostedContentTests
     [InlineData("OpenConsole.exe")]
     public void NeverAcceptsAnEmbeddedTerminalOrPasswordManager(string process)
     {
-        Assert.False(HostedContent.Accept(WebView, Teams, [WebView], process));
+        Assert.False(HostedContent.Accept(WebView, Teams, true, WebView, process));
     }
 
     [Fact]
     public void RejectsWhenTheFocusedProcessNameCannotBeRead()
     {
-        Assert.False(HostedContent.Accept(WebView, Teams, [WebView], null));
+        Assert.False(HostedContent.Accept(WebView, Teams, true, WebView, null));
     }
 }

@@ -147,3 +147,12 @@ Not tested (not claimed): an elevated/admin target, a paste-blocked app (so the 
 only unit-tested), Gmail compose, WhatsApp Desktop, Microsoft Teams, Microsoft 365 Word/Excel. A full,
 individually-verified 20-attempt run was not completed (testing was stopped); dozens of successful `applied`
 outcomes were logged but not each undo-verified.
+
+## Stage 10 review
+
+| Target | Stage 10 observation |
+| --- | --- |
+| Microsoft Teams self-chat | Unverified. Teams was outside the foreground when checked. No chat was opened and no selection, Apply or send action was attempted. |
+| Notepad and Chrome textarea | Interactive multiline replacement and target-app undo remain unverified in this run. |
+| Hosted WebView2 focus | Automated ownership checks cover positive PID and window ancestry. These tests establish helper policy only. |
+| TypeEase main window and floating assistant | Observations and sizes from the isolated Electron run are in the [Stage 10 record](stages/STAGE-10.md). |

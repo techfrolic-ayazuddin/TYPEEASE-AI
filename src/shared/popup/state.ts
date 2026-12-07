@@ -1,9 +1,11 @@
+import { isContentAction } from "../ai/content-actions";
+import type { ContentSubtype } from "../ai/content-actions";
 /**
  * TypeEase AI - Popup state transitions (pure reducer, unit tested). Main applies events and pushes the
  * resulting state to the popup renderer.
  */
 import type { AIErrorKind } from "../ai/errors";
-import type { Language, OutputLanguage, Script, Variation, WritingMode } from "../ai/types";
+import type { Language, OutputLanguage, Script, Tone, Variation, WritingMode } from "../ai/types";
 import {
   type AlternativeChip,
   INITIAL_POPUP_STATE,
@@ -13,10 +15,17 @@ import {
 } from "./types";
 
 export type PopupEvent =
+  | { type: "content-action"; mode: "smart-reply" | "summarize" | "explain"; subtype: ContentSubtype }
+  | { type: "read-only" }
+  | { type: "await-action" }
+  | { type: "instruction-editor"; editing: boolean; customReply?: boolean }
+  | { type: "custom-instructions"; instruction: string }
+  | { type: "preferred-language"; language: OutputLanguage }
   | {
       type: "open";
       sessionId: number;
       original: string;
+      defaultMode?: WritingMode;
       inputLanguage: Language;
       inputScript: Script;
       languageUncertain: boolean;
@@ -60,7 +69,7 @@ export type PopupEvent =
       canRetry: boolean;
       retryAt?: number | null;
     }
-  | { type: "set-mode"; mode: WritingMode }
+  | { type: "set-mode"; mode: WritingMode; tone?: Tone }
   | { type: "set-variation"; variation: Variation | null }
   | { type: "set-output-language"; language: OutputLanguage }
   | { type: "toggle-changes" }
@@ -69,7 +78,7 @@ export type PopupEvent =
   | { type: "placement"; placement: "below" | "above" }
   | { type: "copied" }
   | { type: "apply-started" }
-  | { type: "applied" }
+  | { type: "applied"; warning?: string }
   | { type: "apply-blocked"; message: string }
   | { type: "apply-failed"; message: string }
   | { type: "closing" }
@@ -85,7 +94,8 @@ function clampMaxHeight(value: number | undefined): number {
 export function canRegenerate(state: PopupState): boolean {
   return (
     state.visible &&
-    (state.phase === "result" ||
+    (state.phase === "choose-action" ||
+      state.phase === "result" ||
       state.phase === "error" ||
       state.phase === "streaming" ||
       state.phase === "loading")
@@ -94,6 +104,46 @@ export function canRegenerate(state: PopupState): boolean {
 
 export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
   switch (event.type) {
+    case "await-action":
+      return { ...state, phase: "choose-action", output: "", editingInstructions: false };
+    case "read-only":
+      return {
+        ...state,
+        readOnly: true,
+        selectionValid: false,
+        phase: ["too-short", "too-long"].includes(state.phase) ? state.phase : "choose-action",
+      };
+    case "content-action":
+      return {
+        ...state,
+        mode: event.mode,
+        phase: "loading",
+        contentSubtype: event.subtype,
+        customReply: event.mode === "smart-reply" && event.subtype === "custom",
+        customInstruction: "",
+        output: "",
+        variation: null,
+        selectedAlternative: null,
+        showChanges: false,
+      };
+    case "preferred-language":
+      return { ...state, preferredLanguage: event.language };
+    case "instruction-editor":
+      return {
+        ...state,
+        editingInstructions: event.editing,
+        customReply: event.customReply ?? state.customReply,
+        selectionValid: false,
+      };
+    case "custom-instructions":
+      return {
+        ...state,
+        mode: state.customReply ? "smart-reply" : "custom-instructions",
+        customInstruction: event.instruction,
+        variation: null,
+        selectedAlternative: null,
+        editingInstructions: false,
+      };
     case "open": {
       const length = validateLength(event.original);
       // A refresh of an already visible popup keeps pin and view options (no close/reopen, no flicker).
@@ -112,7 +162,12 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         placement: event.placement,
         reduceMotion: event.reduceMotion,
         maxCardHeight: clampMaxHeight(event.maxCardHeight),
-        mode: keep ? state.mode : "improve",
+        mode:
+          event.defaultMode ??
+          (keep && state.mode !== "custom-instructions" && !isContentAction(state.mode)
+            ? state.mode
+            : "improve"),
+        tone: keep && !event.defaultMode ? state.tone : "polite",
         showChanges: keep ? state.showChanges : false,
         pinned: keep ? state.pinned : false,
         outputLanguage: keep ? state.outputLanguage : "same",
@@ -236,7 +291,15 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         retryAt: event.retryAt ?? null,
       };
     case "set-mode":
-      return { ...state, mode: event.mode, variation: null, selectedAlternative: null };
+      return {
+        ...state,
+        mode: event.mode,
+        customReply: false,
+        contentSubtype: null,
+        tone: event.tone ?? state.tone,
+        variation: null,
+        selectedAlternative: null,
+      };
     case "set-variation":
       return { ...state, variation: event.variation, selectedAlternative: null };
     case "set-output-language":
@@ -254,14 +317,16 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
     case "apply-started":
       return state.phase === "result" ? { ...state, applyStatus: "applying", applyMessage: null } : state;
     case "applied":
-      return state.applyStatus === "applying" ? { ...state, applyStatus: "applied" } : state;
+      return state.applyStatus === "applying"
+        ? { ...state, applyStatus: "applied", warning: event.warning ?? state.warning }
+        : state;
     case "apply-blocked":
       return state.applyStatus === "applying"
         ? { ...state, applyStatus: "blocked", applyMessage: event.message }
         : state;
     case "apply-failed":
       return state.applyStatus === "applying"
-        ? { ...state, applyStatus: "failed", applyMessage: event.message, copied: true }
+        ? { ...state, applyStatus: "failed", applyMessage: event.message, copied: false }
         : state;
     case "closing":
       return state.visible ? { ...state, closing: true } : state;

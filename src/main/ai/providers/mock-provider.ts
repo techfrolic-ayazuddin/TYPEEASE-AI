@@ -75,7 +75,7 @@ function tidy(text: string, language: Language): string {
 /** The improved text for a request, without streaming (pure, unit tested). */
 export function mockImprove(request: GenerateRequest): MockResult {
   const target = resolveOutputLanguage(request.outputLanguage, request.inputLanguage);
-  const style = request.variation ?? request.mode;
+  const style = request.variation ?? (request.mode === "change-tone" ? request.tone ?? "polite" : request.mode);
   const curated = CURATED[curatedKey(request.text)];
 
   if (curated) {
@@ -94,6 +94,9 @@ export function mockImprove(request: GenerateRequest): MockResult {
       professional: EN_PROFESSIONAL,
       friendly: EN_FRIENDLY,
       simple: EN_SIMPLE,
+      simplify: EN_SIMPLE,
+      shorten: EN_CONCISE,
+      rewrite: EN_NATURAL,
       concise: EN_CONCISE,
       natural: EN_NATURAL,
       polite: [],
@@ -171,7 +174,7 @@ export class MockAIProvider implements AIProvider {
 
   async *generate(request: GenerateRequest, signal: AbortSignal): AsyncIterable<GenerateEvent> {
     const result = mockImprove(request);
-    const seed = hash(`${request.text}|${request.mode}|${request.variation}|${request.outputLanguage}`);
+    const seed = hash(`${request.text}|${request.mode}|${request.tone ?? ""}|${request.variation}|${request.outputLanguage}`);
     yield { type: "start", note: result.note };
 
     await sleep(between(this.timing.firstToken, seed), signal);

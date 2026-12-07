@@ -6,6 +6,7 @@ import { useStore } from "../../stores/uiStore";
 import { SETTINGS_SECTIONS, type SettingsSectionId } from "../../navigation";
 import { cn } from "../../../../shared/ui/cn";
 import { PageHeader } from "../../components/PageHeader";
+import { WritingStyleSection } from "./sections/WritingStyleSection";
 import { GeneralSection } from "./sections/GeneralSection";
 import { LanguageSection } from "./sections/LanguageSection";
 import { AiSection } from "./sections/AiSection";
@@ -17,6 +18,7 @@ import { AdvancedSection } from "./sections/AdvancedSection";
 import { AboutSection } from "./sections/AboutSection";
 
 const SECTION_COMPONENTS: Record<SettingsSectionId, () => JSX.Element> = {
+  "writing-style": WritingStyleSection,
   general: GeneralSection,
   language: LanguageSection,
   ai: AiSection,

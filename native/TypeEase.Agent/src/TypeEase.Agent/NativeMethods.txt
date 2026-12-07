@@ -87,3 +87,4 @@ PhysicalToLogicalPointForPerMonitorDPI
 GetWindowRect
 // Hosted content (WebView2/CEF renderer windows inside an app window)
 GetWindow
+GetClipboardOwner

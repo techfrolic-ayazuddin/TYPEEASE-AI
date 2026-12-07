@@ -5,10 +5,9 @@ Read this file completely before changing anything. Keep it current when the arc
 
 ## 1. Current stage
 
-**Stage 9: SQLite writing history, usage analytics and real dashboard stats (complete in code + unit-tested).
-sql.js (WASM-based SQLite) used instead of better-sqlite3 — no Python/node-gyp required.
-FTS4 for full-text search (sql.js standard build; FTS5 requires a custom WASM compile).
-See `docs/stages/STAGE-09.md`.**
+Stage 10.5B adds Copy-only Smart Reply, Summarize and Explain, plus explicit hotkey capture of safely accessible read-only selections. See [Stage 10.5B](docs/stages/STAGE-10.5B.md) for verification and remaining checks. Stop after this stage pending owner review. Preserve all existing Stage 10 and 10.5A work.
+
+Stage 10.5A is implemented on the existing review branch, with interactive Windows checks outstanding. See [Stage 10.5A](docs/stages/STAGE-10.5A.md) for custom instructions and explicit writing preferences. Stage 10 is on the review branch. Writing actions, app-specific defaults, themes, database fixes and Apply safeguards are implemented. See [Stage 10](docs/stages/STAGE-10.md) for verification and the outstanding Windows checks. The [Stage 9 record](docs/stages/STAGE-09.md) covers the original sql.js and FTS4 implementation.
 
 - Stage 1 (desktop foundation): Electron shell, premium UI, components, settings, tray. Complete.
 - Stage 2: C# .NET 10 helper `TypeEase.Agent.exe` supervised by Electron over JSON-RPC 2.0 (stdin/stdout);
@@ -231,7 +230,7 @@ docs/                        architecture.md, ipc-protocol.md (helper v4), compa
   popup takes over); a stale `busy` made `showFor()` refuse every later selection.
 - The popup is a pure view: all popup state lives in `PopupController` (main) and `shared/popup/state.ts`.
   The renderer only sends validated `PopupAction`s. The popup window is created hidden at startup and never
-  recreated; it is `focusable: false` (no keyboard access by design).
+  recreated; it is normally `focusable: false`. Stage 10.5A temporarily enables focus for instruction entry after permanently invalidating Apply for that capture. Back/Generate restore non-focusable behavior; a new capture is required for Apply.
 - The popup window = card + transparent insets (`POPUP_INSETS`) for the shadow. Positions are computed in
   physical pixels (`windows/positioning.ts`) and converted with `screen.screenToDipRect`.
 - `AIProvider.generate()` must honour its `AbortSignal` (throw `GenerationCancelledError`); the controller
@@ -389,3 +388,21 @@ resize to minimum, close → tray, tray left-click/Open restores, tray Exit quit
 At the end of every stage update `README.md`, `docs/architecture.md`, this file (§1, and other
 sections if changed) and add `docs/stages/STAGE-XX.md` describing scope, what was built, verification
 results and known issues. Future stages must extend this architecture, not replace it.
+
+## Stage 10 review branch
+
+See [the Stage 10 verification record](docs/stages/STAGE-10.md) for test counts and open Windows checks. Keep global and per-executable writing defaults separate from selection detection rules. Capture adds the foreground PID and optional UIA runtime ID. Apply owns clipboard staging and restoration in the helper. A failed Apply offers an explicit Copy Instead action.
+
+Production builds ship SQL migrations beside the main bundle. Keep sql.js external in the main build and the WASM resource available at runtime. Test with a fresh temporary profile. Run `npm run lint`, `npm run build` (includes both type checks), `npm run native:build`, and the full Vitest suite. Set `TYPEEASE_TEST_BUILD=1` after building to exercise emitted migration assets. The native ClipboardVaultTests and ReplacementClipboardTests access the station clipboard.
+
+For desktop QA, run the clipboard-excluding native filter directly in PowerShell. Passing it through npm.cmd can split it at the ampersand and execute desktop clipboard tests. The final Windows QA record in docs/stages/STAGE-10.md describes the incident and remaining interactive checks.
+
+    dotnet test native/TypeEase.Agent/TypeEase.Agent.sln --filter 'FullyQualifiedName!~ClipboardVaultTests&FullyQualifiedName!~ReplacementClipboardTests'
+
+## Stage 10.5B review branch
+
+Stage 10.5B invariants: `smart-reply`, `summarize` and `explain` require validated action-specific subtypes and cannot be saved as initial writing defaults. They are Copy-only in the view and controller, even for editable captures. Read-only capture is explicit hotkey UIA only; automatic probes and replacement keep rejecting read-only targets. A captured read-only selection opens `choose-action` and makes no AI request until a subtype is chosen. Never use clipboard fallback for a known read-only target. Never simulate Enter/Send, find compose fields or activate another app for these actions. Custom Reply reuses focus invalidation before editor focus. Content-action/read-only copy records have `storeText: false` and empty source/result; main history wiring also enforces this. Both caches distinguish subtypes. Keep the global 4,000-character input limit and existing model token caps.
+
+## Stage 10.5A review branch
+
+Settings schema version 5 adds explicit `writingStyle` preferences, disabled by default. Normalize older settings additively; never reset unrelated sections. Custom Instructions uses session-bound validated actions and a 2,000-character limit. The editor deliberately invalidates Apply before enabling focus. Never reactivate the target automatically. Results remain Copy-only until recapture. Personal language is an offered explicit popup choice, never automatic translation. Both cache layers include instruction and enabled preference identity. No learning from history, clipboard or private messages. See docs/stages/STAGE-10.5A.md for verification and limitations.

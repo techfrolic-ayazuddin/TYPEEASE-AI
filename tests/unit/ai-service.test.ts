@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { InternalServerError } from "openai";
 import { AIService, REQUEST_TIMEOUT_MS, type AILogger } from "../../src/main/ai/ai-service";
 import { LruCache } from "../../src/main/ai/cache";
+import { DEFAULT_WRITING_STYLE } from "../../src/shared/settings/writing-style";
 import { AIError } from "../../src/main/ai/errors";
 import { LANGUAGE_WARNING } from "../../src/shared/ai/errors";
 import {
@@ -104,6 +105,46 @@ async function collect(iterable: AsyncIterable<GenerateEvent>): Promise<Generate
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+it("isolates custom instruction and preference cache entries without logging their values", async () => {
+  const provider = new ScriptedProvider([{ text: RESULT }]);
+  const { svc, logger } = service(provider);
+  const first = request({
+    mode: "custom-instructions",
+    customInstruction: "private instruction fixture",
+    writingStyle: {
+      ...DEFAULT_WRITING_STYLE,
+      enabled: true,
+      instructions: "private preference fixture",
+      dictionary: ["private dictionary fixture"],
+    },
+  });
+  await collect(svc.generate(first, new AbortController().signal));
+  await collect(svc.generate(first, new AbortController().signal));
+  expect(provider.calls).toHaveLength(1);
+  await collect(
+    svc.generate(
+      { ...first, customInstruction: "different private instruction" },
+      new AbortController().signal,
+    ),
+  );
+  await collect(
+    svc.generate(
+      { ...first, writingStyle: { ...first.writingStyle!, tone: "friendly" } },
+      new AbortController().signal,
+    ),
+  );
+  expect(provider.calls).toHaveLength(3);
+  const log = logger.lines.join("\n");
+  for (const secret of [
+    SECRET_TEXT,
+    RESULT,
+    first.customInstruction!,
+    first.writingStyle!.instructions,
+    ...first.writingStyle!.dictionary,
+  ])
+    expect(log).not.toContain(secret);
 });
 
 describe("AIService", () => {

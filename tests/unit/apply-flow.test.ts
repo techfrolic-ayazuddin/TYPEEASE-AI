@@ -30,6 +30,7 @@ describe("buildReplaceRequest", () => {
     const request = buildReplaceRequest(capture(), "new improved text");
     expect(request).toEqual<TextReplaceRequest>({
       targetWindow: "0x1A2B",
+      targetPid: 10,
       expected: "old text here",
       replacement: "new improved text",
       method: "uia",

@@ -15,7 +15,7 @@
     font-family: var(--font-sans);
     font-feature-settings: "cv11", "ss01", "ss03";
     -webkit-font-smoothing: antialiased;
-    color-scheme: dark;
+    color-scheme: light dark;
     user-select: none;
     cursor: default;
   }
@@ -202,3 +202,5 @@ html[data-reduce-motion="true"] .chip-loading::after {
     background-position: -200% 0;
   }
 }
+
+.action-choice { @apply rounded-md px-2 py-1 text-label text-fg-muted transition-colors duration-150 hover:bg-overlay-strong hover:text-fg; }

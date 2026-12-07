@@ -67,7 +67,7 @@ internal static class KeyboardInput
 
     /// <summary>
     /// Type text as Unicode input (KEYEVENTF_UNICODE), one UTF-16 code unit per key event so surrogate
-    /// pairs (emoji, rare scripts) are sent correctly. Newlines become Enter. Returns false if any batch
+    /// pairs (emoji, rare scripts) are sent correctly. Control characters are refused. Returns false if any batch
     /// was blocked. Used only as a bounded fallback when paste is refused (see TextReplacer).
     /// </summary>
     public static unsafe bool TypeUnicode(string text)
@@ -75,39 +75,16 @@ internal static class KeyboardInput
         var inputs = new List<INPUT>(text.Length * 2);
         foreach (var ch in text)
         {
-            if (ch == '\n')
-            {
-                inputs.Add(Key(VIRTUAL_KEY.VK_RETURN, up: false));
-                inputs.Add(Key(VIRTUAL_KEY.VK_RETURN, up: true));
-                continue;
-            }
-
-            if (ch == '\r')
-            {
-                continue; // CRLF already produced one Enter via '\n'.
-            }
-
+            if (char.IsControl(ch)) return false;
             inputs.Add(UnicodeKey(ch, up: false));
             inputs.Add(UnicodeKey(ch, up: true));
         }
 
-        // Send in batches so one huge SendInput call cannot be dropped wholesale by the OS queue.
         var array = inputs.ToArray();
-        for (var offset = 0; offset < array.Length; offset += 40)
+        fixed (INPUT* ptr = array)
         {
-            var count = Math.Min(40, array.Length - offset);
-            fixed (INPUT* ptr = &array[offset])
-            {
-                if (PInvoke.SendInput((uint)count, ptr, sizeof(INPUT)) != count)
-                {
-                    return false;
-                }
-            }
-
-            Thread.Sleep(1);
+            return PInvoke.SendInput((uint)array.Length, ptr, sizeof(INPUT)) == array.Length;
         }
-
-        return true;
     }
 
     private static INPUT UnicodeKey(char codeUnit, bool up) => new()

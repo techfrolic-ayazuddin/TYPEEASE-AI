@@ -19,12 +19,14 @@ internal static class InputSimulator
 
     public static bool Paste()
     {
-        return ReleaseModifiers() && KeyboardInput.SendPaste();
+        return KeyboardInput.SendPaste();
     }
+
+    public static bool SafeToType(string text) => text.Length <= MaxTypingLength && !text.Any(char.IsControl);
 
     public static bool Type(string text)
     {
-        return ReleaseModifiers() && KeyboardInput.TypeUnicode(text);
+        return SafeToType(text) && KeyboardInput.TypeUnicode(text);
     }
 
     /// <summary>Spin-wait so Apply stays on the capture thread (no async) while the target consumes the paste.</summary>

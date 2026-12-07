@@ -1,3 +1,4 @@
+import { isContentAction, validContentSubtype, contentLabel } from "../../shared/ai/content-actions";
 /**
  * TypeEase AI - Floating assistant controller (Stage 4; variations and session cache since Stage 8).
  *
@@ -12,6 +13,8 @@
  * `stillCurrent` before each dispatch), so rapid chip switching never lets an old answer overwrite a new one.
  */
 import { createHash } from "node:crypto";
+import type { WritingStyle } from "../../shared/settings/writing-style";
+import { instructionLanguage } from "../ai/prompts/personalization";
 import { type AIProvider, type Alternative, GenerationCancelledError } from "../ai/types";
 import { AIError, mapError } from "../ai/errors";
 import { PROMPT_VERSION } from "../ai/config/models";
@@ -62,11 +65,13 @@ const APPLY_MESSAGE: Record<string, string> = {
   "target-changed": "Target app is no longer active.",
   "elevated-target": "This app runs as administrator; TypeEase can't edit it.",
   cancelled: "Apply was interrupted. Try again.",
-  failed: "Couldn't apply here — copied instead.",
+  failed: "Couldn't apply here.",
 };
 
 /** The popup BrowserWindow, seen by the controller. */
 export interface PopupView {
+  setInstructionFocus?(enabled: boolean): void;
+  ownsWindow?(handle: string): boolean;
   send(state: PopupState): void;
   /** Apply a placement (physical pixels) and make sure the window is shown without activation. */
   show(placement: Placement): void;
@@ -83,6 +88,8 @@ export interface PopupView {
 }
 
 export interface PopupEnvironment {
+  writingStyle?(): WritingStyle;
+  defaultMode?(process: string): PopupState["mode"];
   now(): number;
   displays(): DisplayInfo[];
   cursorPhysical(): Point;
@@ -106,6 +113,7 @@ export interface PopupEnvironment {
    * Never called with text if historyEnabled is false (the recorder decides based on its own state).
    */
   recordAction?: (params: {
+    storeText?: boolean;
     action: "applied" | "copied";
     original: string;
     result: string;
@@ -179,6 +187,8 @@ export class PopupController {
     const text = capture.text ?? "";
     const refresh = this.state.visible && !this.state.closing;
     this.cancelClose();
+    const process = capture.app?.processName.toLowerCase() ?? "";
+    const sameApp = refresh && process && process === this.session?.capture?.app?.processName.toLowerCase();
     const session = this.newSession(capture.app?.windowHandle ?? null, refresh);
     session.capture = capture;
     const placement = this.placeSession(session, capture.rect ?? null, anchor);
@@ -188,6 +198,7 @@ export class PopupController {
       type: "open",
       sessionId: session.id,
       original: text,
+      defaultMode: sameApp ? undefined : (this.env.defaultMode?.(process) ?? "improve"),
       inputLanguage: detection.language,
       inputScript: detection.script,
       languageUncertain: detection.uncertain,
@@ -197,6 +208,8 @@ export class PopupController {
       reduceMotion: this.env.reduceMotion(),
       maxCardHeight: session.maxCardHeight,
     });
+    if (capture.isEditable === false) this.dispatch({ type: "read-only" });
+    this.refreshPreferredLanguage();
     if (this.state.phase === "loading") this.generate();
     // Stage 9: record "shown" usage event (no text, just metadata).
     if (this.env.recordShown) {
@@ -242,18 +255,87 @@ export class PopupController {
   }
 
   private handle(action: PopupAction): void {
+    if (
+      this.state.editingInstructions &&
+      ![
+        "edit-instructions",
+        "cancel-instructions",
+        "custom-instructions",
+        "close",
+        "resize",
+        "drag",
+      ].includes(action.type)
+    )
+      return;
     switch (action.type) {
+      case "content-action":
+        if (
+          action.sessionId !== this.state.sessionId ||
+          !this.session?.capture ||
+          this.session.applying ||
+          !validContentSubtype(action.mode, action.subtype) ||
+          ["too-short", "too-long"].includes(this.state.phase)
+        )
+          return;
+        this.cancelGeneration();
+        this.resetAlternatives();
+        this.dispatch({ type: "content-action", mode: action.mode, subtype: action.subtype });
+        if (action.mode === "smart-reply" && action.subtype === "custom")
+          return this.handle({ type: "edit-instructions", sessionId: action.sessionId });
+        return this.generate();
+      case "edit-instructions":
+        if (action.sessionId !== this.state.sessionId || !this.session?.capture || this.session.applying)
+          return;
+        if (this.state.readOnly && !(action.customReply ?? this.state.customReply)) return;
+        this.cancelGeneration();
+        this.resetAlternatives();
+        this.dispatch({ type: "instruction-editor", editing: true, customReply: action.customReply });
+        this.view.setInstructionFocus?.(true);
+        return;
+      case "cancel-instructions":
+        if (action.sessionId !== this.state.sessionId || !this.state.editingInstructions) return;
+        this.view.setInstructionFocus?.(false);
+        this.dispatch({ type: "instruction-editor", editing: false });
+        if (this.state.customReply) return this.dispatch({ type: "await-action" });
+        if (this.state.phase === "loading" || this.state.phase === "streaming")
+          this.dispatch({
+            type: "failed",
+            kind: "unknown",
+            message: "Generation cancelled. Retry when ready.",
+            canRetry: true,
+          });
+        return;
+      case "custom-instructions":
+        if (action.sessionId !== this.state.sessionId || !this.state.editingInstructions) return;
+        this.view.setInstructionFocus?.(false);
+        this.resetAlternatives();
+        this.dispatch({ type: "custom-instructions", instruction: action.instruction });
+        this.dispatch({
+          type: "set-output-language",
+          language: instructionLanguage(action.instruction, action.language),
+        });
+        return this.generate();
       case "set-mode":
+        if (this.state.readOnly || isContentAction(action.mode)) return;
+        if (action.mode === "custom-instructions")
+          return this.handle({
+            type: "edit-instructions",
+            sessionId: this.state.sessionId,
+            customReply: false,
+          });
         if (
           action.mode === this.state.mode &&
+          (!action.tone || action.tone === this.state.tone) &&
           this.state.variation === null &&
           this.state.selectedAlternative === null
         )
           return;
-        if (action.mode !== this.state.mode) this.resetAlternatives(); // They belonged to the previous mode.
-        this.dispatch({ type: "set-mode", mode: action.mode });
+        if (action.mode !== this.state.mode || (action.tone && action.tone !== this.state.tone))
+          this.resetAlternatives(); // They belonged to the previous mode.
+        this.dispatch({ type: "set-mode", mode: action.mode, tone: action.tone });
         return this.regenerate();
       case "set-variation":
+        if (isContentAction(this.state.mode) || this.state.readOnly) return;
         if (!this.state.variationsAvailable) return;
         if (action.variation === this.state.variation && this.state.selectedAlternative === null) return;
         this.dispatch({ type: "set-variation", variation: action.variation });
@@ -264,10 +346,13 @@ export class PopupController {
         this.dispatch({ type: "set-output-language", language: action.language });
         return this.regenerate();
       case "more-variations":
+        if (isContentAction(this.state.mode) || this.state.readOnly) return;
         return this.moreVariations();
       case "select-alternative":
+        if (isContentAction(this.state.mode) || this.state.readOnly) return;
         return this.selectAlternative(action.id);
       case "toggle-changes":
+        if (isContentAction(this.state.mode) || this.state.readOnly) return;
         return this.dispatch({ type: "toggle-changes" });
       case "toggle-pin":
         return this.dispatch({ type: "toggle-pin" });
@@ -312,6 +397,7 @@ export class PopupController {
   }
 
   handleForegroundChange(windowHandle: string): void {
+    if (!this.state.selectionValid && this.view.ownsWindow?.(windowHandle)) return;
     const decision = onForegroundChange(this.state, this.session?.targetWindow ?? null, windowHandle);
     if (decision === "close") this.close();
     else if (decision === "invalidate") this.dispatch({ type: "selection-invalid" });
@@ -326,6 +412,7 @@ export class PopupController {
     if (!this.state.visible || this.state.closing) return;
     this.cancelGeneration();
     this.cancelAlternatives();
+    this.view.setInstructionFocus?.(false);
     this.dispatch({ type: "closing" });
     this.cancelClose();
     this.closeTimer = this.env.setTimer(
@@ -342,6 +429,7 @@ export class PopupController {
   // ---------------------------------------------------------------------------
 
   private newSession(targetWindow: string | null, refresh: boolean): Session {
+    this.view.setInstructionFocus?.(false);
     this.cancelGeneration();
     this.cancelAlternatives();
     const previous = this.session;
@@ -429,8 +517,9 @@ export class PopupController {
 
   private async copy(): Promise<void> {
     if (this.state.phase !== "result" || !this.state.output || this.state.copied) return;
-    const ok = await this.env.copyText(this.state.output);
-    if (!ok) return;
+    const copiedState = this.state;
+    const ok = await this.env.copyText(copiedState.output);
+    if (!ok || this.state !== copiedState) return;
     // Stage 9: record history/usage event (lengths/metadata only logged; text goes to recorder only).
     this.emitAction("copied");
     const sessionId = this.state.sessionId;
@@ -450,7 +539,15 @@ export class PopupController {
    */
   private async apply(): Promise<void> {
     const session = this.session;
-    if (!session?.capture || this.state.phase !== "result" || !this.state.output) return;
+    if (
+      !session?.capture ||
+      !this.state.selectionValid ||
+      this.state.readOnly ||
+      isContentAction(this.state.mode) ||
+      this.state.phase !== "result" ||
+      !this.state.output
+    )
+      return;
     if (session.applying || this.state.applyStatus === "applied") return;
     session.applying = true;
     const sessionId = this.state.sessionId;
@@ -471,8 +568,13 @@ export class PopupController {
     if (result.outcome === "applied") {
       // Stage 9: record history/usage event before dispatching the state change.
       this.emitAction("applied");
-      this.dispatch({ type: "applied" });
+      const warning =
+        result.clipboardRestore === "failed"
+          ? "Text applied. Your previous clipboard could not be restored."
+          : undefined;
+      this.dispatch({ type: "applied", warning });
       this.cancelClose();
+      if (warning) return;
       this.closeTimer = this.env.setTimer(() => {
         this.closeTimer = null;
         if (this.state.sessionId === sessionId) this.close();
@@ -480,17 +582,17 @@ export class PopupController {
       return;
     }
 
+    const restoreNote =
+      result.clipboardRestore === "failed" ? " Your previous clipboard could not be restored." : "";
     if (result.outcome === "failed" || result.outcome === "unsupported") {
-      // Honest failure: copy the result so the user still gets it.
-      await this.env.copyText(this.state.output).catch(() => false);
-      this.dispatch({ type: "apply-failed", message: APPLY_MESSAGE.failed });
+      this.dispatch({ type: "apply-failed", message: APPLY_MESSAGE.failed + restoreNote });
       return;
     }
 
     // Safety block: leave the result on screen with a Copy option.
     this.dispatch({
       type: "apply-blocked",
-      message: APPLY_MESSAGE[result.outcome] ?? APPLY_MESSAGE.cancelled,
+      message: (APPLY_MESSAGE[result.outcome] ?? APPLY_MESSAGE.cancelled) + restoreNote,
     });
   }
 
@@ -499,12 +601,39 @@ export class PopupController {
     this.generate(SWITCH_START_DELAY_MS);
   }
 
+  private refreshPreferredLanguage(): void {
+    const style = this.env.writingStyle?.();
+    this.dispatch({ type: "preferred-language", language: style?.enabled ? style.language : "same" });
+  }
+
+  writingStyleChanged(): void {
+    this.cancelGeneration();
+    this.resetAlternatives();
+    this.session?.cache.clear();
+    this.refreshPreferredLanguage();
+    if (this.state.phase === "loading" || this.state.phase === "streaming")
+      this.dispatch({
+        type: "failed",
+        kind: "unknown",
+        message: "Writing preferences changed. Retry to use them.",
+        canRetry: true,
+      });
+  }
+
   /** The request for the current mode/variation/language (the original text is never modified). */
   private currentRequest(variation = this.state.variationsAvailable ? this.state.variation : null) {
+    const style = this.env.writingStyle?.();
     return {
+      contentSubtype: isContentAction(this.state.mode) ? (this.state.contentSubtype ?? undefined) : undefined,
+      customInstruction:
+        this.state.mode === "custom-instructions" || this.state.customReply
+          ? this.state.customInstruction
+          : undefined,
+      writingStyle: style?.enabled ? style : undefined,
       text: this.state.original,
       mode: this.state.mode,
       variation,
+      tone: this.state.mode === "change-tone" ? this.state.tone : undefined,
       // After the model confirmed the language, later requests (mode/language changes) use its answer.
       inputLanguage: this.state.inputLanguage,
       inputScript: this.state.inputScript,
@@ -519,18 +648,37 @@ export class PopupController {
    * user switches provider or model.
    */
   private sessionKey(route: ActiveRoute, style: string): string {
-    const textHash = createHash("sha256").update(this.state.original).digest("hex").slice(0, 32);
+    const textHash = createHash("sha256")
+      .update(
+        JSON.stringify([
+          this.state.original,
+          this.state.mode === "custom-instructions" || this.state.customReply
+            ? this.state.customInstruction
+            : null,
+          this.state.contentSubtype,
+          this.currentRequest().writingStyle ?? null,
+          this.currentRequest().writingStyle ? this.state.mode : null,
+        ]),
+      )
+      .digest("hex")
+      .slice(0, 32);
     return [textHash, PROMPT_VERSION, route.providerId, route.modelId, style, this.state.outputLanguage].join(
       "\u0000",
     );
   }
 
   private styleKey(): string {
+    if (isContentAction(this.state.mode)) return `content:${this.state.mode}:${this.state.contentSubtype}`;
     const variation = this.state.variationsAvailable ? this.state.variation : null;
-    return variation ? `variation:${variation}` : `mode:${this.state.mode}`;
+    return variation
+      ? `variation:${variation}`
+      : `mode:${this.state.mode}:${this.state.mode === "change-tone" ? this.state.tone : ""}`;
   }
 
   private generate(delayMs = 0): void {
+    if (this.state.phase === "choose-action" || (this.state.readOnly && !isContentAction(this.state.mode)))
+      return;
+    if (this.state.customReply && !this.state.customInstruction.trim()) return;
     this.cancelGeneration();
     const session = this.session;
     const route = this.env.activeRoute();
@@ -614,7 +762,10 @@ export class PopupController {
     if (this.state.alternativesStatus === "loading" || this.state.alternativesStatus === "ready") return;
 
     const route = this.env.activeRoute();
-    const key = this.sessionKey(route, `alternatives:${this.state.mode}`);
+    const key = this.sessionKey(
+      route,
+      `alternatives:${this.state.mode}:${this.state.mode === "change-tone" ? this.state.tone : ""}`,
+    );
     const cached = session.cache.get(key);
     if (cached?.kind === "alternatives") {
       this.dispatch({ type: "alternatives-ready", alternatives: chipsOf(cached.items) });
@@ -658,7 +809,10 @@ export class PopupController {
       return this.regenerate(); // Usually a session-cache hit: instant, no request.
     }
     const cached = session.cache.get(
-      this.sessionKey(this.env.activeRoute(), `alternatives:${this.state.mode}`),
+      this.sessionKey(
+        this.env.activeRoute(),
+        `alternatives:${this.state.mode}:${this.state.mode === "change-tone" ? this.state.tone : ""}`,
+      ),
     );
     const item = cached?.kind === "alternatives" ? cached.items.find((a) => a.id === id) : undefined;
     if (!item) return;
@@ -721,13 +875,17 @@ export class PopupController {
     const { original, output, mode, variation, inputLanguage, outputLanguage } = this.state;
     if (!original || !output) return;
     const capture = this.session?.capture;
-    const variationLabel = variation
-      ? variation.charAt(0).toUpperCase() + variation.slice(1)
-      : null;
+    const storeText = !isContentAction(mode) && !this.state.readOnly;
+    const variationLabel = isContentAction(mode)
+      ? contentLabel(mode, this.state.contentSubtype)
+      : variation
+        ? variation.charAt(0).toUpperCase() + variation.slice(1)
+        : null;
     this.env.recordAction({
       action,
-      original,
-      result: output,
+      storeText,
+      original: storeText ? original : "",
+      result: storeText ? output : "",
       mode,
       variationLabel,
       inputLanguage,
@@ -741,5 +899,8 @@ export class PopupController {
 
 /** Approximate word count using whitespace splitting (privacy-safe numeric metric). */
 function roughWordCount(text: string): number {
-  return text.trim().split(/\s+/).filter((w) => w.length > 0).length;
+  return text
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 0).length;
 }

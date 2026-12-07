@@ -60,9 +60,13 @@ export function cacheKey(parts: {
   provider: string;
   modelId: string;
   mode: WritingMode;
+  tone?: string | null;
   variation: string | null;
   outputLanguage: OutputLanguage;
   text: string;
+  contentSubtype?: string;
+  customInstruction?: string;
+  writingStyle?: unknown;
 }): string {
   return createHash("sha256")
     .update(
@@ -73,6 +77,11 @@ export function cacheKey(parts: {
         // A variation replaces the mode's instruction (Stage 8), so the mode does not change the result.
         parts.variation ? "-" : parts.mode,
         parts.variation ?? "-",
+        parts.mode === "change-tone" && !parts.variation ? (parts.tone ?? "polite") : "-",
+        parts.contentSubtype ?? "",
+        parts.customInstruction ?? "",
+        JSON.stringify(parts.writingStyle ?? null),
+        parts.writingStyle ? parts.mode : "",
         parts.outputLanguage,
         parts.text,
       ].join("\u0000"),

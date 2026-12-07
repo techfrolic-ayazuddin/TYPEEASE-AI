@@ -2,9 +2,9 @@
  * TypeEase AI - Deterministic data for MockAIProvider (Stage 4). No AI involved.
  * Curated examples make demos realistic; everything else goes through simple rule-based transforms.
  */
-import type { Language, Variation, WritingMode } from "../../../shared/ai/types";
+import type { Language, Tone, Variation, WritingMode } from "../../../shared/ai/types";
 
-type Style = WritingMode | Variation;
+type Style = WritingMode | Variation | Tone;
 
 export interface CuratedExample {
   language: Language;
@@ -27,6 +27,13 @@ export const CURATED: Record<string, CuratedExample> = {
   [curatedKey("I am not understand this task please explain me again.")]: {
     language: "en",
     outputs: {
+      simplify: "Please explain this task again. I don't understand it.",
+      shorten: "I don't follow this task. Please explain it again.",
+      rewrite: "Could you go over this task again? I'm having trouble understanding it.",
+      expand: "I still don't fully understand what this task involves. Could you explain it to me again?",
+      confident: "I need another explanation of this task so I can understand it.",
+      apologetic: "Sorry, I haven't understood this task. Could you explain it again?",
+      persuasive: "Another explanation would help me understand this task. Could we go over it again?",
       improve: "I don't fully understand this task. Could you please explain it to me again?",
       grammar: "I don't understand this task. Please explain it to me again.",
       professional: "I do not fully understand this task. Could you please explain it to me once more?",
@@ -44,13 +51,20 @@ export const CURATED: Record<string, CuratedExample> = {
   [curatedKey("Mujhe kal office aane me thoda late ho sakta hai.")]: {
     language: "hinglish",
     outputs: {
+      simplify: "Kal office aane mein thodi der ho sakti hai.",
+      shorten: "Kal office shayad thoda late aaun.",
+      rewrite: "Shayad main kal office thoda late pahunchun.",
+      expand: "Kal jab main office aaun, toh ho sakta hai ki pahunchne mein thodi der ho.",
+      confident: "Kal office pahunchne mein thodi der ho sakti hai.",
+      apologetic: "Maaf kijiye, shayad main kal office thoda late pahunchun.",
+      persuasive: "Kripya dhyan rakhein ki main kal office thoda late pahunch sakta hoon.",
       improve: "Mujhe kal office aane mein thodi der ho sakti hai.",
       grammar: "Mujhe kal office aane mein thoda late ho sakta hai.",
       professional: "Kal office aane mein mujhe thodi der ho sakti hai. Kripya dhyan dein.",
       friendly: "Kal office aane mein thodi der ho sakti hai, bas pehle se bata diya!",
       simple: "Kal office aane mein thodi der hogi.",
       polite: "Maaf kijiye, kal office aane mein mujhe thodi der ho sakti hai.",
-      concise: "Kal office thodi der se aaunga.",
+      concise: "Kal office shayad der se pahunchun.",
       natural: "Kal office pahunchne mein thodi der ho jayegi.",
     },
     translations: {
@@ -61,13 +75,20 @@ export const CURATED: Record<string, CuratedExample> = {
   [curatedKey("मुझे कल ऑफिस आने में थोड़ा लेट हो सकता है")]: {
     language: "hi",
     outputs: {
+      simplify: "कल मैं शायद ऑफिस थोड़ी देर से आऊँ।",
+      shorten: "कल ऑफिस में थोड़ी देर हो सकती है।",
+      rewrite: "हो सकता है कि कल मैं ऑफिस थोड़ी देर से पहुँचूँ।",
+      expand: "कल जब मैं ऑफिस आऊँ, तो मुझे वहाँ पहुँचने में थोड़ी देर हो सकती है।",
+      confident: "कल ऑफिस पहुँचने में मुझे थोड़ी देर हो सकती है।",
+      apologetic: "माफ़ कीजिए, शायद कल मुझे ऑफिस आने में थोड़ी देर हो।",
+      persuasive: "कृपया ध्यान रखें कि मैं कल ऑफिस थोड़ी देर से पहुँच सकता हूँ।",
       improve: "मुझे कल ऑफिस आने में थोड़ी देर हो सकती है।",
       grammar: "मुझे कल ऑफिस आने में थोड़ा लेट हो सकता है।",
       professional: "कल ऑफिस आने में मुझे थोड़ी देर हो सकती है। कृपया ध्यान दें।",
       friendly: "कल ऑफिस आने में थोड़ी देर हो सकती है, बस पहले से बता दिया!",
       simple: "कल ऑफिस आने में थोड़ी देर होगी।",
       polite: "क्षमा करें, कल ऑफिस आने में मुझे थोड़ी देर हो सकती है।",
-      concise: "कल ऑफिस थोड़ी देर से आऊँगा।",
+      concise: "कल शायद ऑफिस देर से पहुँचूँ।",
       natural: "कल ऑफिस पहुँचने में थोड़ी देर हो जाएगी।",
     },
     translations: {

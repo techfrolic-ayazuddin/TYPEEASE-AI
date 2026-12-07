@@ -6,7 +6,6 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  CalendarDays,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -22,7 +21,6 @@ import {
 } from "lucide-react";
 import { Button, IconButton } from "../../../../shared/ui/Button";
 import { Card } from "../../../../shared/ui/Card";
-import { Chip } from "../../../../shared/ui/Chip";
 import { EmptyState } from "../../../../shared/ui/EmptyState";
 import { Input } from "../../../../shared/ui/Input";
 import { Kbd } from "../../../../shared/ui/Kbd";
@@ -35,8 +33,7 @@ import type { HistoryEntry, HistoryListParams } from "../../../../shared/types/h
 
 const PAGE_SIZE = 50;
 
-const FILTER_MODES = ["All", "Improve", "Grammar", "Translate", "Concise", "Formal", "Casual"] as const;
-type FilterMode = (typeof FILTER_MODES)[number];
+type Options = Awaited<ReturnType<typeof window.electronAPI.history.stats>>;
 
 function formatDate(ms: number): string {
   const d = new Date(ms);
@@ -52,10 +49,15 @@ function formatDate(ms: number): string {
 export function HistoryScreen() {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [filterMode, setFilterMode] = useState<FilterMode>("All");
+  const [filterMode, setFilterMode] = useState("");
+  const [app, setApp] = useState("");
+  const [language, setLanguage] = useState("");
+  const [days, setDays] = useState("");
+  const [options, setOptions] = useState<Options>();
+  const [error, setError] = useState("");
+  const requestId = useRef(0);
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
   const [total, setTotal] = useState(0);
-  const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -70,56 +72,50 @@ export function HistoryScreen() {
     return () => clearTimeout(timer);
   }, [query]);
 
-  // Reset pagination when filters change
-  useEffect(() => {
-    setOffset(0);
-  }, [debouncedQuery, filterMode]);
-
   useEffect(() => {
     if (focusRequest > 0) searchRef.current?.focus();
   }, [focusRequest]);
 
-  const fetchEntries = useCallback(async (params: HistoryListParams, replace: boolean) => {
+  const fetchEntries = useCallback(async (offset = 0) => {
+    const id = ++requestId.current;
     setLoading(true);
+    setError("");
+    const params: HistoryListParams = {
+      query: debouncedQuery.trim() || undefined, filterMode: filterMode || undefined,
+      filterLanguage: language || undefined, filterAppId: app || undefined,
+      filterDays: days ? Number(days) : undefined, limit: PAGE_SIZE, offset,
+    };
     try {
-      const result = await window.electronAPI.history.list(params);
-      setEntries((prev) => (replace ? result.entries : [...prev, ...result.entries]));
+      const [result, distinct] = await Promise.all([
+        window.electronAPI.history.list(params),
+        offset === 0 ? window.electronAPI.history.stats() : undefined,
+      ]);
+      if (id !== requestId.current) return;
+      if (distinct) setOptions(distinct);
+      setEntries((prev) => offset ? [...prev, ...result.entries] : result.entries);
       setTotal(result.total);
-    } catch {
-      // Keep previous entries on error
+    } catch (cause) {
+      if (id === requestId.current) setError(String(cause).includes("DATABASE_UNAVAILABLE")
+        ? "Local database unavailable" : "Could not load writing history");
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
-  }, []);
+  }, [app, days, debouncedQuery, filterMode, language]);
 
   useEffect(() => {
-    if (!keepHistory) return;
-    const params: HistoryListParams = {
-      query: debouncedQuery.trim() || undefined,
-      filterMode: filterMode !== "All" ? filterMode.toLowerCase() : undefined,
-      limit: PAGE_SIZE,
-      offset: 0,
-    };
-    void fetchEntries(params, true);
-  }, [debouncedQuery, filterMode, keepHistory, fetchEntries]);
-
-  async function loadMore() {
-    const nextOffset = offset + PAGE_SIZE;
-    setOffset(nextOffset);
-    const params: HistoryListParams = {
-      query: debouncedQuery.trim() || undefined,
-      filterMode: filterMode !== "All" ? filterMode.toLowerCase() : undefined,
-      limit: PAGE_SIZE,
-      offset: nextOffset,
-    };
-    await fetchEntries(params, false);
-  }
+    const generation = requestId;
+    setEntries([]);
+    setExpandedId(null);
+    setTotal(0);
+    if (keepHistory) void fetchEntries();
+    else setOptions(undefined);
+    return () => { generation.current++; };
+  }, [fetchEntries, keepHistory]);
 
   async function handleDelete(id: string) {
     try {
-      await window.electronAPI.history.delete(id);
-      setEntries((prev) => prev.filter((e) => e.id !== id));
-      setTotal((t) => t - 1);
+      if (!await window.electronAPI.history.delete(id)) throw new Error("Entry missing");
+      await fetchEntries();
       if (expandedId === id) setExpandedId(null);
       toast({ title: "Entry deleted.", variant: "success" });
     } catch {
@@ -136,10 +132,13 @@ export function HistoryScreen() {
     }
   }
 
-  const filtersActive = query.trim() !== "" || filterMode !== "All";
+  const filtersActive = query.trim() !== "" || Boolean(filterMode || days || language || app);
   const clear = () => {
     setQuery("");
-    setFilterMode("All");
+    setFilterMode("");
+    setLanguage("");
+    setApp("");
+    setDays("");
     searchRef.current?.focus();
   };
 
@@ -188,18 +187,23 @@ export function HistoryScreen() {
           }
         />
 
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by mode">
-          {FILTER_MODES.map((name) => (
-            <Chip key={name} size="sm" selected={filterMode === name} onClick={() => setFilterMode(name)}>
-              {name}
-            </Chip>
-          ))}
-          <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
-          <Button variant="ghost" size="sm" disabled title="Date filtering coming soon">
-            <CalendarDays />
-            Any time
-            <ChevronDown className="opacity-60" />
-          </Button>
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="History filters">
+          <select className="rounded-md border border-line bg-surface-1 px-2 py-1 text-small text-fg" aria-label="Mode" value={filterMode} onChange={(e) => setFilterMode(e.target.value)}>
+            <option value="">All modes</option>
+            {options?.distinctModes.map((v) => <option key={v}>{v}</option>)}
+          </select>
+          <select className="rounded-md border border-line bg-surface-1 px-2 py-1 text-small text-fg" aria-label="Language" value={language} onChange={(e) => setLanguage(e.target.value)}>
+            <option value="">All languages</option>
+            {options?.distinctLanguages.map((v) => <option key={v}>{v}</option>)}
+          </select>
+          <select className="rounded-md border border-line bg-surface-1 px-2 py-1 text-small text-fg" aria-label="Application" value={app} onChange={(e) => setApp(e.target.value)}>
+            <option value="">All apps</option>
+            {options?.distinctApps.map((v) => <option key={v.app_id} value={v.app_id}>{v.app_name}</option>)}
+          </select>
+          <select className="rounded-md border border-line bg-surface-1 px-2 py-1 text-small text-fg" aria-label="Date" value={days} onChange={(e) => setDays(e.target.value)}>
+            <option value="">Any time</option>
+            {[1, 7, 30, 90].map((n) => <option key={n} value={n}>{n === 1 ? "Last 24 hours" : `Last ${n} days`}</option>)}
+          </select>
           <div className="flex-1" />
           {filtersActive && (
             <Button variant="ghost" size="sm" onClick={clear}>
@@ -212,7 +216,7 @@ export function HistoryScreen() {
       <Card padding="none">
         <div className="flex items-center justify-between border-b border-line-subtle px-5 py-3">
           <p className="text-small text-fg-muted">
-            <span className="font-medium tabular-nums text-fg">{keepHistory ? total : 0}</span> entries
+            <span className="font-medium tabular-nums text-fg">{keepHistory && !error && !loading ? total + " entries" : ""}</span>
           </p>
           <p className="text-label text-fg-subtle">Newest first</p>
         </div>
@@ -229,7 +233,12 @@ export function HistoryScreen() {
               </Button>
             }
           />
-        ) : entries.length === 0 && !loading ? (
+        ) : error ? (
+          <EmptyState icon={<HardDrive />} title={error} description="Retry to read the local history database."
+            action={<Button onClick={() => void fetchEntries()}>Retry</Button>} />
+        ) : loading && entries.length === 0 ? (
+          <p role="status" className="p-5 text-fg-muted">Loading history…</p>
+        ) : entries.length === 0 ? (
           filtersActive ? (
             <EmptyState
               icon={<SearchX />}
@@ -263,9 +272,9 @@ export function HistoryScreen() {
           </ul>
         )}
 
-        {hasMore && keepHistory && (
+        {hasMore && keepHistory && !error && (
           <div className="border-t border-line-subtle px-5 py-3">
-            <Button variant="secondary" size="sm" onClick={() => void loadMore()} loading={loading}>
+            <Button variant="secondary" size="sm" onClick={() => void fetchEntries(entries.length)} loading={loading}>
               Load more
             </Button>
           </div>

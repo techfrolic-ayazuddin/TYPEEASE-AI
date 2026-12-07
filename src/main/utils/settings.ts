@@ -20,8 +20,7 @@ let settingsStore: Store<Settings> | null = null;
 function store(): Store<Settings> {
   settingsStore ??= new Store<Settings>({
     name: "settings",
-    defaults: DEFAULT_SETTINGS,
-    clearInvalidConfig: true,
+    clearInvalidConfig: false,
   });
   return settingsStore;
 }
@@ -48,8 +47,7 @@ function notify(settings: Settings): void {
 export function initializeSettings(): Settings {
   const stored: unknown = store().store;
   const storedVersion = (stored as { version?: unknown } | null)?.version;
-  // v1 values were never user-editable (the UI was not wired), so older files start from defaults.
-  const normalized = storedVersion === SETTINGS_VERSION ? normalizeSettings(stored) : DEFAULT_SETTINGS;
+  const normalized = normalizeSettings(stored);
   persist(normalized);
   logger.info("Settings loaded", {
     storedVersion: String(storedVersion),

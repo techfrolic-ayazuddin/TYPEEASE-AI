@@ -53,7 +53,7 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
         }
 
         var app = AppIdentity.FromWindow(target);
-        if (app is null)
+        if (app is null || app.ProcessId != request.TargetPid || SecurityFilter.BlockedProcessReason(app.ProcessName.ToLowerInvariant()) is not null)
         {
             return Result(ReplaceOutcome.TargetChanged, reason: FailureCodes.NoForegroundWindow);
         }
@@ -78,6 +78,9 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
     /// <summary>Returns a failing result when the target/element/selection is not safe, or null when safe to replace.</summary>
     private TextReplaceResult? Verify(TextReplaceParams request, AppIdentity app)
     {
+        if (string.IsNullOrEmpty(request.RuntimeId) || !TargetMatches(request))
+            return Result(ReplaceOutcome.TargetChanged, reason: FailureCodes.FocusChanged);
+
         if (request.Method == SelectionMethod.Uia)
         {
             var read = uia.Read(app, VerifyUiaTimeout);
@@ -102,7 +105,7 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
             }
 
             // Focused element must be the same one we captured from (UIA runtime identity, when known).
-            if (request.RuntimeId is { Length: > 0 } && read.RuntimeId is { Length: > 0 } &&
+            if (read.Status != UiaStatus.Success || read.IsEditable != true || read.IsPassword != false ||
                 !string.Equals(request.RuntimeId, read.RuntimeId, StringComparison.Ordinal))
             {
                 return Result(ReplaceOutcome.SelectionChanged, reason: FailureCodes.FocusChanged);
@@ -136,7 +139,8 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
             return Result(ReplaceOutcome.Unsupported, reason: FailureCodes.DisabledControl);
         }
 
-        var reCopy = clipboard.Capture(app);
+        if (!SafeClipboardFocus(guard, request)) return Result(ReplaceOutcome.Unsupported, reason: FailureCodes.UnsupportedApplication);
+        var reCopy = clipboard.Capture(app, () => TargetMatches(request) && SafeClipboardFocus(uia.Read(app, VerifyUiaTimeout), request));
         if (reCopy.Text is null)
         {
             // Could not confirm the selection: never guess.
@@ -151,6 +155,14 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
         return null;
     }
 
+    private static bool TargetMatches(TextReplaceParams request)
+        => PInvoke.GetForegroundWindow() == (HWND)request.TargetWindow &&
+           AppIdentity.GetWindowProcessId((HWND)request.TargetWindow) == request.TargetPid;
+
+    private static bool SafeClipboardFocus(UiaReadResult read, TextReplaceParams request)
+        => read.IsEnabled == true && read.IsEditable == true && read.IsPassword == false &&
+           read.RuntimeId == request.RuntimeId && (read.Status == UiaStatus.Success || read.ClipboardFallbackSafe);
+
     private TextReplaceResult ReplaceByPaste(TextReplaceParams request, AppIdentity app)
     {
         if (!InputSimulator.ReleaseModifiers())
@@ -158,6 +170,8 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
             return Result(ReplaceOutcome.Failed, reason: FailureCodes.ModifiersHeld);
         }
 
+        var check = Verify(request, app);
+        if (check is not null) return check;
         // Snapshot the user's clipboard so we can restore it after the paste.
         ClipboardSnapshot snapshot;
         try
@@ -172,54 +186,53 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
         uint ourSequence;
         try
         {
-            ourSequence = vault.WriteReplacementText(request.Replacement);
+            if (ClipboardVault.SequenceNumber != snapshot.SequenceNumber) return Result(ReplaceOutcome.Cancelled);
+            ourSequence = vault.WriteReplacementText(request.Replacement, snapshot);
         }
         catch (ClipboardException ex)
         {
             return Result(ReplaceOutcome.Failed, reason: ex.Code);
         }
 
-        // The target must still be in front with our clipboard in place.
-        if (PInvoke.GetForegroundWindow() != (HWND)request.TargetWindow)
+        string restore;
+        TextReplaceResult result;
+        try
         {
-            RestoreClipboard(snapshot, ourSequence);
-            return Result(ReplaceOutcome.TargetChanged, reason: FailureCodes.FocusChanged);
+            result = InsertVerified(request, app, ourSequence);
         }
+        finally
+        {
+            restore = RestoreClipboard(snapshot, ourSequence);
+        }
+        return result with { ClipboardRestore = restore };
+    }
+
+    internal static bool SelectionReadyForPaste(UiaReadResult read, TextReplaceParams request) =>
+        !string.IsNullOrEmpty(request.RuntimeId) && read.Status == UiaStatus.Success &&
+        SafeClipboardFocus(read, request) && SelectionMatches(read.Text, request.Expected);
+
+    private TextReplaceResult InsertVerified(TextReplaceParams request, AppIdentity app, uint sequence)
+    {
+        // Clipboard re-copy would overwrite the staged replacement. Require fresh UIA evidence here.
+        var current = uia.Read(app, VerifyUiaTimeout);
+        if (!SelectionReadyForPaste(current, request) || ClipboardVault.SequenceNumber != sequence ||
+            !TargetMatches(request))
+            return Result(ReplaceOutcome.SelectionChanged, reason: FailureCodes.SelectionChanged);
 
         var pasted = InputSimulator.Paste();
         InputSimulator.Wait(TimeSpan.FromMilliseconds(request.PasteDelayMs));
+        if (pasted && VerifyApplied(request, app))
+            return Result(ReplaceOutcome.Applied, method: ReplaceMethod.Paste);
 
-        // Best-effort confirmation (only when UIA can see the caret context): did the replacement land?
-        var method = ReplaceMethod.Paste;
-        var landed = pasted && VerifyApplied(request, app);
-
-        if (!landed && request.AllowTyping && request.Replacement.Length <= InputSimulator.MaxTypingLength &&
-            request.Method == SelectionMethod.Uia)
+        if (request.AllowTyping && request.Method == SelectionMethod.Uia &&
+            InputSimulator.SafeToType(request.Replacement) && InputSimulator.ReleaseModifiers() &&
+            Verify(request, app) is null && TargetMatches(request) && InputSimulator.Type(request.Replacement))
         {
-            // Paste was blocked or did not change the text: try the Unicode typing fallback once.
-            // The original selection is still highlighted, so typing overwrites it.
-            if (InputSimulator.Type(request.Replacement))
-            {
-                InputSimulator.Wait(TimeSpan.FromMilliseconds(120));
-                method = ReplaceMethod.Typing;
-                landed = VerifyApplied(request, app) || VerifyUnavailable(request);
-            }
+            InputSimulator.Wait(TimeSpan.FromMilliseconds(120));
+            if (VerifyApplied(request, app))
+                return Result(ReplaceOutcome.Applied, method: ReplaceMethod.Typing);
         }
-
-        var restore = RestoreClipboard(snapshot, ourSequence);
-
-        // When we could verify and the text did not change, report an honest failure (Electron copies instead).
-        if (pasted == false && method == ReplaceMethod.Paste)
-        {
-            return Result(ReplaceOutcome.Failed, method: null, restore: restore, reason: FailureCodes.InputBlocked);
-        }
-
-        if (!landed && VerifyAvailable(request))
-        {
-            return Result(ReplaceOutcome.Failed, method: null, restore: restore, reason: FailureCodes.ReplaceNotApplied);
-        }
-
-        return Result(ReplaceOutcome.Applied, method: method, restore: restore);
+        return Result(ReplaceOutcome.Failed, reason: pasted ? FailureCodes.ReplaceNotApplied : FailureCodes.InputBlocked);
     }
 
     private string RestoreClipboard(ClipboardSnapshot snapshot, uint ourSequence)
@@ -244,33 +257,19 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
     /// <summary>True when UIA can read the caret context and it now contains the replacement (so paste landed).</summary>
     private bool VerifyApplied(TextReplaceParams request, AppIdentity app)
     {
-        if (!VerifyAvailable(request))
-        {
-            return true; // Cannot verify (e.g. clipboard-only app): trust the normal paste.
-        }
-
         var tail = Tail(request.Replacement, 24);
         var read = uia.Read(app, PostPasteUiaTimeout, contextChars: Math.Max(tail.Length + 8, 32));
-        if (read.Status is UiaStatus.Timeout or UiaStatus.Error)
-        {
-            return true; // Inconclusive: do not type on top of a possibly-good paste.
-        }
-
-        var context = Normalize(read.TextBeforeSelection ?? read.Text ?? string.Empty);
-        return context.Contains(Normalize(tail), StringComparison.Ordinal);
+        if (!TargetMatches(request) || read.RuntimeId != request.RuntimeId ||
+            read.Status != UiaStatus.EmptySelection || read.IsEditable != true || read.IsPassword != false) return false;
+        return tail.Length > 0 && Normalize(read.TextBeforeSelection ?? string.Empty).TrimEnd()
+            .EndsWith(Normalize(tail), StringComparison.Ordinal);
     }
-
-    /// <summary>Only UIA sessions can be confirmed after the fact; clipboard sessions cannot.</summary>
-    private static bool VerifyAvailable(TextReplaceParams request) => request.Method == SelectionMethod.Uia;
-
-    /// <summary>After typing: true when the original selection is no longer present (it was overwritten).</summary>
-    private bool VerifyUnavailable(TextReplaceParams request) => !VerifyAvailable(request);
 
     private static bool SelectionMatches(string? current, string expected) =>
         current is not null && Normalize(current) == Normalize(expected);
 
     private static string Normalize(string text) =>
-        text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Trim();
+        text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
 
     private static string Tail(string text, int count)
     {

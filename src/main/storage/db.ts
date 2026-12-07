@@ -36,7 +36,7 @@ function resolveWasmPath(): string {
     }
   }
   // Dev / test: load from node_modules.
-  return join(__dirname, "../../node_modules/sql.js/dist/sql-wasm.wasm");
+  return require.resolve("sql.js/dist/sql-wasm.wasm");
 }
 
 export interface TypeEaseDb {
@@ -64,7 +64,7 @@ class TypeEaseDbImpl implements TypeEaseDb {
     if (!this._saveTimer) {
       this._saveTimer = setTimeout(() => {
         this._saveTimer = null;
-        this._flush();
+        try { this._flush(); } catch { logger.warn("Database save failed; pending changes retained"); }
       }, SAVE_DEBOUNCE_MS);
     }
   }
@@ -79,35 +79,30 @@ class TypeEaseDbImpl implements TypeEaseDb {
 
   private _flush(): void {
     if (!this._dirty || this._closed) return;
-    try {
-      const data = this.db.export();
-      const tmpPath = this.dbPath + ".tmp";
-      writeFileSync(tmpPath, data);
-      renameSync(tmpPath, this.dbPath);
-      this._dirty = false;
-    } catch (err) {
-      logger.warn("TypeEaseDb: failed to save database", { error: String(err) });
-    }
+    const tmpPath = this.dbPath + ".tmp";
+    writeFileSync(tmpPath, this.db.export());
+    renameSync(tmpPath, this.dbPath);
+    this._dirty = false;
   }
 
   close(): void {
     if (this._closed) return;
-    this._closed = true;
     this.save();
+    this._closed = true;
     this.db.close();
     _instance = null;
   }
 }
 
 /** Load migrations from the migrations/ folder in order and run any that haven't been applied. */
-function runMigrations(db: Database): void {
+function runMigrations(db: Database, migrationDirectory: string): boolean {
   const currentVersion = (db.exec("PRAGMA user_version")[0]?.values[0]?.[0] as number | undefined) ?? 0;
-  if (currentVersion >= SCHEMA_VERSION) return;
+  if (currentVersion >= SCHEMA_VERSION) return false;
 
   logger.info("TypeEaseDb: running migrations", { from: currentVersion, to: SCHEMA_VERSION });
 
   for (let v = currentVersion + 1; v <= SCHEMA_VERSION; v++) {
-    const sqlPath = join(__dirname, `migrations/${String(v).padStart(3, "0")}_init.sql`);
+    const sqlPath = join(migrationDirectory, `${String(v).padStart(3, "0")}_init.sql`);
     let sql: string;
     try {
       sql = readFileSync(sqlPath, "utf8");
@@ -129,13 +124,14 @@ function runMigrations(db: Database): void {
       throw new Error(`TypeEaseDb: migration ${v} failed: ${String(err)}`);
     }
   }
+  return true;
 }
 
 /**
  * Initialize the database. Returns the shared instance; calling again returns the existing one.
  * Throws if initialization fails (the caller should handle this gracefully and disable history).
  */
-export async function initDb(userDataPath: string): Promise<TypeEaseDb> {
+export async function initDb(userDataPath: string, migrationDirectory = join(__dirname, "migrations")): Promise<TypeEaseDb> {
   if (_instance) return _instance;
 
   const wasmPath = resolveWasmPath();
@@ -167,7 +163,7 @@ export async function initDb(userDataPath: string): Promise<TypeEaseDb> {
         copyFileSync(dbPath, backupPath);
         logger.info("TypeEaseDb: backup saved", { path: backupPath });
       } catch {
-        // If backup fails, proceed with fresh db anyway.
+        throw new Error("Could not preserve the damaged database. History is unavailable.");
       }
       db = new SQL.Database();
     }
@@ -176,13 +172,15 @@ export async function initDb(userDataPath: string): Promise<TypeEaseDb> {
   }
 
   try {
-    runMigrations(db);
+    const migrated = runMigrations(db, migrationDirectory);
+    const instance = new TypeEaseDbImpl(db, dbPath);
+    if (migrated) { instance.markDirty(); instance.save(); }
+    _instance = instance;
   } catch (err) {
     db.close();
     throw err;
   }
 
-  _instance = new TypeEaseDbImpl(db, dbPath);
   logger.info("TypeEaseDb: initialized", { path: dbPath });
   return _instance;
 }

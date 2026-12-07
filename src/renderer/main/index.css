@@ -11,7 +11,7 @@
     font-family: var(--font-sans);
     font-feature-settings: "cv11", "ss01", "ss03";
     -webkit-font-smoothing: antialiased;
-    color-scheme: dark;
+    color-scheme: light dark;
   }
 
   body {

@@ -19,7 +19,7 @@ internal sealed class ClipboardSelectionProvider(ClipboardVault vault)
     private static readonly TimeSpan CopyTimeout = TimeSpan.FromMilliseconds(900);
     private static readonly TimeSpan SettleTime = TimeSpan.FromMilliseconds(60);
 
-    public ClipboardCaptureResult Capture(AppIdentity target)
+    public ClipboardCaptureResult Capture(AppIdentity target, Func<bool>? verifyFocus = null)
     {
         if (!KeyboardInput.WaitForModifiersReleased(TimeSpan.FromMilliseconds(1500)))
         {
@@ -50,6 +50,7 @@ internal sealed class ClipboardSelectionProvider(ClipboardVault vault)
 
         // 2. Copy.
         var before = ClipboardVault.SequenceNumber;
+        if (verifyFocus?.Invoke() == false || PInvoke.GetForegroundWindow() != (Windows.Win32.Foundation.HWND)target.Hwnd) return Fail(FailureCodes.FocusChanged);
         if (!KeyboardInput.SendCopy())
         {
             return Fail(FailureCodes.InputBlocked);

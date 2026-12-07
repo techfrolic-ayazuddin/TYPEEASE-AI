@@ -1,5 +1,6 @@
 import { defineConfig } from "electron-vite";
 import type { Plugin } from "vite";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "path";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -27,11 +28,22 @@ function devContentSecurityPolicy(): Plugin {
 
 export default defineConfig({
   main: {
+    plugins: [{
+      name: "typeease:database-migrations",
+      generateBundle() {
+        const dir = resolve(__dirname, "src/main/storage/migrations");
+        for (const name of readdirSync(dir).filter(name => name.endsWith(".sql"))) {
+          this.emitFile({ type: "asset", fileName: "migrations/" + name, source: readFileSync(resolve(dir, name)) });
+        }
+      },
+    }],
     resolve: {
       alias: { "@shared": resolve(__dirname, "src/shared") },
     },
     build: {
       rollupOptions: {
+        // sql.js initializes its Emscripten module through CommonJS at runtime.
+        external: ["sql.js"],
         input: {
           index: resolve(__dirname, "src/main/index.ts"),
         },

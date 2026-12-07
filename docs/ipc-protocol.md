@@ -371,3 +371,24 @@ Fields that do not apply are omitted.
 
 Responses may arrive out of order; Electron matches them by numeric `id`. Invalid input from the helper
 is reported as a protocol error without echoing the line content.
+
+## Stage 10 changes
+
+- Popup state carries mode and tone. The validated set-mode action accepts an optional tone preset. Choosing a preset selects change-tone. More variations continues to use its own request.
+- Settings updates accept apps.globalWritingMode and apps.defaultWritingModes. The latter takes a process and a mode or null. Null removes that executable’s override. Appearance uses dark, light or system.
+- Native text.replace requests include the captured targetPid as well as targetWindow, sessionId, expected selection and runtimeId. The helper rejects unsafe or unverified targets. A failed clipboard restoration is reported separately from replacement outcome.
+- History list accepts combined search, mode, language, app, date and pagination fields. History statistics supply distinct stored filter values. History and usage reads can reject with DATABASE_UNAVAILABLE, which the renderer displays with a retry control.
+
+## Stage 10.5B renderer and native contracts
+
+Stage 10.5B adds strict popup action `{ type: "content-action", sessionId, mode, subtype }`. `sessionId` is a positive integer and must match the current capture. Mode/subtype pairs are `smart-reply`: professional/friendly/short/polite/custom; `summarize`: short/detailed/key-points; `explain`: simple/detailed. Mismatched pairs, unknown fields and stale sessions are rejected. Ordinary `set-mode` cannot select these modes. They are excluded from persisted initial writing defaults.
+
+`edit-instructions` accepts optional `customReply: boolean`; the existing bounded `custom-instructions` submission completes a Custom Reply when that session is in reply mode. Popup state adds `contentSubtype`, `customReply`, `readOnly` and phase `choose-action`. Apply is unavailable for every content action and every read-only capture. Custom Reply retains invalidate-before-focus behavior. Copy is explicit; no automatic send/Enter/compose navigation action was introduced.
+
+Native JSON-RPC remains protocol v4 with the existing `isEditable` capture field. Only explicit hotkey UIA capture may return a safe read-only selection successfully (`isEditable: false`). Automatic probes and text replacement retain read-only rejection. Known read-only results never use clipboard fallback. Successful capture alone makes no AI request for read-only text. Password, disabled-control, app-exclusion and elevation checks remain. New content copy telemetry is metadata-only and never inserts source/result text into History.
+
+## Stage 10.5A renderer contracts
+
+Native protocol remains v4. No new native input or clipboard command is added. The existing trusted popup action channel validates strict `edit-instructions` and `cancel-instructions` actions with a positive sessionId, and `custom-instructions` with sessionId, instruction and an existing output-language ID. Instruction strings are trimmed, nonempty and capped at 2,000 characters. Stale session IDs are ignored. Editing invalidates Apply before focus is enabled; results require explicit Copy or recapture.
+
+Settings updates accept the complete strict `writingStyle` object: enabled, tone, length, language, six boolean preference flags, instructions (maximum 2,000), dictionary (maximum 100 entries, each 1?80 trimmed characters, no ASCII controls). Dictionary duplicates ignore case. This passes through the existing trusted sender and Zod settings handler. No raw IPC or credentials are exposed. Popup state adds editingInstructions, customInstruction and preferredLanguage; instruction text is cleared on close/new capture.

@@ -1,3 +1,4 @@
+import { CONTENT_ACTIONS, type ContentAction } from "../../src/shared/ai/content-actions";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   APPLY_MIN_VISIBLE_MS,
@@ -10,6 +11,7 @@ import {
 } from "../../src/main/popup/popup-controller";
 import { MockAIProvider, mockImprove } from "../../src/main/ai/providers/mock-provider";
 import { AIError } from "../../src/main/ai/errors";
+import { DEFAULT_WRITING_STYLE } from "../../src/shared/settings/writing-style";
 import type { AIProvider, GenerateRequest } from "../../src/main/ai/types";
 import type { Variation } from "../../src/shared/ai/types";
 import type { Placement, Point } from "../../src/main/windows/positioning";
@@ -137,6 +139,139 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("Stage 10.5A instruction sessions", () => {
+  it("invalidates Apply before focusing, including Back, and permits explicit Copy", async () => {
+    const focus = vi.fn((enabled: boolean) => {
+      if (enabled) {
+        controller.handleAction({ type: "apply" });
+        expect(env.applied).toEqual([]);
+      }
+    });
+    Object.assign(view, { setInstructionFocus: focus, ownsWindow: (hwnd: string) => hwnd === "0x20" });
+    controller.open(capture(), null);
+    await vi.advanceTimersByTimeAsync(2000);
+    controller.handleAction({ type: "edit-instructions", sessionId: view.last.sessionId });
+    expect(focus).toHaveBeenLastCalledWith(true);
+    controller.handleForegroundChange("0x20");
+    expect(view.last.closing).toBe(false);
+    controller.handleAction({ type: "cancel-instructions", sessionId: view.last.sessionId });
+    expect(focus).toHaveBeenLastCalledWith(false);
+    controller.handleAction({ type: "apply" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(env.applied).toEqual([]);
+    expect(env.copied).toEqual([]);
+    controller.handleAction({ type: "copy" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(env.copied).toEqual([IMPROVED]);
+  });
+  it("routes custom requests through the current provider with the captured source and preferences", async () => {
+    const requests: GenerateRequest[] = [];
+    const provider: AIProvider = {
+      id: "fixture",
+      supportsVariations: true,
+      async *generate(req) {
+        requests.push(req);
+        yield { type: "done", text: req.customInstruction ?? "initial" };
+      },
+    };
+    env.writingStyle = () => ({
+      ...DEFAULT_WRITING_STYLE,
+      enabled: true,
+      language: "fr",
+      dictionary: ["TypeEase"],
+    });
+    controller = new PopupController(view, provider, env);
+    controller.open(capture(), null);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(view.last).toMatchObject({ outputLanguage: "same", preferredLanguage: "fr" });
+    const id = view.last.sessionId;
+    controller.handleAction({ type: "edit-instructions", sessionId: id });
+    controller.handleAction({
+      type: "custom-instructions",
+      sessionId: id,
+      instruction: "Write in Hindi",
+      language: "same",
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(requests.at(-1)).toMatchObject({
+      text: TEXT,
+      customInstruction: "Write in Hindi",
+      mode: "custom-instructions",
+      outputLanguage: "hi",
+      writingStyle: { enabled: true, dictionary: ["TypeEase"] },
+    });
+    expect(view.last.selectionValid).toBe(false);
+    controller.handleAction({ type: "apply" });
+    expect(env.applied).toEqual([]);
+    const before = requests.length;
+    controller.handleAction({ type: "edit-instructions", sessionId: id });
+    controller.handleAction({
+      type: "custom-instructions",
+      sessionId: id,
+      instruction: "Write in Hindi",
+      language: "hi",
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(requests).toHaveLength(before);
+    controller.handleAction({ type: "edit-instructions", sessionId: id });
+    controller.handleAction({
+      type: "custom-instructions",
+      sessionId: id,
+      instruction: "Keep this polite",
+      language: "hi",
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(requests).toHaveLength(before + 1);
+    route.modelId = "different-fixture";
+    controller.handleAction({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(requests).toHaveLength(before + 2);
+  });
+  it("rejects stale editor actions, cancels generation and clears instruction memory on close/new capture", async () => {
+    controller.open(capture(), null);
+    const oldId = view.last.sessionId;
+    controller.handleAction({ type: "edit-instructions", sessionId: oldId });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(view.last.output).toBe("");
+    controller.handleAction({ type: "cancel-instructions", sessionId: oldId });
+    expect(view.last.phase).toBe("error");
+    controller.open(capture("New synthetic selection for testing."), null);
+    controller.handleAction({ type: "edit-instructions", sessionId: oldId });
+    controller.handleAction({
+      type: "custom-instructions",
+      sessionId: oldId,
+      instruction: "stale",
+      language: "same",
+    });
+    expect(view.last.editingInstructions).toBe(false);
+    expect(view.last.customInstruction).toBe("");
+    expect(view.last.selectionValid).toBe(true);
+    controller.handleAction({ type: "edit-instructions", sessionId: view.last.sessionId });
+    controller.handleAction({
+      type: "custom-instructions",
+      sessionId: view.last.sessionId,
+      instruction: "ephemeral fixture",
+      language: "same",
+    });
+    controller.close();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(view.last).toMatchObject({ visible: false, customInstruction: "", editingInstructions: false });
+  });
+  it("cancels in-flight requests and invalidates caches immediately on preference changes", async () => {
+    let enabled = true;
+    env.writingStyle = () => ({ ...DEFAULT_WRITING_STYLE, enabled, language: "fr" });
+    controller.open(capture(), null);
+    await vi.advanceTimersByTimeAsync(120);
+    enabled = false;
+    controller.writingStyleChanged();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(view.last).toMatchObject({ phase: "error", preferredLanguage: "same" });
+    controller.handleAction({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(view.last.phase).toBe("result");
+  });
 });
 
 describe("PopupController", () => {
@@ -322,6 +457,16 @@ describe("PopupController", () => {
     expect(view.last.visible).toBe(false);
   });
 
+  it("keeps a clipboard restoration warning visible after a successful replacement", async () => {
+    await toResult();
+    env.applyResult = { outcome: "applied", method: "paste", clipboardRestore: "failed" };
+    controller.handleAction({ type: "apply" });
+    await vi.advanceTimersByTimeAsync(APPLY_MIN_VISIBLE_MS + CLOSE_AFTER_APPLY_MS + 100);
+    expect(view.last.applyStatus).toBe("applied");
+    expect(view.last.warning).toContain("clipboard could not be restored");
+    expect(view.last.visible).toBe(true);
+  });
+
   it("ignores duplicate Apply clicks while an Apply is in progress", async () => {
     await toResult();
     controller.handleAction({ type: "apply" });
@@ -350,16 +495,19 @@ describe("PopupController", () => {
     }
   });
 
-  it("an outright failure copies the result instead and says so", async () => {
+  it("a failed Apply leaves the clipboard untouched until explicit Copy", async () => {
     env.applyResult = { outcome: "failed", reason: "input-blocked" };
     await toResult();
     controller.handleAction({ type: "apply" });
     await vi.advanceTimersByTimeAsync(APPLY_MIN_VISIBLE_MS + 10);
     expect(view.last).toMatchObject({
       applyStatus: "failed",
-      applyMessage: "Couldn't apply here — copied instead.",
-      copied: true,
+      applyMessage: "Couldn't apply here.",
+      copied: false,
     });
+    expect(env.copied).toEqual([]);
+    controller.handleAction({ type: "copy" });
+    await vi.advanceTimersByTimeAsync(0);
     expect(env.copied).toEqual([IMPROVED]);
   });
 
@@ -685,5 +833,110 @@ describe("PopupController work-area limit (Stage 8)", () => {
     c.handleAction({ type: "resize", height: 999 });
     expect(view.placements.at(-1)?.card.height).toBe(max);
     expect(view.placements.at(-1)!.window.y + view.placements.at(-1)!.window.height).toBeLessThanOrEqual(400);
+  });
+});
+
+it("keeps a manual tone on refresh and switches to the next app's default on a new target", () => {
+  env.defaultMode = (process) => (process === "notepad.exe" ? "shorten" : "professional");
+  controller.open(capture(), null);
+  expect(controller.current.mode).toBe("shorten");
+  controller.handleAction({ type: "set-mode", mode: "change-tone", tone: "confident" });
+  controller.open(capture("Another selected sentence."), null);
+  expect(controller.current).toMatchObject({ mode: "change-tone", tone: "confident" });
+  const next = capture("A separate target.", "0x12");
+  controller.open({ ...next, app: { ...next.app!, processName: "writer.exe" } }, null);
+  expect(controller.current.mode).toBe("professional");
+});
+
+
+describe("Stage 10.5B content safety", () => {
+  const choices = Object.entries(CONTENT_ACTIONS).flatMap(([mode, values]) => values.map(([subtype]) => ({ mode: mode as ContentAction, subtype })));
+  it.each(choices)("keeps $mode / $subtype Copy-only even for writable sources", async ({ mode, subtype }) => {
+    const { c } = await openCounting();
+    const record = vi.fn(); env.recordAction = record;
+    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode, subtype });
+    if (subtype === "custom") c.handleAction({ type: "custom-instructions", sessionId: c.current.sessionId, instruction: "Ask for clarification.", language: "same" });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(c.current).toMatchObject({ phase: "result", mode, contentSubtype: subtype });
+    c.handleAction({ type: "apply" });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(env.applied).toHaveLength(0);
+    expect(env.copied).toHaveLength(0);
+    c.handleAction({ type: "copy" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(env.copied).toHaveLength(1);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ storeText: false, original: "", result: "", mode, action: "copied", variationLabel: expect.any(String) }));
+  });
+  it("requires an explicit action for read-only captures and blocks ordinary actions", async () => {
+    const provider = new CountingProvider();
+    const c = new PopupController(view, provider, env);
+    c.open({ ...capture(), isEditable: false }, null);
+    expect(c.current).toMatchObject({ phase: "choose-action", selectionValid: false, readOnly: true });
+    c.handleAction({ type: "set-output-language", language: "hi" });
+    c.handleAction({ type: "retry" });
+    c.handleAction({ type: "set-mode", mode: "improve" });
+    c.handleAction({ type: "edit-instructions", sessionId: c.current.sessionId });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(provider.calls).toHaveLength(0);
+    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "summarize", subtype: "key-points" });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(provider.calls).toHaveLength(1);
+    c.handleAction({ type: "apply" });
+    expect(env.applied).toHaveLength(0);
+  });
+  it("rejects stale sessions, mismatched subtypes and mode bypasses", async () => {
+    const { c, provider } = await openCounting();
+    c.handleAction({ type: "content-action", sessionId: c.current.sessionId + 1, mode: "explain", subtype: "simple" });
+    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "explain", subtype: "polite" });
+    c.handleAction({ type: "set-mode", mode: "smart-reply" });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(provider.calls).toHaveLength(1);
+  });
+  it("isolates subtype caches and ignores rewrite variations for content actions", async () => {
+    const { c, provider } = await openCounting();
+    const choose = (subtype: "short" | "detailed") => c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "summarize", subtype });
+    choose("short"); await vi.advanceTimersByTimeAsync(1500);
+    choose("detailed"); await vi.advanceTimersByTimeAsync(1500);
+    choose("short"); await vi.advanceTimersByTimeAsync(1500);
+    expect(provider.calls).toHaveLength(3);
+    c.handleAction({ type: "set-variation", variation: "friendly" });
+    c.handleAction({ type: "more-variations" });
+    c.handleAction({ type: "select-alternative", id: "variation-1" });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(provider.calls).toHaveLength(3); expect(provider.alternativeCalls).toHaveLength(0);
+    route = { ...route, modelId: "other-model" };
+    choose("short"); await vi.advanceTimersByTimeAsync(1500);
+    expect(provider.calls).toHaveLength(4);
+  });
+  it("cancels stale content streams when another action or capture arrives", async () => {
+    const { c, provider } = await openCounting(new CountingProvider(new MockAIProvider({ firstToken: [400, 400], perChunk: [10, 10] })));
+    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "explain", subtype: "simple" });
+    await vi.advanceTimersByTimeAsync(50);
+    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "smart-reply", subtype: "polite" });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(c.current).toMatchObject({ mode: "smart-reply", contentSubtype: "polite", phase: "result" });
+    c.open({ ...capture("New readonly source for a separate capture."), isEditable: false }, null);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(c.current).toMatchObject({ phase: "choose-action", customInstruction: "", output: "" });
+    expect(provider.calls.at(-1)?.contentSubtype).toBe("polite");
+  });
+  it("invalidates before Custom Reply focus and keeps Back safe without generating", async () => {
+    const { c, provider } = await openCounting();
+    const focus = vi.fn((enabled: boolean) => { if (enabled) expect(c.current.selectionValid).toBe(false); });
+    Object.assign(view, { setInstructionFocus: focus });
+    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "smart-reply", subtype: "custom" });
+    expect(c.current.editingInstructions).toBe(true); expect(focus).toHaveBeenLastCalledWith(true);
+    c.handleAction({ type: "cancel-instructions", sessionId: c.current.sessionId });
+    c.handleAction({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(c.current).toMatchObject({ phase: "choose-action", selectionValid: false });
+    expect(provider.calls).toHaveLength(1); expect(focus).toHaveBeenLastCalledWith(false);
+  });
+  it("rejects content generation over the bound without silent truncation", async () => {
+    const provider = new CountingProvider(); const c = new PopupController(view, provider, env);
+    c.open(capture("word ".repeat(801)), null);
+    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "summarize", subtype: "short" });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(c.current.phase).toBe("too-long"); expect(provider.calls).toHaveLength(0);
   });
 });

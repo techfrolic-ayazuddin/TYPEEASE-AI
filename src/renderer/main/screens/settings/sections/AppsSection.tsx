@@ -3,6 +3,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Lock, Plus, RotateCcw, Search } from "lucide-react";
+import { ALL_ACTIONS, DefaultWritingModeSchema } from "../../../../../shared/ai/types";
 import type { AppMode, AppRuleRow } from "../../../../../shared/types/helper";
 import { Badge } from "../../../../../shared/ui/Badge";
 import { Button } from "../../../../../shared/ui/Button";
@@ -31,6 +32,9 @@ export function AppsSection() {
   const [rows, setRows] = useState<AppRuleRow[] | null>(null);
   const [query, setQuery] = useState("");
   const [newApp, setNewApp] = useState("");
+  const preferences = useSettingsStore((s) => s.settings.apps);
+  const [writingApp, setWritingApp] = useState("");
+  const executable = writingApp.trim().toLowerCase();
   const selection = useSettingsStore((s) => s.settings.selection);
   const update = useSettingsStore((s) => s.update);
   const { toast } = useToast();
@@ -80,6 +84,76 @@ export function AppsSection() {
         description="Choose how TypeEase AI behaves in each application. Changes apply immediately."
       />
 
+      <SettingsGroup title="Default writing mode">
+        <SettingRow
+          title="Global default"
+          description="Used when an app has no writing preference."
+          control={
+            <select
+              aria-label="Global default writing mode"
+              value={preferences.globalWritingMode}
+              onChange={(e) =>
+                void update({
+                  path: "apps.globalWritingMode",
+                  value: DefaultWritingModeSchema.parse(e.target.value),
+                })
+              }
+            >
+              {ALL_ACTIONS.map(({ id, label }) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          }
+        />
+        <SettingRow
+          title="Application override"
+          description="Choose or enter the executable name."
+          control={
+            <div className="flex flex-wrap gap-2">
+              <Input
+                list="writing-apps"
+                aria-label="Application executable for writing preference"
+                placeholder="notepad.exe"
+                value={writingApp}
+                onChange={(e) => setWritingApp(e.target.value)}
+              />
+              <datalist id="writing-apps">
+                {[
+                  ...new Set([
+                    ...(rows ?? []).map((r) => r.process),
+                    ...Object.keys(preferences.defaultWritingModes),
+                  ]),
+                ].map((p) => (
+                  <option key={p} value={p} />
+                ))}
+              </datalist>
+              <select
+                aria-label="Default writing mode for application"
+                disabled={!/^[^\\/:*?"<>|]+\.exe$/i.test(executable)}
+                value={preferences.defaultWritingModes[executable] ?? ""}
+                onChange={(e) =>
+                  void update({
+                    path: "apps.defaultWritingModes",
+                    value: {
+                      process: executable,
+                      mode: DefaultWritingModeSchema.parse(e.target.value) || null,
+                    },
+                  })
+                }
+              >
+                <option value="">Use global default</option>
+                {ALL_ACTIONS.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          }
+        />
+      </SettingsGroup>
       <SettingsGroup title="Detection">
         <SettingRow
           title="Minimum selection length"

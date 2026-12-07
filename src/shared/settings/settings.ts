@@ -6,6 +6,7 @@
  * belong to later stages and must use dedicated secure storage, not this file.
  */
 import { z } from "zod";
+import { DefaultWritingModeSchema as WritingModeSchema } from "../ai/types";
 
 /** Per-app detection mode (duplicated from shared/types/helper to keep this module dependency-free). */
 export const SettingsAppModeSchema = z.enum(["uia-auto", "clipboard-auto", "hotkey-only", "disabled"]);
@@ -25,7 +26,7 @@ export const PauseStateSchema = z.object({
 });
 export type PauseState = z.infer<typeof PauseStateSchema>;
 
-export const SETTINGS_VERSION = 3;
+export const SETTINGS_VERSION = 5;
 
 /** Stage 5: OpenAI model tier (model IDs live in src/main/ai/config/models.ts). */
 export const ModelTierSchema = z.enum(["fast", "quality"]);
@@ -35,8 +36,36 @@ export const INTERFACE_SCALES = [90, 100, 110] as const;
 export const InterfaceScaleSchema = z.union([z.literal(90), z.literal(100), z.literal(110)]);
 export type InterfaceScale = z.infer<typeof InterfaceScaleSchema>;
 
+/** Recover valid individual map entries when one stored preference is damaged. */
+function storedMap<K extends z.ZodString | typeof ProcessNameSchema, V extends z.ZodType>(key: K, value: V) {
+  return z
+    .preprocess(
+      (input) => {
+        if (!input || typeof input !== "object" || Array.isArray(input)) return {};
+        return Object.fromEntries(
+          Object.entries(input).flatMap(([name, item]) => {
+            const k = key.safeParse(name),
+              v = value.safeParse(item);
+            return k.success && v.success ? [[k.data, v.data]] : [];
+          }),
+        );
+      },
+      z.record(key, value),
+    )
+    .prefault({});
+}
+
+import { WritingStyleSchema, normalizeWritingStyle } from "./writing-style";
+
 export const SettingsSchema = z.object({
+  writingStyle: z.preprocess(normalizeWritingStyle, WritingStyleSchema),
   version: z.literal(SETTINGS_VERSION).catch(SETTINGS_VERSION),
+  apps: z
+    .object({
+      globalWritingMode: WritingModeSchema.catch("improve").default("improve"),
+      defaultWritingModes: storedMap(ProcessNameSchema, WritingModeSchema),
+    })
+    .prefault({}),
   general: z
     .object({
       launchAtStartup: z.boolean().catch(false).default(false),
@@ -52,8 +81,7 @@ export const SettingsSchema = z.object({
     .prefault({}),
   appearance: z
     .object({
-      /** Only the dark theme ships in Stage 1. */
-      theme: z.enum(["dark"]).catch("dark").default("dark"),
+      theme: z.enum(["dark", "light", "system"]).catch("dark").default("dark"),
       interfaceScale: InterfaceScaleSchema.catch(100).default(100),
       reduceMotion: z.boolean().catch(false).default(false),
     })
@@ -71,7 +99,7 @@ export const SettingsSchema = z.object({
       /** Pause of automatic detection (persisted so it survives a restart). */
       pause: PauseStateSchema.catch({ mode: "none", until: null }).prefault({}),
       /** User overrides of the default per-app rules: process name -> mode. */
-      appRules: z.record(z.string().max(128), SettingsAppModeSchema).catch({}).default({}),
+      appRules: storedMap(z.string().max(128), SettingsAppModeSchema),
       /** Recently detected applications (names only), newest first, for Settings → Apps. */
       knownApps: z
         .array(
@@ -92,12 +120,9 @@ export const SettingsSchema = z.object({
       /** Stage 7: the active provider used for writing (one of the registry ids). */
       activeProvider: z.string().max(32).catch("openai").default("openai"),
       /** Selected model id per provider: providerId -> modelId. Main-managed (via IPC), not renderer-written. */
-      models: z.record(z.string().max(32), z.string().max(200)).catch({}).default({}),
+      models: storedMap(z.string().max(32), z.string().max(200)),
       /** Extra non-secret config per provider (region, workspaceId, baseURL, displayName). Main-managed. */
-      config: z
-        .record(z.string().max(32), z.record(z.string().max(32), z.string().max(2048)))
-        .catch({})
-        .default({}),
+      config: storedMap(z.string().max(32), storedMap(z.string().max(32), z.string().max(2048))),
     })
     .prefault({}),
   privacy: z
@@ -116,9 +141,18 @@ export const DEFAULT_SETTINGS: Settings = SettingsSchema.parse({});
 
 /** Every renderer-writable setting, with a typed value. Anything else is rejected. */
 export const SettingsUpdateSchema = z.discriminatedUnion("path", [
+  z.object({ path: z.literal("writingStyle"), value: WritingStyleSchema }).strict(),
+  z.object({ path: z.literal("apps.globalWritingMode"), value: WritingModeSchema }).strict(),
+  z
+    .object({
+      path: z.literal("apps.defaultWritingModes"),
+      value: z.object({ process: ProcessNameSchema, mode: WritingModeSchema.nullable() }).strict(),
+    })
+    .strict(),
   z.object({ path: z.literal("general.launchAtStartup"), value: z.boolean() }).strict(),
   z.object({ path: z.literal("general.closeToTray"), value: z.boolean() }).strict(),
   z.object({ path: z.literal("general.minimizeToTray"), value: z.boolean() }).strict(),
+  z.object({ path: z.literal("appearance.theme"), value: z.enum(["dark", "light", "system"]) }).strict(),
   z.object({ path: z.literal("appearance.interfaceScale"), value: InterfaceScaleSchema }).strict(),
   z.object({ path: z.literal("appearance.reduceMotion"), value: z.boolean() }).strict(),
   z.object({ path: z.literal("privacy.keepHistory"), value: z.boolean() }).strict(),
@@ -139,12 +173,30 @@ export type SettingsUpdate = z.infer<typeof SettingsUpdateSchema>;
 
 /** Normalise any stored or unknown value into a valid Settings object. */
 export function normalizeSettings(input: unknown): Settings {
-  const parsed = SettingsSchema.safeParse(input ?? {});
-  return parsed.success ? parsed.data : DEFAULT_SETTINGS;
+  const source = z.record(z.string(), z.unknown()).safeParse(input);
+  const raw = source.success ? source.data : {};
+  if (typeof raw.version === "number" && raw.version > SETTINGS_VERSION)
+    throw new Error("Settings belong to a newer TypeEase version");
+  // v1, v2 and v3 are additive. Validate each section independently so a damaged
+  // section cannot reset a healthy privacy or provider preference.
+  const normalized = { ...raw, version: SETTINGS_VERSION };
+  for (const key of Object.keys(DEFAULT_SETTINGS) as Array<keyof Settings>) {
+    if (key !== "version" && (!raw[key] || typeof raw[key] !== "object" || Array.isArray(raw[key])))
+      delete (normalized as Record<string, unknown>)[key];
+  }
+  return SettingsSchema.parse(normalized);
 }
 
 /** Return a new Settings object with the update applied. Does not mutate `current`. */
 export function applySettingsUpdate(current: Settings, update: SettingsUpdate): Settings {
+  if (update.path === "writingStyle") return SettingsSchema.parse({ ...current, writingStyle: update.value });
+  if (update.path === "apps.defaultWritingModes") {
+    const next = structuredClone(current);
+    const { process, mode } = update.value;
+    if (mode === null) delete next.apps.defaultWritingModes[process];
+    else next.apps.defaultWritingModes[process] = mode;
+    return SettingsSchema.parse(next);
+  }
   const [section, key] = update.path.split(".") as [keyof Settings, string];
   const next = structuredClone(current) as Record<string, unknown>;
   next[section] = { ...(next[section] as Record<string, unknown>), [key]: update.value };

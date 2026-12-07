@@ -1,8 +1,9 @@
 /**
  * TypeEase AI - Floating assistant window (Stage 4).
  *
- * Frameless, transparent, always-on-top and NOT focusable (WS_EX_NOACTIVATE): it is shown with
- * showInactive(), so the target application keeps keyboard focus and its selection. Pre-warmed at start-up
+ * Frameless, transparent and always-on-top. Normally non-focusable and shown with showInactive().
+ * Instruction editing explicitly enables focus only after the controller invalidates Apply for that capture.
+ * Pre-warmed at start-up
  * (hidden) so it appears instantly. The card is drawn by the popup renderer; the window adds transparent
  * insets for the shadow (POPUP_INSETS).
  */
@@ -119,7 +120,25 @@ export class PopupWindow implements PopupView {
     this.window?.setBounds(toDip(placement.window));
   }
 
+  setInstructionFocus(enabled: boolean): void {
+    this.window?.setFocusable(enabled);
+    if (enabled) this.window?.focus();
+  }
+
+  ownsWindow(handle: string): boolean {
+    const native = this.window?.getNativeWindowHandle();
+    if (!native) return false;
+    try {
+      return (
+        BigInt(handle) === (native.length >= 8 ? native.readBigUInt64LE() : BigInt(native.readUInt32LE()))
+      );
+    } catch {
+      return false;
+    }
+  }
+
   hide(): void {
+    this.setInstructionFocus(false);
     this.window?.hide();
   }
 

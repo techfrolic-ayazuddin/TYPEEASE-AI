@@ -1,8 +1,14 @@
+import {
+  CONTENT_ACTIONS,
+  isContentAction,
+  contentLabel,
+  type ContentAction,
+} from "../../shared/ai/content-actions";
 /**
  * TypeEase AI - Floating assistant popup (Stage 4; variations, comparison and language list since Stage 8).
  *
  * A pure view of PopupState (owned by main). Every interaction is sent to main as a validated action.
- * The window never takes focus, so the user's selection and caret in the other app stay intact.
+ * Normally non-focusable; instruction entry temporarily accepts focus after Apply is invalidated.
  *
  * Geometry: the window is the card plus transparent insets for the shadow (POPUP_INSETS). The card's
  * height follows its content (180–420 px, and never more than the display's work area allows) with a
@@ -33,6 +39,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
+import { InstructionEditor } from "./InstructionEditor";
 import { BrandMark } from "../../shared/ui/BrandMark";
 import { cn } from "../../shared/ui/cn";
 import {
@@ -46,7 +53,14 @@ import {
   type PopupAction,
   type PopupState,
 } from "../../shared/popup/types";
-import { LANGUAGE_LABEL, resolveOutputLanguage, VARIATIONS, WRITING_MODES } from "../../shared/ai/types";
+import {
+  LANGUAGE_LABEL,
+  resolveOutputLanguage,
+  MORE_ACTIONS,
+  ToneSchema,
+  VARIATIONS,
+  WRITING_MODES,
+} from "../../shared/ai/types";
 import { resolveAiErrorCopy } from "../../shared/ai/errors";
 import {
   DiffView,
@@ -67,6 +81,11 @@ const FOOTER_SPACE = 52;
 
 /** What the result area shows, in words ("Concise · English"). */
 const RESULT_LABEL: Record<string, string> = {
+  simplify: "Simplified",
+  shorten: "Shortened",
+  rewrite: "Rewritten",
+  expand: "Expanded",
+  "custom-instructions": "Custom result",
   improve: "Improved",
   grammar: "Grammar fixed",
   professional: "Professional",
@@ -78,12 +97,27 @@ const RESULT_LABEL: Record<string, string> = {
 };
 
 function resultLabel(state: PopupState): string {
+  if (state.phase === "choose-action") return "Choose an action";
+  if (isContentAction(state.mode)) return contentLabel(state.mode, state.contentSubtype);
   const alternative = state.alternatives.find((a) => a.id === state.selectedAlternative);
-  const style = alternative ? alternative.label : RESULT_LABEL[state.variation ?? state.mode];
+  const style = alternative
+    ? alternative.label
+    : state.mode === "change-tone" && !state.variation
+      ? state.tone[0].toUpperCase() + state.tone.slice(1)
+      : RESULT_LABEL[state.variation ?? state.mode];
   return state.outputLanguage === "same" ? style : `${style} · ${LANGUAGE_LABEL[state.outputLanguage]}`;
 }
 
 const BUSY_VERB: Record<string, string> = {
+  "smart-reply": "Drafting reply",
+  summarize: "Summarizing",
+  explain: "Explaining",
+  simplify: "Simplifying",
+  shorten: "Shortening",
+  rewrite: "Rewriting",
+  expand: "Expanding",
+  "change-tone": "Changing tone",
+  "custom-instructions": "Rewriting",
   improve: "Improving",
   grammar: "Fixing grammar",
   professional: "Making it professional",
@@ -123,10 +157,13 @@ function Card({ state }: { state: PopupState }) {
   const maxHeight = Math.max(POPUP_MIN_HEIGHT, Math.min(POPUP_MAX_HEIGHT, state.maxCardHeight));
   const height = useCardHeight(contentRef, state.reduceMotion, maxHeight);
   const drag = useHeaderDrag();
+  const [menu, setMenu] = useState<"actions" | "tones" | ContentAction | null>(null);
+  useEffect(() => setMenu(null), [state.sessionId, state.selectionValid]);
 
+  const copyOnly = state.readOnly || isContentAction(state.mode);
   const busy = state.phase === "loading" || state.phase === "streaming";
   const isMessage = state.phase === "error" || state.phase === "too-short" || state.phase === "too-long";
-  const editable = state.selectionValid && !isMessage;
+  const editable = !isMessage;
   const target = resolveOutputLanguage(state.outputLanguage, state.inputLanguage);
   const verb = BUSY_VERB[state.variation ?? state.mode];
   const busyLabel = target === "unknown" ? `${verb}…` : `${verb} in ${LANGUAGE_LABEL[target]}…`;
@@ -176,6 +213,20 @@ function Card({ state }: { state: PopupState }) {
             </Tooltip>
           )}
           <span className="flex-1" />
+          {!isMessage && (
+            <button
+              type="button"
+              aria-label="More actions"
+              aria-haspopup="menu"
+              aria-expanded={menu !== null}
+              disabled={!editable}
+              className="rounded-md px-2 py-1 text-label text-fg-muted hover:bg-overlay-strong hover:text-fg"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={() => setMenu(menu ? null : "actions")}
+            >
+              More ▾
+            </button>
+          )}
           <Tooltip label={state.pinned ? "Unpin" : "Pin (stay open on outside clicks)"} align="end">
             <button
               type="button"
@@ -206,8 +257,21 @@ function Card({ state }: { state: PopupState }) {
           </button>
         </header>
 
-        {isMessage ? (
-          <Message state={state} />
+        {state.editingInstructions ? (
+          <InstructionEditor key={state.sessionId} state={state} />
+        ) : isMessage ? (
+          <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
+            <Message state={state} />
+            {state.phase === "error" && (state.mode === "custom-instructions" || state.customReply) && (
+              <button
+                type="button"
+                className="action-choice mx-3 mb-3"
+                onClick={() => send({ type: "edit-instructions", sessionId: state.sessionId })}
+              >
+                Edit instructions
+              </button>
+            )}
+          </div>
         ) : (
           <>
             {/* Mode tabs */}
@@ -224,7 +288,7 @@ function Card({ state }: { state: PopupState }) {
                     type="button"
                     role="tab"
                     aria-selected={state.mode === mode.id}
-                    disabled={!editable}
+                    disabled={!editable || state.readOnly}
                     onClick={() => send({ type: "set-mode", mode: mode.id })}
                     className={cn(
                       "h-7 flex-1 whitespace-nowrap rounded-md px-1.5 text-label font-medium transition-colors duration-150",
@@ -240,10 +304,111 @@ function Card({ state }: { state: PopupState }) {
               })}
             </div>
 
-            {!state.selectionValid && (
+            {menu && editable && (
+              <div
+                role="menu"
+                aria-label={
+                  menu === "actions"
+                    ? "More actions"
+                    : isContentAction(menu)
+                      ? contentLabel(menu, null)
+                      : "Change tone"
+                }
+                className="mx-3 mb-1 flex shrink-0 flex-wrap gap-1 rounded-lg border border-line bg-surface-2 p-1"
+              >
+                {isContentAction(menu) ? (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="action-choice"
+                      onClick={() => setMenu("actions")}
+                    >
+                      Back
+                    </button>
+                    {CONTENT_ACTIONS[menu].map(([subtype, label]) => (
+                      <button
+                        key={subtype}
+                        type="button"
+                        role="menuitem"
+                        className="action-choice"
+                        onClick={() => {
+                          send({ type: "content-action", sessionId: state.sessionId, mode: menu, subtype });
+                          setMenu(null);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </>
+                ) : menu === "actions" ? (
+                  MORE_ACTIONS.filter(() => !state.readOnly)
+                    .map(({ id, label }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="menuitem"
+                        className="action-choice"
+                        onClick={() => {
+                          if (id === "change-tone") return setMenu("tones");
+                          send({ type: "set-mode", mode: id });
+                          setMenu(null);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))
+                    .concat(
+                      ...(["smart-reply", "summarize", "explain"] as const).map((action) => (
+                        <button
+                          key={action}
+                          type="button"
+                          role="menuitem"
+                          className="action-choice"
+                          onClick={() => setMenu(action)}
+                        >
+                          {contentLabel(action, null)}
+                        </button>
+                      )),
+                      <button
+                        key="custom-instructions"
+                        disabled={state.readOnly}
+                        type="button"
+                        role="menuitem"
+                        className="action-choice"
+                        onClick={() => {
+                          send({ type: "edit-instructions", sessionId: state.sessionId, customReply: false });
+                          setMenu(null);
+                        }}
+                      >
+                        Custom Instructions
+                      </button>,
+                    )
+                ) : (
+                  ToneSchema.options.map((tone) => (
+                    <button
+                      key={tone}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={state.mode === "change-tone" && state.tone === tone}
+                      className="action-choice capitalize"
+                      onClick={() => {
+                        send({ type: "set-mode", mode: "change-tone", tone });
+                        setMenu(null);
+                      }}
+                    >
+                      {tone}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+            {(copyOnly || !state.selectionValid) && (
               <div className="mx-3 mt-1 flex items-center gap-1.5 rounded-md bg-warning/10 px-2 py-1 text-caption text-warning">
                 <Info className="size-3 shrink-0" aria-hidden="true" />
-                Selection changed. You can still copy this result.
+                {copyOnly
+                  ? "Copy-only. Review and copy the result. Apply is unavailable. Not saved to text history."
+                  : "Selection may have changed. Copy this result or capture text again to Apply."}
               </div>
             )}
 
@@ -256,14 +421,23 @@ function Card({ state }: { state: PopupState }) {
                 {resultLabel(state)}
               </span>
               <span className="flex-1" />
-              <ViewToggle
-                showChanges={state.showChanges}
-                disabled={state.phase !== "result"}
-                onToggle={() => send({ type: "toggle-changes" })}
-              />
+              {!copyOnly && (
+                <ViewToggle
+                  showChanges={state.showChanges}
+                  disabled={state.phase !== "result" || copyOnly}
+                  onToggle={() => send({ type: "toggle-changes" })}
+                />
+              )}
             </div>
 
-            <ResultArea state={state} busyLabel={busyLabel} />
+            {state.phase === "choose-action" ? (
+              <p role="status" className="overflow-y-auto px-4 py-3 text-small text-fg-muted">
+                {state.readOnly ? "Read-only selection captured. " : ""}Choose Smart Reply, Summarize or
+                Explain in More Actions. Nothing is generated until you choose.
+              </p>
+            ) : (
+              <ResultArea state={state} busyLabel={busyLabel} />
+            )}
 
             {state.note && state.phase !== "loading" && (
               <div className="px-4 pb-1">
@@ -271,15 +445,17 @@ function Card({ state }: { state: PopupState }) {
               </div>
             )}
 
-            {state.warning && state.phase === "result" && state.applyStatus === "idle" && (
-              <div
-                role="status"
-                className="mx-3 mb-1 flex items-center gap-1.5 rounded-md bg-warning/10 px-2 py-1 text-caption text-warning"
-              >
-                <TriangleAlert className="size-3 shrink-0" aria-hidden="true" />
-                {state.warning}
-              </div>
-            )}
+            {state.warning &&
+              state.phase === "result" &&
+              (state.applyStatus === "idle" || state.applyStatus === "applied") && (
+                <div
+                  role="status"
+                  className="mx-3 mb-1 flex items-center gap-1.5 rounded-md bg-warning/10 px-2 py-1 text-caption text-warning"
+                >
+                  <TriangleAlert className="size-3 shrink-0" aria-hidden="true" />
+                  {state.warning}
+                </div>
+              )}
 
             {state.applyStatus === "applied" && (
               <div
@@ -302,68 +478,84 @@ function Card({ state }: { state: PopupState }) {
               </div>
             )}
 
-            {/* Variation list: six style chips, then "More variations" (or its two alternatives). */}
-            <div
-              role="group"
-              aria-label="Variations"
-              className="flex shrink-0 flex-wrap items-center gap-1 px-3 pb-2 pt-1"
-              data-testid="variation-list"
-            >
-              {VARIATIONS.map((variation) => {
-                const selected = state.variation === variation.id && state.selectedAlternative === null;
-                return (
-                  <VariationChip
-                    key={variation.id}
-                    label={variation.label}
-                    accessibleLabel={`${variation.label} variation`}
-                    selected={selected}
-                    loading={selected && busy}
-                    disabled={!editable || !state.variationsAvailable}
-                    onClick={() => send({ type: "set-variation", variation: selected ? null : variation.id })}
-                  />
-                );
-              })}
-              {state.alternatives.map((alternative) => {
-                const selected = state.selectedAlternative === alternative.id;
-                return (
-                  <VariationChip
-                    key={alternative.id}
-                    label={alternative.label}
-                    accessibleLabel={alternative.label}
-                    icon={<Sparkles className="size-3" aria-hidden="true" />}
-                    selected={selected}
-                    loading={false}
-                    disabled={!editable}
-                    onClick={() => send({ type: "select-alternative", id: selected ? null : alternative.id })}
-                  />
-                );
-              })}
-              {state.alternativesStatus !== "ready" && (
-                <Tooltip label="Two more alternatives in one request">
-                  <VariationChip
-                    label="More"
-                    accessibleLabel="More variations"
-                    icon={<Sparkles className="size-3" aria-hidden="true" />}
-                    selected={false}
-                    loading={state.alternativesStatus === "loading"}
-                    disabled={
-                      !editable || !state.variationsAvailable || state.alternativesStatus === "loading"
-                    }
-                    onClick={() => send({ type: "more-variations" })}
-                  />
-                </Tooltip>
-              )}
-            </div>
-            {state.alternativesError && (
-              <div
-                role="alert"
-                className="mx-3 mb-1.5 flex shrink-0 items-start gap-1.5 rounded-md bg-warning/10 px-2 py-1 text-caption text-warning"
-              >
-                <TriangleAlert className="mt-px size-3 shrink-0" aria-hidden="true" />
-                <span>More variations: {state.alternativesError}</span>
-              </div>
+            {!copyOnly && (
+              <>
+                {/* Variation list: six style chips, then "More variations" (or its two alternatives). */}
+                <div
+                  role="group"
+                  aria-label="Variations"
+                  className="flex shrink-0 flex-wrap items-center gap-1 px-3 pb-2 pt-1"
+                  data-testid="variation-list"
+                >
+                  {VARIATIONS.map((variation) => {
+                    const selected = state.variation === variation.id && state.selectedAlternative === null;
+                    return (
+                      <VariationChip
+                        key={variation.id}
+                        label={variation.label}
+                        accessibleLabel={`${variation.label} variation`}
+                        selected={selected}
+                        loading={selected && busy}
+                        disabled={!editable || !state.variationsAvailable}
+                        onClick={() =>
+                          send({ type: "set-variation", variation: selected ? null : variation.id })
+                        }
+                      />
+                    );
+                  })}
+                  {state.alternatives.map((alternative) => {
+                    const selected = state.selectedAlternative === alternative.id;
+                    return (
+                      <VariationChip
+                        key={alternative.id}
+                        label={alternative.label}
+                        accessibleLabel={alternative.label}
+                        icon={<Sparkles className="size-3" aria-hidden="true" />}
+                        selected={selected}
+                        loading={false}
+                        disabled={!editable}
+                        onClick={() =>
+                          send({ type: "select-alternative", id: selected ? null : alternative.id })
+                        }
+                      />
+                    );
+                  })}
+                  {state.alternativesStatus !== "ready" && (
+                    <Tooltip label="Two more alternatives in one request">
+                      <VariationChip
+                        label="More"
+                        accessibleLabel="More variations"
+                        icon={<Sparkles className="size-3" aria-hidden="true" />}
+                        selected={false}
+                        loading={state.alternativesStatus === "loading"}
+                        disabled={
+                          !editable || !state.variationsAvailable || state.alternativesStatus === "loading"
+                        }
+                        onClick={() => send({ type: "more-variations" })}
+                      />
+                    </Tooltip>
+                  )}
+                </div>
+                {state.alternativesError && (
+                  <div
+                    role="alert"
+                    className="mx-3 mb-1.5 flex shrink-0 items-start gap-1.5 rounded-md bg-warning/10 px-2 py-1 text-caption text-warning"
+                  >
+                    <TriangleAlert className="mt-px size-3 shrink-0" aria-hidden="true" />
+                    <span>More variations: {state.alternativesError}</span>
+                  </div>
+                )}
+              </>
             )}
-
+            {state.preferredLanguage !== "same" && state.preferredLanguage !== state.outputLanguage && (
+              <button
+                type="button"
+                className="action-choice mx-3 mb-1 text-caption"
+                onClick={() => send({ type: "set-output-language", language: state.preferredLanguage })}
+              >
+                Use saved language: {LANGUAGE_LABEL[state.preferredLanguage]}
+              </button>
+            )}
             {/* Footer (44 px): output language, Copy, Apply (Stage 6). */}
             <footer className="flex h-11 shrink-0 items-center gap-1.5 border-t border-line-subtle px-3">
               <LanguageSelect
@@ -384,18 +576,28 @@ function Card({ state }: { state: PopupState }) {
                 ) : (
                   <Copy className="size-3.5" aria-hidden="true" />
                 )}
-                {state.copied ? "Copied" : "Copy"}
+                {state.copied
+                  ? "Copied"
+                  : !state.selectionValid
+                    ? "Copy Instead"
+                    : ["failed", "blocked"].includes(state.applyStatus)
+                      ? "Copy Instead"
+                      : "Copy"}
               </button>
               <button
                 type="button"
                 disabled={
+                  copyOnly ||
+                  !state.selectionValid ||
                   state.phase !== "result" ||
                   !state.output ||
                   state.applyStatus === "applying" ||
                   state.applyStatus === "applied"
                 }
                 onClick={() => send({ type: "apply" })}
-                aria-label="Apply the improved text in the app"
+                aria-label={
+                  copyOnly ? "Apply unavailable: Copy-only action" : "Apply the improved text in the app"
+                }
                 className={cn(primaryButton, state.applyStatus === "applied" && "bg-success text-on-accent")}
               >
                 {state.applyStatus === "applying" ? (

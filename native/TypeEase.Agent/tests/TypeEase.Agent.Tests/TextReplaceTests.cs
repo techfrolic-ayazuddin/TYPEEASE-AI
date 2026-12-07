@@ -60,6 +60,25 @@ public class TextReplaceParamsTests
     }
 }
 
+public class PasteVerificationTests
+{
+    [Fact]
+    public void RequiresPositiveIdentityAndAnUnchangedEditableSelectionBeforePaste()
+    {
+        var request = new TextReplaceParams(1, "sample", "edited", SelectionMethod.Uia, "1.2", 1, true, 300, 42);
+        var current = new UiaReadResult(UiaStatus.Success, "sample", IsEditable: true, IsPassword: false,
+            IsEnabled: true, RuntimeId: "1.2");
+        Assert.True(TextReplacer.SelectionReadyForPaste(current, request));
+        foreach (var changed in new[] {
+            current with { RuntimeId = null }, current with { RuntimeId = "1.3" }, current with { Text = "different" },
+            current with { Status = UiaStatus.Timeout }, current with { Status = UiaStatus.EmptySelection },
+            current with { IsEditable = false }, current with { IsEnabled = null }, current with { IsPassword = true }
+        })
+            Assert.False(TextReplacer.SelectionReadyForPaste(changed, request));
+        Assert.False(TextReplacer.SelectionReadyForPaste(current with { RuntimeId = null }, request with { RuntimeId = null }));
+    }
+}
+
 public class NewlineNormalizationTests
 {
     [Theory]
@@ -136,4 +155,13 @@ public class ReplacementClipboardTests(ClipboardFixture fixture)
         var id = ClipboardVault.RegisterFormat(name);
         return Windows.Win32.PInvoke.IsClipboardFormatAvailable(id);
     }
+}
+
+public class UnicodeFallbackTests
+{
+    [Theory]
+    [InlineData("first\nsecond")]
+    [InlineData("first\r\nsecond")]
+    [InlineData("\t")]
+    public void ComposerControlsAreNeverTyped(string text) => Assert.False(TypeEase.Agent.Replace.InputSimulator.SafeToType(text));
 }

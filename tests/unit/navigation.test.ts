@@ -28,11 +28,12 @@ describe("navigation", () => {
     expect(NAV_ITEMS.find((i) => i.id === "design-preview")?.devOnly).toBe(true);
   });
 
-  it("has all nine settings sections in order", () => {
+  it("has all ten settings sections in order", () => {
     expect(SETTINGS_SECTIONS.map((s) => s.id)).toEqual([
       "general",
       "language",
       "ai",
+      "writing-style",
       "shortcuts",
       "apps",
       "appearance",

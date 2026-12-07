@@ -49,7 +49,7 @@ internal sealed class UiaSelectionProvider : IDisposable
 
     /// <param name="contextChars">When &gt; 0, also read up to this many characters before the selection start
     /// (Stage 6: verifies that a paste inserted the expected text).</param>
-    public UiaReadResult Read(AppIdentity target, TimeSpan timeout, int contextChars = 0)
+    public UiaReadResult Read(AppIdentity target, TimeSpan timeout, int contextChars = 0, bool allowReadOnly = false)
     {
         Worker worker;
         lock (_gate)
@@ -57,7 +57,7 @@ internal sealed class UiaSelectionProvider : IDisposable
             worker = _worker ??= new Worker();
         }
 
-        var task = worker.Enqueue(automation => ReadCore(automation, target, contextChars));
+        var task = worker.Enqueue(automation => ReadCore(automation, target, contextChars, allowReadOnly));
         if (task.Wait(timeout))
         {
             return task.Result;
@@ -75,7 +75,7 @@ internal sealed class UiaSelectionProvider : IDisposable
         return new UiaReadResult(UiaStatus.Timeout, Detail: $"No response within {timeout.TotalMilliseconds:0} ms");
     }
 
-    private static UiaReadResult ReadCore(UIA3Automation automation, AppIdentity target, int contextChars)
+    private static UiaReadResult ReadCore(UIA3Automation automation, AppIdentity target, int contextChars, bool allowReadOnly)
     {
         AutomationElement? focused;
         try
@@ -92,10 +92,10 @@ internal sealed class UiaSelectionProvider : IDisposable
             return new UiaReadResult(UiaStatus.NoFocusedElement);
         }
 
-        var enabled = Safe(() => focused.Properties.IsEnabled.ValueOrDefault, true);
+        var enabled = Safe(() => focused.Properties.IsEnabled.Value, false);
         var focusable = Safe(() => focused.Properties.IsKeyboardFocusable.ValueOrDefault, true);
         var runtimeId = Safe(() => focused.Properties.RuntimeId.ValueOrDefault is { Length: > 0 } id ? string.Join(".", id) : null, null);
-        return ReadFocused(automation, focused, target, contextChars) with
+        return ReadFocused(automation, focused, target, contextChars, allowReadOnly) with
         {
             IsEnabled = enabled,
             IsKeyboardFocusable = focusable,
@@ -103,13 +103,21 @@ internal sealed class UiaSelectionProvider : IDisposable
         };
     }
 
-    private static UiaReadResult ReadFocused(UIA3Automation automation, AutomationElement focused, AppIdentity target, int contextChars)
+    private static UiaReadResult ReadFocused(UIA3Automation automation, AutomationElement focused, AppIdentity target, int contextChars, bool allowReadOnly)
     {
         var controlType = Safe(() => focused.Properties.ControlType.ValueOrDefault, ControlType.Unknown);
-        var isPassword = Safe(() => focused.Properties.IsPassword.ValueOrDefault, false);
+        var isPassword = Safe(() => focused.Properties.IsPassword.Value, true);
         var pid = Safe(() => focused.Properties.ProcessId.ValueOrDefault, 0);
 
-        if (pid != 0 && pid != target.ProcessId && !HostedContent.IsHostedIn((uint)pid, target))
+        var anchorElement = focused;
+        nint anchor = 0;
+        for (var hop = 0; hop < 32 && anchorElement is not null; hop++)
+        {
+            anchor = Safe(() => anchorElement.Properties.NativeWindowHandle.ValueOrDefault, IntPtr.Zero);
+            if (anchor != 0) break;
+            anchorElement = Safe(() => automation.TreeWalkerFactory.GetRawViewWalker().GetParent(anchorElement), null);
+        }
+        if (!HostedContent.IsHostedIn((uint)pid, target, anchor))
         {
             return new UiaReadResult(UiaStatus.FocusMismatch, IsPassword: isPassword, ControlType: controlType.ToString(),
                 Detail: "Focused element belongs to another process");
@@ -143,7 +151,7 @@ internal sealed class UiaSelectionProvider : IDisposable
                 IsPassword: false, ControlType: controlType.ToString());
         }
 
-        if (readOnly == true)
+        if (readOnly == true && !allowReadOnly)
         {
             return new UiaReadResult(UiaStatus.ReadOnly, IsEditable: false, IsPassword: false, ControlType: controlType.ToString());
         }
@@ -151,7 +159,16 @@ internal sealed class UiaSelectionProvider : IDisposable
         try
         {
             var ranges = textPattern.GetSelection();
-            var text = string.Concat(ranges.Select(r => r.GetText(SelectionFilter.MaxLength + 1)));
+            // Bound total allocation even for multi-range selections. Never silently truncate: one
+            // extra character is retained so the shared length policy rejects an oversized selection.
+            var selected = new System.Text.StringBuilder();
+            foreach (var range in ranges)
+            {
+                var remaining = SelectionFilter.MaxLength + 1 - selected.Length;
+                if (remaining <= 0) break;
+                selected.Append(range.GetText(remaining));
+            }
+            var text = selected.ToString();
             var before = contextChars > 0 && ranges.Length > 0 ? TextBefore(ranges[0], contextChars) : null;
             if (string.IsNullOrEmpty(text))
             {
@@ -181,16 +198,18 @@ internal sealed class UiaSelectionProvider : IDisposable
         return context.GetText(chars * 2 + 16);
     }, null);
 
-    /// <summary>ValuePattern.IsReadOnly when available; Edit/Document controls without it count as editable.</summary>
+    /// <summary>Use ValuePattern when available; otherwise treat Document as read-only and Edit as editable.</summary>
     private static bool? IsReadOnly(AutomationElement element, ControlType focusedType)
     {
         var value = Safe(() => element.Patterns.Value.PatternOrDefault, null);
         if (value is not null)
         {
-            return Safe(() => value.IsReadOnly.ValueOrDefault, false);
+            return Safe(() => value.IsReadOnly.Value, true);
         }
 
-        return IsTextLike(focusedType) ? false : null;
+        // A Document without a writable ValuePattern is conservatively read-only.
+        // TextPattern alone proves readability, not that native replacement is safe.
+        return focusedType == ControlType.Document ? true : focusedType == ControlType.Edit ? false : null;
     }
 
     private static bool IsTextLike(ControlType type) => type is ControlType.Edit or ControlType.Document;

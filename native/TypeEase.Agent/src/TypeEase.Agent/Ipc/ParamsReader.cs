@@ -128,7 +128,7 @@ internal static class ParamsReader
     public static TextReplaceParams ReadTextReplace(JsonElement? parameters)
     {
         var root = RequireObject(parameters, "params");
-        RejectUnknown(root, ["targetWindow", "expected", "replacement", "method", "runtimeId", "sessionId", "allowTyping", "pasteDelayMs"], "params");
+        RejectUnknown(root, ["targetWindow", "targetPid", "expected", "replacement", "method", "runtimeId", "sessionId", "allowTyping", "pasteDelayMs"], "params");
 
         var hwndText = RequireString(root, "targetWindow", "params", 32);
         if (!hwndText.StartsWith("0x", StringComparison.Ordinal) ||
@@ -167,7 +167,8 @@ internal static class ParamsReader
         var allowTyping = RequireBool(root, "allowTyping", "params");
         var pasteDelay = root.TryGetProperty("pasteDelayMs", out _) ? RequireInt(root, "pasteDelayMs", "params", 50, 2000) : 300;
 
-        return new TextReplaceParams((nint)hwndValue, expected, replacement, method, runtimeId, sessionId, allowTyping, pasteDelay);
+        return new TextReplaceParams((nint)hwndValue, expected, replacement, method, runtimeId, sessionId, allowTyping, pasteDelay,
+            root.TryGetProperty("targetPid", out _) ? (uint)RequireInt(root, "targetPid", "params", 1, int.MaxValue) : 0);
     }
 
     public static AppMode ParseMode(string value, string name) => value switch

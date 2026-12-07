@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_WRITING_STYLE } from "../../src/shared/settings/writing-style";
 import {
   DEFAULT_SETTINGS,
   SETTINGS_VERSION,
@@ -11,6 +12,8 @@ describe("settings defaults", () => {
   it("uses the documented defaults (Stage 1–5)", () => {
     expect(DEFAULT_SETTINGS).toEqual({
       version: SETTINGS_VERSION,
+      writingStyle: DEFAULT_WRITING_STYLE,
+      apps: { globalWritingMode: "improve", defaultWritingModes: {} },
       general: { launchAtStartup: false, closeToTray: true, minimizeToTray: false },
       language: { interface: "en" },
       appearance: { theme: "dark", interfaceScale: 100, reduceMotion: false },
@@ -108,4 +111,51 @@ describe("applySettingsUpdate", () => {
         .interfaceScale,
     ).toBe(90);
   });
+});
+
+describe("existing preferences", () => {
+  it.each([1, 2, 3, 4])("preserves settings from version %i and fills missing fields", (version) => {
+    const privacy = { keepHistory: false, historyRetention: "30d" };
+    const ai = { activeProvider: "groq", models: { groq: "chosen-model" } };
+    const selection = { hotkeyEnabled: false, appRules: { "app.exe": "disabled" } };
+    expect(normalizeSettings({ version, privacy, ai, selection, language: null })).toMatchObject({
+      version: SETTINGS_VERSION,
+      privacy,
+      ai,
+      selection,
+      language: DEFAULT_SETTINGS.language,
+    });
+  });
+  it("rejects an unknown future version before saving", () => {
+    expect(() => normalizeSettings({ version: 999 })).toThrow(/newer/);
+  });
+});
+
+it.each(["light", "dark", "system"] as const)(
+  "restores %s theme and per-app preferences after serialization",
+  (theme) => {
+    let prefs = applySettingsUpdate(DEFAULT_SETTINGS, { path: "appearance.theme", value: theme });
+    const path = "apps.defaultWritingModes";
+    prefs = applySettingsUpdate(
+      prefs,
+      SettingsUpdateSchema.parse({ path, value: { process: "EDITOR.EXE", mode: "rewrite" } }),
+    );
+    const restored = normalizeSettings(JSON.parse(JSON.stringify(prefs)));
+    expect(restored.appearance.theme).toBe(theme);
+    expect(restored.apps.defaultWritingModes["editor.exe"]).toBe("rewrite");
+    expect(
+      applySettingsUpdate(restored, { path, value: { process: "editor.exe", mode: null } }).apps
+        .defaultWritingModes,
+    ).toEqual({});
+  },
+);
+it("preserves valid models, detection rules and nested provider config alongside damaged entries", () => {
+  const prefs = normalizeSettings({
+    version: 2,
+    ai: { models: { google: "saved", invalid: 3 }, config: { custom: { displayName: "Work", invalid: 31 } } },
+    selection: { appRules: { "a.exe": "disabled", broken: 5 } },
+  });
+  expect(prefs.ai.models).toEqual({ google: "saved" });
+  expect(prefs.ai.config.custom).toEqual({ displayName: "Work" });
+  expect(prefs.selection.appRules).toEqual({ "a.exe": "disabled" });
 });

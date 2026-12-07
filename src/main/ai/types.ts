@@ -1,3 +1,4 @@
+import type { ContentSubtype } from "../../shared/ai/content-actions";
 /**
  * TypeEase AI - AI provider contract (main process only).
  *
@@ -5,11 +6,17 @@
  * caching, timeouts, retries and the script guard). Providers stream typed events and must stop with
  * GenerationCancelledError as soon as their AbortSignal fires. Provider SDKs never leave src/main/ai.
  */
-import type { Language, OutputLanguage, Script, Variation, WritingMode } from "../../shared/ai/types";
+import type { Language, OutputLanguage, Script, Tone, Variation, WritingMode } from "../../shared/ai/types";
+
+import type { WritingStyle } from "../../shared/settings/writing-style";
 
 export interface GenerateRequest {
+  contentSubtype?: ContentSubtype;
+  customInstruction?: string;
+  writingStyle?: WritingStyle;
   text: string;
   mode: WritingMode;
+  tone?: Tone;
   /** Stage 8: a variation replaces the mode's style instruction (see prompts/variations.ts). */
   variation: Variation | null;
   /** Local detection result (layer 1). "unknown" lets the model identify the language. */

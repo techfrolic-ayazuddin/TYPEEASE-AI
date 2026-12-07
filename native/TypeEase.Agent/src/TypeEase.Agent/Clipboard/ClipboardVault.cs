@@ -97,6 +97,11 @@ internal sealed unsafe class ClipboardVault(HWND owner)
             return RestoreOutcome.SkippedUserChanged;
         }
 
+        return RestoreWhileOpen(snapshot);
+    }
+
+    private static RestoreOutcome RestoreWhileOpen(ClipboardSnapshot snapshot)
+    {
         if (!PInvoke.EmptyClipboard())
         {
             return RestoreOutcome.Failed;
@@ -149,10 +154,12 @@ internal sealed unsafe class ClipboardVault(HWND owner)
     /// number after our write, which <see cref="Restore"/> uses to detect a user copy during Apply.
     /// Win32 edit controls expect CRLF line endings on the clipboard.
     /// </summary>
-    public uint WriteReplacementText(string text)
+    public uint WriteReplacementText(string text, ClipboardSnapshot? original = null)
     {
         using (Open())
         {
+            if (original is not null && SequenceNumber != original.SequenceNumber)
+                throw new ClipboardException("clipboard-changed", "Clipboard changed before paste");
             if (!PInvoke.EmptyClipboard())
             {
                 throw new ClipboardException("clipboard-write-failed", "Could not clear the clipboard");
@@ -161,6 +168,8 @@ internal sealed unsafe class ClipboardVault(HWND owner)
             var normalized = NormalizeNewlines(text);
             if (!SetHGlobal(CfUnicodeText, System.Text.Encoding.Unicode.GetBytes(normalized + "\0")))
             {
+                if (original is not null && RestoreWhileOpen(original) != RestoreOutcome.Restored)
+                    throw new ClipboardException("clipboard-restore-failed", "Could not restore the clipboard");
                 throw new ClipboardException("clipboard-write-failed", "Could not write the replacement text");
             }
 
@@ -171,7 +180,10 @@ internal sealed unsafe class ClipboardVault(HWND owner)
         }
 
         // The sequence number only advances once the clipboard is closed, so read it after the session ends.
-        return PInvoke.GetClipboardSequenceNumber();
+        using var verification = Open();
+        if (PInvoke.GetClipboardOwner() != owner)
+            throw new ClipboardException("clipboard-changed", "Clipboard changed after staging paste");
+        return SequenceNumber;
     }
 
     /// <summary>CF_UNICODETEXT uses CRLF; collapse any CRLF/CR/LF mix to a single CRLF per break.</summary>

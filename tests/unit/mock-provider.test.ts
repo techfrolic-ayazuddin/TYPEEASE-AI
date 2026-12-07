@@ -160,3 +160,17 @@ describe("MockAIProvider streaming", () => {
     expect(events.at(-1)?.type).toBe("done");
   });
 });
+
+it.each([
+  "I am not understand this task please explain me again.",
+  "Mujhe kal office aane me thoda late ho sakta hai.",
+  "मुझे कल ऑफिस आने में थोड़ा लेट हो सकता है",
+])("gives each Stage 10 action and tone its own curated result for %s", (input) => {
+  const modes = ["simplify", "shorten", "rewrite", "expand"] as const;
+  const tones = ["polite", "confident", "apologetic", "persuasive", "concise"] as const;
+  const results = [
+    ...modes.map((mode) => mockImprove(request(input, { mode })).text),
+    ...tones.map((tone) => mockImprove(request(input, { mode: "change-tone", tone })).text),
+  ];
+  expect(new Set(results).size).toBe(results.length);
+});

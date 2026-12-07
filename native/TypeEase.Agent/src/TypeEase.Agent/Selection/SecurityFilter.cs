@@ -32,7 +32,7 @@ internal static class SecurityFilter
     };
 
     /// <summary>Element-level checks from UI Automation properties. Returns a failure code or null.</summary>
-    public static string? CheckElement(UiaReadResult r)
+    public static string? CheckElement(UiaReadResult r, bool allowReadOnly = false)
     {
         if (r.IsPassword == true)
         {
@@ -46,7 +46,10 @@ internal static class SecurityFilter
 
         if (r.Status == UiaStatus.ReadOnly || r.IsEditable == false)
         {
-            return FailureCodes.ReadOnly;
+            // Explicit UIA capture only. Replacement and automatic probes use the default false.
+            if (!allowReadOnly || r.Status != UiaStatus.Success || r.IsPassword != false ||
+                r.IsEnabled != true || r.IsKeyboardFocusable != true ||
+                r.ControlType is not ("Edit" or "Document")) return FailureCodes.ReadOnly;
         }
 
         if (r.IsKeyboardFocusable == false)

@@ -386,3 +386,35 @@ Popup action (chip / mode / language / More / select alternative)
 - **Provider checks**: registry `keyCheckPath` (OpenRouter `GET /key`) because OpenRouter's model list is
   public; registry `regions` (Qwen) map a region to its endpoint; registry `capabilities.jsonMode`; Custom
   `headers` field validated by `parseCustomHeaders` (no credential-like names; config is not encrypted).
+
+## Stage 10
+
+A selection opens a writing session with the normalized foreground executable’s writing default, or the global default. Explicit changes belong to that session. Requests carry mode, tone, variation and language into the existing provider manager, streaming and ScriptGuard flow. Cache entries distinguish tone and app context. Detection rules remain independent.
+
+Settings schema v4 adds global and per-executable writing defaults. Migration preserves recognized fields and individual valid map entries. Electron’s nativeTheme owns the selected theme and the renderer palettes follow its color scheme. The main window also updates its native title-bar colors on theme changes.
+
+The main build emits versioned SQL beside the main bundle and loads sql.js via CommonJS. Database initialization resolves assets independently of the launch directory. The database tracks pending changes and saves through a temporary file. Close flushes outstanding writes and leaves failed saves available for retry. History and Dashboard surface failed reads.
+
+On Apply the helper checks window and process ownership, focus, runtime identity when available and the expected selection. It checks again before fallback input. Keyboard fallback accepts printable single-line text only. The helper tracks clipboard changes through staging and restoration. Failed replacement leaves the output available for explicit copying.
+
+## Stage 10.5B: reply, summarize, explain and explicit read-only capture
+
+Stage 10.5B extends this pipeline with `shared/ai/content-actions.ts`, action-specific subtype validation and shared source-only drafting prompts in `prompts/content-actions.ts`. Smart Reply responds to incoming text; Summarize and Explain operate on the selection. They do not reuse the editing instruction that requires a rewrite. Reply prompts prohibit invented agreements, deadlines, completed work and user facts; missing context calls for a neutral acknowledgment or clarification. Explanation background must be labeled separately. These are model instructions, not verified guarantees of model output.
+
+All four provider protocols retain the existing adapters, streaming, abort, retry and ScriptGuard paths. AIService and popup cache keys include content subtype and applicable instruction/preferences, source, language and provider/model context. Prompt version is 4. Explicit reply style overrides preferred tone; all content subtypes override saved preferred length. Explicit language remains authoritative. No provider/model IDs or credentials change. Existing bounded output-token calculations and provider caps remain; no chunking or automatic long-document requests were added. The global 4,000-character input maximum and earlier minimum-length validation remain.
+
+Read-only capture is permitted only for explicit `hotkey` capture and successful UIA selection with known non-password, enabled, focusable Edit/Document properties. Document controls lacking ValuePattern are treated conservatively as read-only. Automatic probing and replacement use the default rejecting policy. A known read-only result never enters clipboard fallback. UIA text allocation across multiple ranges is bounded at the existing 100,000-character safety ceiling plus one overflow character; native configured limits and the popup/service limits reject oversized input rather than sending a truncated selection. This is not a compatibility claim for any particular browser, mail or PDF app.
+
+Popup state carries `readOnly`, `contentSubtype`, `customReply` and `choose-action`. Read-only captures invalidate Apply and wait for an explicit subtype; language changes or Retry cannot trigger generation before selection. Content actions stay Copy-only even when their original capture was editable. Custom Reply uses InstructionEditor and the existing invalidate-before-focus handoff. Back returns to the chooser without generation. Controller Apply rejects both read-only state and content modes independently of selection validity. No new native input, sending or target navigation path exists.
+
+Content/read-only actions never add source/result to text History, regardless of Keep History. Copy usage records retain action metadata and accurate subtype labels; their source/result strings are empty and `storeText` is false. The main history writer independently gates insertion on that flag. Instructions stay session-only. The two caches remain bounded and memory-only. Ordinary action history continues to follow existing privacy settings.
+
+## Stage 10.5A: explicit instructions and preferences
+
+`shared/settings/writing-style.ts` owns bounded validation, defaults and additive normalization. Settings version 5 preserves unrelated settings when migrating versions 1-4. Writing defaults exclude the session-only `custom-instructions` action. `prompts/personalization.ts` places safety and precedence rules in system instructions and personal data in user JSON across all four provider protocols. AIService and PopupController cache identities include custom instructions and enabled preferences; raw instruction text is not a cache key. Preference updates cancel in-flight work and clear the popup session cache.
+
+The normally non-focusable popup temporarily becomes focusable for InstructionEditor. PopupController invalidates selection before enabling focus, retains the captured target/session in memory and blocks Apply internally. Back/Generate remove focusability without restoring external focus. Copy is explicit; a new capture is required for Apply. Session IDs reject stale editor submissions. Native replacement checks are unchanged.
+
+Writing Style is an ordinary local settings section, not encrypted storage. It never learns from other content. Disabled preferences are omitted from prompts. Saved language is offered as a deliberate popup choice. Instructions and dictionary terms never enter diagnostic logs; custom instructions are not added to history. Existing history rules continue to govern source/result text.
+
+Precedence is safety/output format, then current action/variation/explicit language, then resolved per-app/global initial mode, enabled personal preferences and source defaults. Grammar omits tone, length and freeform preferences. Shorten and Expand omit conflicting preferred length; explicit tone modes/variations omit preferred tone. Protected vocabulary matches without case and preserves the source spelling.

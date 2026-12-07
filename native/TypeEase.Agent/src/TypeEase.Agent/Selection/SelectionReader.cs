@@ -64,14 +64,15 @@ internal sealed class SelectionReader(UiaSelectionProvider uia, ClipboardSelecti
             return Failed(id, trigger, sw, app, FailureCodes.ElevatedTarget);
         }
 
-        var result = uia.Read(app, CaptureUiaTimeout);
+        var allowReadOnly = trigger == "hotkey";
+        var result = uia.Read(app, CaptureUiaTimeout, allowReadOnly: allowReadOnly);
         switch (result.Status)
         {
             case UiaStatus.PasswordField:
                 return Failed(id, trigger, sw, app, FailureCodes.PasswordField);
             case UiaStatus.Timeout:
                 return Failed(id, trigger, sw, app, FailureCodes.UiaTimeout);
-            case UiaStatus.Success or UiaStatus.EmptySelection or UiaStatus.ReadOnly when SecurityFilter.CheckElement(result) is { } elementFailure:
+            case UiaStatus.Success or UiaStatus.EmptySelection or UiaStatus.ReadOnly when SecurityFilter.CheckElement(result, allowReadOnly) is { } elementFailure:
                 return Failed(id, trigger, sw, app, elementFailure, result.IsEditable);
             case UiaStatus.Success when Strategy != CaptureStrategy.ClipboardOnly:
                 return Accept(id, trigger, sw, app, result.Text, SelectionMethod.Uia, result.Rect, result.IsEditable, null,
@@ -79,6 +80,9 @@ internal sealed class SelectionReader(UiaSelectionProvider uia, ClipboardSelecti
             case UiaStatus.EmptySelection when Strategy != CaptureStrategy.ClipboardOnly:
                 return Failed(id, trigger, sw, app, FailureCodes.NoSelection, result.IsEditable);
         }
+
+        // Read-only capture never enters the clipboard path, including ClipboardOnly diagnostics.
+        if (result.IsEditable == false) return Failed(id, trigger, sw, app, FailureCodes.ReadOnly, false);
 
         // Clipboard fallback: only in apps explicitly set to clipboard-auto (never unknown apps), and only
         // when UI Automation proved the focused control is an enabled, non-password text control.
