@@ -36,11 +36,11 @@ Hold your configured shortcut to dictate using OpenAI or Groq. Use Copy when Typ
 
 ## Application preview
 
-![TypeEase AI writing popup showing an offline mock response](docs/media/improve-writing.png)
+![TypeEase AI writing popup showing an illustrative English-to-Hindi result](docs/media/translation.png)
 
 ![TypeEase AI provider settings captured in an isolated profile](docs/media/ai-providers.png)
 
-The writing preview uses synthetic text and an offline mock provider. Settings previews use an isolated profile. The gallery includes mock and illustrative demonstrations. [Writing popup video](docs/media/improve-writing.webm) · [Provider settings video](docs/media/ai-providers.webm) · [Full demonstration gallery](docs/media)
+The translation screenshot shows an illustrative mock result. The writing popup video uses synthetic text and an offline mock provider. Settings previews use an isolated profile. The gallery includes mock and illustrative demonstrations. [Writing popup video](docs/media/improve-writing.webm) · [Provider settings video](docs/media/ai-providers.webm) · [Full demonstration gallery](docs/media)
 
 ## Quick installation
 
