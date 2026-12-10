@@ -8,7 +8,7 @@ Select a passage, choose an action and review the result. TypeEase AI can improv
 
 ## Download for Windows
 
-[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-v1.0.0_prerelease-6948d7)](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases)
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-v1.0.0_prerelease-6948d7)](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.0.0/TypeEase-AI-Setup-1.0.0.exe)
 
 The unsigned Windows x64 1.0.0 prerelease installer is 180,137,013 bytes. Its SHA-256 is `d956cdb87263b7c85204733c3202a8d56cfeae42ed572c426767d44c2db72fe3`. Windows may show a publisher or SmartScreen warning.
 
@@ -20,7 +20,7 @@ Eight writing clips run the development popup controller with synthetic selectio
 
 ## Quick installation
 
-Download the Windows x64 installer from GitHub Releases and compare its SHA-256 with the release checksum. Run the installer, open TypeEase AI from the Start menu, and configure your own provider key in Settings → AI. [User guide](docs/USER-GUIDE.md)
+Download the Windows x64 installer and compare its SHA-256 with the [release checksum](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.0.0/SHA256SUMS.txt). See the [release notes](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.0.0). Run the installer, open TypeEase AI from the Start menu, and configure your own provider key in Settings → AI. [User guide](docs/USER-GUIDE.md)
 
 ## Core writing features
 

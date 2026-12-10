@@ -31,7 +31,7 @@ In Settings > Apps, Choose an app opens a themed searchable menu. Search friendl
 Actual Teams/Word/browser insertion was not verified in this stage. See [compatibility](compatibility-matrix.md) and [the stage report](stages/STAGE-13B.1.md).
 
 
-This guide covers the Windows x64 owner-review build, version 1.0.0. A public download is pending Stage 13D. The installer is unsigned and production updates are disabled.
+This guide covers the Windows x64 [v1.0.0 prerelease](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.0.0). The installer is unsigned and production updates are disabled.
 
 ## Install and open the app
 
@@ -194,7 +194,7 @@ Closing the main window hides it to the tray. Use its tray menu to reopen or exi
 | Voice output uses the wrong script | Check Spoken language separately from Preferred output language and the writing provider used for conversion. Preserve/original makes no conversion. Review the returned text; known-invalid output should stay out of automatic insertion. |
 | Apply is unavailable | The selection may have changed or the action is Copy-only. Capture a fresh supported selection, or copy the reviewed result manually. |
 | No text is captured | Check selection length, app policy and accessibility. Verify the capture combination in Settings > Shortcuts. Password fields, scans and inaccessible editors remain unsupported. |
-| Installer warns about an unknown publisher | This local build is unsigned. Verify its source and checksum; there is no signed production release in this stage. |
+| Installer warns about an unknown publisher | The prerelease installer is unsigned. Verify its source and checksum; there is no signed production release in this stage. |
 | Update controls are disabled | Production updates are intentionally disabled until a trusted release source and signing publisher are configured. No automatic update is promised. |
 
 See the [compatibility matrix](compatibility-matrix.md), [stage report](stages/STAGE-13B.md) and [exact pending recording steps](MEDIA-RECORDING-PLAN.md). The [SDD PDF](TYPEEASE-AI-SOFTWARE-DESIGN-DOCUMENT.pdf) explains the implementation.
