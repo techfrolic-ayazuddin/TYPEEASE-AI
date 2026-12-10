@@ -33,8 +33,6 @@ describe("helperExecutableCandidates", () => {
     expect(list).toEqual([
       join(
         "C:\\Program Files\\TypeEase AI\\resources",
-        "app.asar.unpacked",
-        "resources",
         "native",
         HELPER_EXE,
       ),

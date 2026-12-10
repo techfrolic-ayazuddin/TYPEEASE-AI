@@ -4,29 +4,42 @@ directories:
   output: release
   buildResources: build
 files:
-  - from: .
-    filter:
-      - package.json
-      - out/**/*
-      - resources/**/*
-      - "!**/*.map"
+  - package.json
+  - out/**/*
+  - resources/*.png
+  - LICENSE
+  - "!**/*.map"
+  - "!**/node_modules/zod/src/**"
+  - "!**/node_modules/**/{test,tests,__tests__,docs,examples}/**"
 # Window and tray icons are read from disk at runtime (see src/main/**/?asset imports).
 asarUnpack:
-  - resources/**
+  - resources/*.png
 # Stage 9: sql.js WASM binary — copied outside asar so the main process can readFileSync it.
 extraResources:
   - from: node_modules/sql.js/dist/sql-wasm.wasm
     to: sql-wasm.wasm
+  - from: release/native-win-x64
+    to: native
+    filter: ["**/*", "!**/*.pdb"]
+  - from: build/update-policy.json
+    to: update-policy.json
+  - from: release/licenses
+    to: licenses
+publish: null
 win:
   target:
-    - nsis
-    - portable
+    - target: nsis
+      arch: [x64]
   icon: build/icon.ico
+  verifyUpdateCodeSignature: true
 nsis:
+  artifactName: TypeEase-AI-Setup-${version}.exe
   oneClick: false
   perMachine: false
+  allowElevation: false
   allowToChangeInstallationDirectory: true
-  createDesktopShortcut: true
+  createDesktopShortcut: false
   createStartMenuShortcut: true
-portable:
-  artifactName: ${productName}-${version}-${arch}.exe
+  deleteAppDataOnUninstall: false
+  runAfterFinish: false
+  include: build/installer.nsh

@@ -1,3 +1,4 @@
+import type { TransliterationDirection } from "../../shared/ai/transliteration";
 import type { ContentSubtype } from "../../shared/ai/content-actions";
 /**
  * TypeEase AI - AI provider contract (main process only).
@@ -11,6 +12,9 @@ import type { Language, OutputLanguage, Script, Tone, Variation, WritingMode } f
 import type { WritingStyle } from "../../shared/settings/writing-style";
 
 export interface GenerateRequest {
+  /** Main-owned voice intent; original converts only, styled combines conversion and writing. */
+  voiceTransform?: "original" | "styled";
+  transliterationDirection?: TransliterationDirection;
   contentSubtype?: ContentSubtype;
   customInstruction?: string;
   writingStyle?: WritingStyle;

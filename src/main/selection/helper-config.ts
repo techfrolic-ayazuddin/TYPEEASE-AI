@@ -3,7 +3,7 @@
  */
 import type { Settings } from "../../shared/settings/settings";
 import { type CaptureStrategy, DEFAULT_MAX_SELECTION_LENGTH } from "../../shared/types/helper";
-import { DEFAULT_HOTKEY, type HelperConfig } from "../helper/protocol";
+import type { HelperConfig } from "../helper/protocol";
 import { detectionStatus } from "./detection-state";
 import type { PolicyEngine } from "./policy-engine";
 
@@ -20,7 +20,7 @@ export function buildHelperConfig(
   const state = detectionStatus(selection, options.now);
   return {
     // The shortcut is manual, so it keeps working while automatic detection is paused; "disabled" turns it off.
-    hotkey: { enabled: selection.enabled && selection.hotkeyEnabled, accelerator: DEFAULT_HOTKEY },
+    hotkey: { enabled: selection.enabled && selection.hotkeyEnabled, accelerator: selection.captureShortcut },
     selection: { strategy },
     autoDetect: { enabled: state.status === "active" && selection.showButton },
     apps: policy.helperApps(),

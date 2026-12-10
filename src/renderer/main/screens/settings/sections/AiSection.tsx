@@ -1,3 +1,4 @@
+import { MenuPopover } from "../../../../../shared/ui/MenuPopover";
 /**
  * TypeEase AI - Settings → AI (Stage 8 redesign of the Stage 7 multi-provider page).
  *
@@ -106,7 +107,7 @@ export function AiSection() {
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent-fg" aria-hidden="true" />
           <span>
             Keys are encrypted with Windows and stay in the app's background process; this page only shows a
-            masked key. Your text is sent to the default provider only when you click Improve.
+            masked key. Your text is sent to the default provider when you explicitly generate a result.
           </span>
         </p>
       </div>
@@ -218,36 +219,17 @@ function ChangeProviderMenu({
   onConnectAnother: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), []);
   const button = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-        button.current?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    root.current?.querySelector<HTMLElement>('[role="menuitemradio"], [role="menuitem"]')?.focus();
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   const choose = (action: () => void) => {
     setOpen(false);
     action();
+    button.current?.focus();
   };
 
   return (
-    <div ref={root} className="relative">
+    <div>
       <Button
         ref={button}
         variant="secondary"
@@ -261,11 +243,7 @@ function ChangeProviderMenu({
         <ChevronDown className={cn("transition-transform", open && "rotate-180")} aria-hidden="true" />
       </Button>
       {open && (
-        <div
-          role="menu"
-          aria-label="Default AI provider"
-          className="absolute right-0 top-full z-30 mt-1.5 w-64 animate-fade-in rounded-lg border border-line-strong bg-surface-3 p-1 shadow-lg"
-        >
+        <MenuPopover anchor={button} onClose={close} label="Default AI provider">
           {connected.length === 0 ? (
             <p className="px-2.5 py-2 text-small text-fg-muted">No provider is connected yet.</p>
           ) : (
@@ -307,7 +285,7 @@ function ChangeProviderMenu({
             <Plus className="size-4" aria-hidden="true" />
             Connect another provider
           </button>
-        </div>
+        </MenuPopover>
       )}
     </div>
   );

@@ -13,6 +13,7 @@ export const PROVIDER_IDS = [
   "zai",
   "deepseek",
   "groq",
+  "xai",
   "cerebras",
   "mistral",
   "custom",

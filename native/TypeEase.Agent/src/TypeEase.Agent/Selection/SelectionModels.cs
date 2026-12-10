@@ -73,7 +73,7 @@ internal static class FailureCodes
         DisabledControl => "The text control is disabled.",
         UnsupportedControl => "This control is not an editable text field.",
         AppDisabled => "TypeEase AI is turned off for this app (Settings → Apps).",
-        HotkeyOnlyApp => "This app is set to shortcut only; press Ctrl+Alt+Space.",
+        HotkeyOnlyApp => "This app is set to shortcut only. Use your capture shortcut.",
         BlockedTerminal => "Terminals and shells are always excluded for safety.",
         BlockedPasswordManager => "Password managers and credential prompts are always excluded.",
         NonTextGesture => "The gesture started on a title bar, scrollbar or border.",

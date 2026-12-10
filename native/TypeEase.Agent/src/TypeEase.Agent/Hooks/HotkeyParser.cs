@@ -98,7 +98,7 @@ internal static class HotkeyParser
             return true;
         }
 
-        if ((token[0] is 'F' or 'f') && int.TryParse(token.AsSpan(1), out var n) && n is >= 1 and <= 24)
+        if (token.Length > 1 && (token[0] is 'F' or 'f') && int.TryParse(token.AsSpan(1), out var n) && n is >= 1 and <= 24)
         {
             vk = (VIRTUAL_KEY)((int)VIRTUAL_KEY.VK_F1 + n - 1);
             name = $"F{n}";

@@ -1,3 +1,4 @@
+import { TRANSLITERATION, type TransliterationDirection } from "../../shared/ai/transliteration";
 import {
   CONTENT_ACTIONS,
   isContentAction,
@@ -98,6 +99,8 @@ const RESULT_LABEL: Record<string, string> = {
 
 function resultLabel(state: PopupState): string {
   if (state.phase === "choose-action") return "Choose an action";
+  if (state.mode === "transliterate" && state.transliterationDirection)
+    return TRANSLITERATION[state.transliterationDirection].label;
   if (isContentAction(state.mode)) return contentLabel(state.mode, state.contentSubtype);
   const alternative = state.alternatives.find((a) => a.id === state.selectedAlternative);
   const style = alternative
@@ -109,6 +112,7 @@ function resultLabel(state: PopupState): string {
 }
 
 const BUSY_VERB: Record<string, string> = {
+  transliterate: "Transliterating",
   "smart-reply": "Drafting reply",
   summarize: "Summarizing",
   explain: "Explaining",
@@ -157,14 +161,17 @@ function Card({ state }: { state: PopupState }) {
   const maxHeight = Math.max(POPUP_MIN_HEIGHT, Math.min(POPUP_MAX_HEIGHT, state.maxCardHeight));
   const height = useCardHeight(contentRef, state.reduceMotion, maxHeight);
   const drag = useHeaderDrag();
-  const [menu, setMenu] = useState<"actions" | "tones" | ContentAction | null>(null);
+  const [menu, setMenu] = useState<"actions" | "tones" | "transliterate" | ContentAction | null>(null);
   useEffect(() => setMenu(null), [state.sessionId, state.selectionValid]);
 
   const copyOnly = state.readOnly || isContentAction(state.mode);
   const busy = state.phase === "loading" || state.phase === "streaming";
   const isMessage = state.phase === "error" || state.phase === "too-short" || state.phase === "too-long";
   const editable = !isMessage;
-  const target = resolveOutputLanguage(state.outputLanguage, state.inputLanguage);
+  const target =
+    state.mode === "transliterate" && state.transliterationDirection
+      ? TRANSLITERATION[state.transliterationDirection].language
+      : resolveOutputLanguage(state.outputLanguage, state.inputLanguage);
   const verb = BUSY_VERB[state.variation ?? state.mode];
   const busyLabel = target === "unknown" ? `${verb}…` : `${verb} in ${LANGUAGE_LABEL[target]}…`;
   const badgeHint =
@@ -312,11 +319,46 @@ function Card({ state }: { state: PopupState }) {
                     ? "More actions"
                     : isContentAction(menu)
                       ? contentLabel(menu, null)
-                      : "Change tone"
+                      : menu === "transliterate"
+                        ? "Transliteration direction"
+                        : "Change tone"
                 }
                 className="mx-3 mb-1 flex shrink-0 flex-wrap gap-1 rounded-lg border border-line bg-surface-2 p-1"
               >
-                {isContentAction(menu) ? (
+                {menu === "transliterate" ? (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="action-choice"
+                      onClick={() => setMenu("actions")}
+                    >
+                      Back
+                    </button>
+                    {(
+                      Object.entries(TRANSLITERATION) as [
+                        TransliterationDirection,
+                        (typeof TRANSLITERATION)[TransliterationDirection],
+                      ][]
+                    ).map(([direction, option]) => (
+                      <button
+                        key={direction}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={
+                          state.mode === "transliterate" && state.transliterationDirection === direction
+                        }
+                        className="action-choice"
+                        onClick={() => {
+                          send({ type: "transliterate", sessionId: state.sessionId, direction });
+                          setMenu(null);
+                        }}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </>
+                ) : isContentAction(menu) ? (
                   <>
                     <button
                       type="button"
@@ -359,6 +401,15 @@ function Card({ state }: { state: PopupState }) {
                       </button>
                     ))
                     .concat(
+                      <button
+                        key="transliterate"
+                        type="button"
+                        role="menuitem"
+                        className="action-choice"
+                        onClick={() => setMenu("transliterate")}
+                      >
+                        Transliteration
+                      </button>,
                       ...(["smart-reply", "summarize", "explain"] as const).map((action) => (
                         <button
                           key={action}
@@ -421,7 +472,7 @@ function Card({ state }: { state: PopupState }) {
                 {resultLabel(state)}
               </span>
               <span className="flex-1" />
-              {!copyOnly && (
+              {!copyOnly && state.mode !== "transliterate" && (
                 <ViewToggle
                   showChanges={state.showChanges}
                   disabled={state.phase !== "result" || copyOnly}
@@ -478,7 +529,7 @@ function Card({ state }: { state: PopupState }) {
               </div>
             )}
 
-            {!copyOnly && (
+            {!copyOnly && state.mode !== "transliterate" && (
               <>
                 {/* Variation list: six style chips, then "More variations" (or its two alternatives). */}
                 <div
@@ -547,23 +598,44 @@ function Card({ state }: { state: PopupState }) {
                 )}
               </>
             )}
-            {state.preferredLanguage !== "same" && state.preferredLanguage !== state.outputLanguage && (
-              <button
-                type="button"
-                className="action-choice mx-3 mb-1 text-caption"
-                onClick={() => send({ type: "set-output-language", language: state.preferredLanguage })}
-              >
-                Use saved language: {LANGUAGE_LABEL[state.preferredLanguage]}
-              </button>
-            )}
+            {state.mode !== "transliterate" &&
+              state.preferredLanguage !== "same" &&
+              state.preferredLanguage !== state.outputLanguage && (
+                <button
+                  type="button"
+                  className="action-choice mx-3 mb-1 text-caption"
+                  onClick={() => send({ type: "set-output-language", language: state.preferredLanguage })}
+                >
+                  Use saved language: {LANGUAGE_LABEL[state.preferredLanguage]}
+                </button>
+              )}
             {/* Footer (44 px): output language, Copy, Apply (Stage 6). */}
             <footer className="flex h-11 shrink-0 items-center gap-1.5 border-t border-line-subtle px-3">
-              <LanguageSelect
-                value={state.outputLanguage}
-                disabled={!editable}
-                maxListHeight={height.value - FOOTER_SPACE}
-                onChange={(language) => send({ type: "set-output-language", language })}
-              />
+              {state.mode === "transliterate" ? (
+                <button
+                  type="button"
+                  aria-label="Change transliteration direction"
+                  aria-haspopup="menu"
+                  aria-expanded={menu === "transliterate"}
+                  title={
+                    state.transliterationDirection
+                      ? TRANSLITERATION[state.transliterationDirection].label
+                      : "Choose direction"
+                  }
+                  disabled={!editable}
+                  className="min-w-0 truncate rounded-md px-1.5 py-1 text-label text-fg-muted hover:bg-overlay-strong hover:text-fg"
+                  onClick={() => setMenu(menu === "transliterate" ? null : "transliterate")}
+                >
+                  {state.transliterationDirection === "hi-latin-to-deva" ? "देवनागरी" : "Roman Hindi"} ▾
+                </button>
+              ) : (
+                <LanguageSelect
+                  value={state.outputLanguage}
+                  disabled={!editable}
+                  maxListHeight={height.value - FOOTER_SPACE}
+                  onChange={(language) => send({ type: "set-output-language", language })}
+                />
+              )}
               <span className="flex-1" />
               <button
                 type="button"

@@ -1,10 +1,14 @@
 /**
  * TypeEase AI - Main process entry point.
  */
-import { app, dialog, Menu, net, safeStorage } from "electron";
+import { app, dialog, globalShortcut, Menu, net, nativeTheme, powerMonitor, safeStorage } from "electron";
 import { createMainWindow, applyInterfaceScale } from "./windows/main-window";
 import { SelectionButtonWindow } from "./windows/selection-button-window";
-import { initializeAppLifecycle, setMainWindow, showMainWindow, getMainWindow } from "./app/lifecycle";
+import { initializeAppLifecycle, setMainWindow, showMainWindow, getMainWindow, markAppQuitting, isAppQuitting } from "./app/lifecycle";
+import { StartupRegistration, isStartupLaunch } from "./app/startup";
+import { Shutdown } from "./app/shutdown";
+import { UpdateService } from "./updates/update-service";
+import { createUpdateTransport } from "./updates/electron-updates";
 import { initializeSingleInstance } from "./app/single-instance";
 import { initializeTray, destroyTray, updateTray } from "./app/tray";
 import { setupIpcHandlers } from "./ipc";
@@ -20,6 +24,13 @@ import { PopupController } from "./popup/popup-controller";
 import { ApplyFlow } from "./selection/apply-flow";
 import { MockAIProvider, DEFAULT_TIMING } from "./ai/providers/mock-provider";
 import { AIService } from "./ai/ai-service";
+import { FileTranscriber } from "./voice/transcription";
+import { developmentVoiceFixture } from "./voice/development-fixture";
+import { VoiceSession } from "./voice/voice-session";
+import { installVoiceRuntime } from "./voice/voice-runtime";
+import { createVoiceDiagnostics } from "./voice/hold-diagnostics";
+import { PttController } from "./voice/ptt-controller";
+import { VoiceOverlay } from "./voice/overlay-window";
 import { AIManager, type ManagerSettings } from "./ai/ai-manager";
 import { MODELS } from "./ai/config/models";
 import { SecretStore } from "./storage/secret-store";
@@ -39,15 +50,6 @@ if (!app.isPackaged && process.env.TYPEEASE_USER_DATA_DIR) {
   app.setPath("userData", process.env.TYPEEASE_USER_DATA_DIR);
 }
 
-/** Register/unregister launch at Windows sign-in. Skipped in development to avoid registering electron.exe. */
-function applyLoginItem(settings: Settings): void {
-  if (!app.isPackaged) {
-    logger.debug("Launch at startup not applied in development");
-    return;
-  }
-  app.setLoginItemSettings({ openAtLogin: settings.general.launchAtStartup });
-}
-
 if (!initializeSingleInstance()) {
   // Another instance owns the lock; it receives "second-instance" and focuses itself.
   app.quit();
@@ -56,19 +58,26 @@ if (!initializeSingleInstance()) {
   initializeAppLifecycle();
 
   let helper: HelperSupervisor | null = null;
-  let helperStopped = false;
+  let shutdown: Shutdown | null = null;
+  let cancelUpdates = () => {};
 
   // Stage 9: shared DB handles (null until async init completes).
   let historyRepo: HistoryRepository | null = null;
   let usageRepo: UsageRepository | null = null;
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
+    if (isAppQuitting()) return;
+    const insertionFixture = developmentVoiceFixture(app.isPackaged, process.env.TYPEEASE_VOICE_FIXTURE);
+    const traceVoice = createVoiceDiagnostics(process.env, {
+      packaged: app.isPackaged, fixture: !!insertionFixture, electron: process.versions.electron,
+    });
+    traceVoice?.("app-ready");
     logStartupInfo();
     const settings = initializeSettings();
-    applyLoginItem(settings);
+    const startup = new StartupRegistration(app, app.isPackaged && process.platform === "win32", process.execPath);
 
     // Stage 9: initialize SQLite database asynchronously; app continues if DB fails (graceful degradation).
-    void initDb(app.getPath("userData"))
+    const databaseReady = initDb(app.getPath("userData"))
       .then((db) => {
         historyRepo = new HistoryRepository(db);
         usageRepo = new UsageRepository(db);
@@ -83,11 +92,11 @@ if (!initializeSingleInstance()) {
     // No application menu: removes default reload/devtools accelerators from production.
     Menu.setApplicationMenu(null);
 
-    const mainWindow = createMainWindow();
+    const mainWindow = createMainWindow(isStartupLaunch(process.argv));
     setMainWindow(mainWindow);
 
     // ---- Stage 2/3: native helper, per-app policy, pause state, selection coordination ----
-    const policy = new PolicyEngine(() => getSettings().selection.appRules);
+    const policy = new PolicyEngine(() => getSettings().selection.appRules, () => getSettings().apps);
     const detection = new DetectionController(getSettings, updateInternal);
     detection.initialize();
 
@@ -125,8 +134,9 @@ if (!initializeSingleInstance()) {
       setConfig: (id, config) =>
         updateInternal((d) => void (d.ai.config = { ...d.ai.config, [id]: config }), "ai config"),
     };
+    const secrets = new SecretStore(safeStorage, electronSecretPersistence);
     const aiManager = new AIManager({
-      secrets: new SecretStore(safeStorage, electronSecretPersistence),
+      secrets,
       settings: managerSettings,
       online: () => net.isOnline(),
       logger,
@@ -168,7 +178,7 @@ if (!initializeSingleInstance()) {
 
     // Stage 4: floating assistant (non-activating popup).
     let popup: PopupController | null = null;
-    const popupWindow = new PopupWindow((action) => popup?.handleAction(action));
+    const popupWindow = new PopupWindow((action) => { if (!isAppQuitting()) popup?.handleAction(action); });
     popup = new PopupController(popupWindow, aiService, {
       writingStyle: () => getSettings().writingStyle,
       defaultMode: (process) => getSettings().apps.defaultWritingModes[process] ?? getSettings().apps.globalWritingMode,
@@ -245,7 +255,17 @@ if (!initializeSingleInstance()) {
     const selection = coordinator;
     const reconfigureHelper = () => supervisor.configure(helperConfigNow());
 
+    const voice = new VoiceSession(getSettings,
+      new FileTranscriber(id => secrets.read(id), (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init)),
+      aiService, text => supervisor.copyText(text).catch(() => false));
+    let voiceShortcutStatus = () => "Starting";
+    let updates = new UpdateService(null, app.getVersion(), () => false, async () => undefined, () => undefined);
     setupIpcHandlers(mainWindow, {
+      startupStatus: () => startup.read(),
+      updateState: () => updates.state,
+      updateAction: action => updates.action(action),
+      voice,
+      voiceShortcutStatus: () => voiceShortcutStatus(),
       helper: supervisor,
       selection,
       detection,
@@ -256,6 +276,7 @@ if (!initializeSingleInstance()) {
       getUsageRepo: () => usageRepo,
     });
     initializeTray({
+      openVoice: () => { showMainWindow(); mainWindow.webContents.send(IpcChannels.VOICE_OPEN); },
       getStatus: () => detection.status,
       pause: (action) => detection.pause(action),
       setEnabled: (enabled) => detection.setEnabled(enabled),
@@ -273,18 +294,88 @@ if (!initializeSingleInstance()) {
     });
     button.create();
     popupWindow.create(); // Pre-warmed (hidden) so it appears instantly.
+    const voiceOverlay = new VoiceOverlay();
+    const backgroundVoice = new VoiceSession(getSettings,
+      insertionFixture ??
+        new FileTranscriber(id => secrets.read(id), (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init)),
+      insertionFixture ? mockProvider : aiService, text => supervisor.copyText(text).catch(() => false));
+    const ptt = new PttController(backgroundVoice, supervisor, getSettings, () => nativeTheme.shouldUseDarkColors, voiceOverlay, reconfigureHelper, traceVoice);
+    shutdown = new Shutdown(() => {
+      markAppQuitting(true);
+      globalShortcut.unregisterAll();
+      voice.cancel();
+      mainWindow.webContents.send(IpcChannels.VOICE_SUSPEND);
+      ptt.cancel(false);
+      backgroundVoice.cancel();
+      popup?.close();
+      button.hide();
+      detection.dispose();
+    }, async () => { await supervisor.stop(); await databaseReady; }, () => {
+      closeDb(); historyRepo = null; usageRepo = null;
+    });
+    const stopForUpdate = async () => {
+      try { await shutdown!.run(); }
+      catch (error) { markAppQuitting(false); throw error; }
+    };
+    updates = new UpdateService(await createUpdateTransport(), app.getVersion(), () => {
+      const state = popup?.current;
+      return voice.isActive || backgroundVoice.isActive || supervisor.writing ||
+        ["preparing", "listening", "stopping", "transcribing", "improving", "inserting"].includes(ptt.state.phase) ||
+        !!state && (["loading", "streaming"].includes(state.phase) || state.alternativesStatus === "loading" || state.applyStatus === "applying");
+    }, stopForUpdate, state => {
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send(IpcChannels.UPDATE_CHANGED, state);
+    });
+    cancelUpdates = () => updates.dispose();
+    if (isAppQuitting()) return;
+    voiceOverlay.create(ptt, traceVoice);
+    supervisor.on("voice-phase", event => ptt.nativeEvent(event));
+    powerMonitor.on("lock-screen", () => ptt.cancel(false));
+    powerMonitor.on("suspend", () => ptt.cancel(false));
+    let voicePreferences = JSON.stringify(getSettings().voice);
+    const unsubscribeVoice = subscribeToSettings(next => {
+      const value = JSON.stringify(next.voice);
+      if (value !== voicePreferences) { voicePreferences = value; ptt.cancel(false); }
+    });
+    app.once("before-quit", () => { ptt.cancel(false); unsubscribeVoice(); });
+    // Install after auxiliary windows' default-deny session handlers.
+    traceVoice?.("helper-readiness", supervisor.status.state === "connected" ? "connected" : "not-connected");
+    voiceShortcutStatus = installVoiceRuntime(mainWindow, voice, getSettings, subscribeToSettings, callback => {
+      voice.suspend();
+      mainWindow.webContents.send(IpcChannels.VOICE_SUSPEND);
+      void ptt.begin(callback);
+    }, isAppQuitting, {
+      ready: () => supervisor.status.state === "connected",
+      subscribe: refresh => {
+        let ready = supervisor.status.state === "connected";
+        const changed = () => {
+          const connected = supervisor.status.state === "connected";
+          if (connected === ready) return;
+          ready = connected;
+          traceVoice?.("helper-readiness", ready ? "connected" : "not-connected");
+          if (!ready) ptt.helperDisconnected();
+          refresh();
+        };
+        supervisor.on("status", changed);
+        return () => { supervisor.off("status", changed); };
+      },
+    }, traceVoice);
+    traceVoice?.("runtime-ready");
     supervisor.start();
 
     let previous = settings;
     subscribeToSettings((next) => {
+      if (isAppQuitting()) return;
       if (JSON.stringify(next.writingStyle) !== JSON.stringify(previous.writingStyle)) popup?.writingStyleChanged();
-      if (next.general.launchAtStartup !== previous.general.launchAtStartup) applyLoginItem(next);
+      if (next.general.launchAtStartup !== previous.general.launchAtStartup) startup.apply(next.general.launchAtStartup);
       const window = getMainWindow();
       if (window && next.appearance.interfaceScale !== previous.appearance.interfaceScale) {
         applyInterfaceScale(window);
       }
       detection.refresh();
       if (helperRelevantChange(previous, next)) {
+        ptt.cancel(false);
+        popup?.close();
+        selection.invalidatePolicy();
         selection.onStateChanged();
         void reconfigureHelper().catch((error: unknown) =>
           logger.warn("Reconfiguring the helper failed", { error: String(error) }),
@@ -297,20 +388,13 @@ if (!initializeSingleInstance()) {
   });
 
   app.on("before-quit", (event) => {
-    try {
-      closeDb();
-      historyRepo = null;
-      usageRepo = null;
-    } catch {
+    if (shutdown && !shutdown.complete) {
       event.preventDefault();
-      dialog.showErrorBox("History could not be saved", "Free disk space or check folder permissions, then try exiting again.");
-      return;
-    }
-    // Stop the native helper before exiting so it never outlives the app.
-    if (helper && !helperStopped) {
-      event.preventDefault();
-      helperStopped = true;
-      void helper.stop().finally(() => app.quit());
+      cancelUpdates();
+      void shutdown.run().then(() => app.quit()).catch(() => {
+        markAppQuitting(false);
+        dialog.showErrorBox("History could not be saved", "Free disk space or check folder permissions, then try exiting again.");
+      });
       return;
     }
 
@@ -348,7 +432,7 @@ function rememberApp(processName: string, name: string): void {
 function helperRelevantChange(a: Settings, b: Settings): boolean {
   const pick = (s: Settings) => {
     const { knownApps: _knownApps, ...rest } = s.selection;
-    return JSON.stringify(rest);
+    return JSON.stringify([rest, s.apps.restrictToSelected, s.apps.selectedApps]);
   };
   return pick(a) !== pick(b);
 }

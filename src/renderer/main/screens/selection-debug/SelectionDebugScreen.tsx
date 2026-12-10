@@ -1,7 +1,7 @@
 /**
  * TypeEase AI - Selection Debug (development builds only).
  *
- * Shows the latest capture from the floating Improve button or Ctrl+Alt+Space, plus helper,
+ * Shows the latest capture from the floating Improve button or capture shortcut, plus helper,
  * hotkey and auto-detect status. The captured text lives in memory only (main process + this view);
  * it is never logged, saved or sent anywhere.
  */
@@ -34,6 +34,7 @@ import { useToast } from "../../../../shared/ui/Toast";
 import { cn } from "../../../../shared/ui/cn";
 import { PageHeader, SectionTitle } from "../../components/PageHeader";
 import { HELPER_STATE_LABEL, helperTone, useHelperStore } from "../../stores/helperStore";
+import { useSettingsStore } from "../../stores/settingsStore";
 import { REASON_LABEL } from "../settings/sections/reason-labels";
 
 type Capture = SelectionDetected & { receivedAt: number };
@@ -63,7 +64,7 @@ const FAILURE_TITLE: Record<string, string> = {
 };
 
 const TRIGGER_LABEL: Record<SelectionDetected["trigger"], string> = {
-  hotkey: "Ctrl+Alt+Space",
+  hotkey: "Capture shortcut",
   button: "Improve button",
   debug: "Debug",
 };
@@ -111,7 +112,7 @@ export function SelectionDebugScreen() {
       <PageHeader
         eyebrow="Development only"
         title="Selection Debug"
-        description="Select text in another app, then click the floating Improve button or press Ctrl+Alt+Space. Captured text stays in memory only."
+        description="Select text in another app, then click the floating Improve button or use the capture shortcut. Captured text stays in memory only."
         actions={
           <>
             <Button variant="ghost" onClick={() => void clear()} disabled={!latest && !debug?.recent.length}>
@@ -255,10 +256,15 @@ function HotkeyCard({ status }: { status: HelperStatus | null }) {
         </Badge>
       }
     >
-      <KeyCombo keys={(hotkey?.accelerator ?? "Ctrl+Alt+Space").split("+")} />
+      <CaptureHotkeyKeys accelerator={hotkey?.accelerator} />
       {hotkey?.error ? <p className="text-danger">{hotkey.error}</p> : null}
     </StatusCard>
   );
+}
+
+function CaptureHotkeyKeys({ accelerator }: { accelerator?: string }) {
+  const saved = useSettingsStore((s) => s.settings.selection.captureShortcut);
+  return <KeyCombo keys={(accelerator ?? saved).split("+")} />;
 }
 
 function AutoDetectCard({ status }: { status: HelperStatus | null }) {

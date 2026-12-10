@@ -1,4 +1,6 @@
 import { EyeOff, Pause, Play } from "lucide-react";
+import { useEffect, useState } from "react";
+import type { StartupStatus } from "../../../../../shared/distribution";
 import { Button } from "../../../../../shared/ui/Button";
 import { useSettingsStore } from "../../../stores/settingsStore";
 import { useHelperStore } from "../../../stores/helperStore";
@@ -9,6 +11,18 @@ export function GeneralSection() {
   const general = useSettingsStore((s) => s.settings.general);
   const selection = useSettingsStore((s) => s.settings.selection);
   const update = useSettingsStore((s) => s.update);
+  const [startup, setStartup] = useState<StartupStatus | null>(null);
+  useEffect(() => {
+    let active = true;
+    const refresh = () => void window.electronAPI.distribution.startupStatus().then((value) => {
+      if (active) setStartup(value);
+    }).catch(() => {
+      if (active) setStartup({ supported: false, enabled: false, message: "Could not read Windows startup status." });
+    });
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => { active = false; window.removeEventListener("focus", refresh); };
+  }, [general.launchAtStartup]);
 
   return (
     <div className="space-y-7">
@@ -20,11 +34,8 @@ export function GeneralSection() {
       <SettingsGroup title="Startup">
         <ToggleRow
           title="Launch at startup"
-          description={
-            import.meta.env.DEV
-              ? "Start in the system tray when you sign in to Windows. Applies to the installed app, not development builds."
-              : "Start in the system tray when you sign in to Windows."
-          }
+          description={startup?.message ?? "Checking Windows startup registration…"}
+          disabled={!startup?.supported}
           checked={general.launchAtStartup}
           onCheckedChange={(value) => void update({ path: "general.launchAtStartup", value })}
         />
@@ -64,7 +75,7 @@ export function GeneralSection() {
           onCheckedChange={(value) => void update({ path: "selection.showButton", value })}
         />
         <ToggleRow
-          title="Ctrl+Alt+Space shortcut"
+          title={`${selection.captureShortcut} capture shortcut`}
           description={<HotkeyDescription />}
           checked={selection.hotkeyEnabled}
           disabled={!selection.enabled}
@@ -102,7 +113,7 @@ function HotkeyDescription() {
   );
 }
 
-/** Pause automatic detection for a while; Ctrl+Alt+Space keeps working. */
+/** Pause automatic detection while keeping manual capture available. */
 function PauseRow() {
   const status = useAppStore((s) => s.status);
   const pause = useAppStore((s) => s.pause);
@@ -112,7 +123,7 @@ function PauseRow() {
       title="Pause automatic detection"
       description={
         status.status === "paused" ? (
-          <span className="text-warning">{statusDetail(status)}. Ctrl+Alt+Space still works.</span>
+          <span className="text-warning">{statusDetail(status)}. You can still use the capture shortcut.</span>
         ) : (
           "Stop the Improve button for a while. The shortcut keeps working."
         )

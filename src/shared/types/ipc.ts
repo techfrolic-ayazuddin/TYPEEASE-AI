@@ -136,6 +136,13 @@ export const AiListModelsSchema = z
 export type SetConfigResult = { ok: boolean; error?: string; status: ProviderStatus };
 
 export interface ElectronAPI {
+  distribution: {
+    startupStatus(): Promise<import("../distribution").StartupStatus>;
+    updateState(): Promise<import("../distribution").UpdateState>;
+    updateAction(action: import("../distribution").UpdateAction): Promise<import("../distribution").UpdateState>;
+    onUpdate(callback: (state: import("../distribution").UpdateState) => void): () => void;
+  };
+  voice: import("../voice").VoiceAPI;
   app: {
     getInfo: () => Promise<AppInfo>;
     getStatus: () => Promise<AppStatus>;
@@ -171,6 +178,7 @@ export interface ElectronAPI {
   settings: {
     get: () => Promise<Settings>;
     set: (update: SettingsUpdate) => Promise<Settings>;
+    setCaptureShortcut: (accelerator: string) => Promise<OperationResult>;
     reset: () => Promise<Settings>;
     /** Returns an unsubscribe function. */
     onChange: (callback: (settings: Settings) => void) => () => void;

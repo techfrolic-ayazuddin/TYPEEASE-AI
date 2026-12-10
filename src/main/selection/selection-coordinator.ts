@@ -50,6 +50,8 @@ export class SelectionCoordinator {
   private strategy: CaptureStrategy = "auto";
   private mainWindow: BrowserWindow | null = null;
   private readonly sessions = new SessionTracker();
+  private policyGeneration = 0;
+  private policyInvalidatedAt = 0;
   /** Mouse-up point of the selection the button belongs to (popup fallback anchor). */
   private lastAnchor: SelectionAvailable["anchor"] | null = null;
 
@@ -101,6 +103,13 @@ export class SelectionCoordinator {
   }
 
   /** Pause/disable/show-button changed: dismiss any visible button that is no longer allowed. */
+  invalidatePolicy(): void {
+    this.policyGeneration++;
+    this.policyInvalidatedAt = Date.now();
+    this.dismiss();
+    this.latest = null;
+  }
+
   onStateChanged(): void {
     const settings = this.options.getSettings();
     if (
@@ -116,13 +125,15 @@ export class SelectionCoordinator {
    * selection. A failed capture opens the assistant in its error state with Retry.
    */
   async activateButton(): Promise<void> {
+    const generation = this.policyGeneration;
     const { button, helper, popup } = this.options;
     const anchor = this.lastAnchor;
     const targetWindow = this.sessions.current?.windowHandle ?? null;
     button.setState({ kind: "busy" });
     try {
       const capture = await helper.capture("button");
-      this.record(capture, false);
+      if (generation !== this.policyGeneration) return;
+      if (!this.record(capture, false)) return;
       button.hide();
       if (capture.status === "ok") popup.open(capture, anchor);
       else
@@ -133,6 +144,7 @@ export class SelectionCoordinator {
           () => void this.retryCapture(anchor, targetWindow),
         );
     } catch (error) {
+      if (generation !== this.policyGeneration) return;
       logger.warn("Selection button capture failed", { error: String(error) });
       button.hide();
       popup.openError(
@@ -151,9 +163,11 @@ export class SelectionCoordinator {
     anchor: SelectionAvailable["anchor"] | null,
     targetWindow: string | null,
   ): Promise<void> {
+    const generation = this.policyGeneration;
     try {
       const capture = await this.options.helper.capture("button");
-      this.record(capture, false);
+      if (generation !== this.policyGeneration) return;
+      if (!this.record(capture, false)) return;
       if (capture.status === "ok") this.options.popup.open(capture, anchor);
       else
         this.options.popup.openError(
@@ -163,6 +177,7 @@ export class SelectionCoordinator {
           () => void this.retryCapture(anchor, targetWindow),
         );
     } catch {
+      if (generation !== this.policyGeneration) return;
       this.options.popup.openError(
         "The TypeEase AI helper is not available.",
         anchor,
@@ -239,7 +254,25 @@ export class SelectionCoordinator {
     });
   }
 
-  private record(capture: SelectionDetected, fromHotkey: boolean): void {
+  private record(capture: SelectionDetected, fromHotkey: boolean): boolean {
+    // A native hotkey notification can arrive after rules are removed and re-added.
+    // The helper stamps capture start, not completion. Fail closed for malformed old messages.
+    if (
+      fromHotkey &&
+      this.policyInvalidatedAt > 0 &&
+      !(Date.parse(capture.timestamp) > this.policyInvalidatedAt)
+    )
+      return false;
+    // Recheck current policy after native capture: settings can change while RPC is in flight.
+    if (
+      capture.status === "ok" &&
+      (detectionStatus(this.options.getSettings().selection, Date.now()).status !== "active" ||
+        !capture.app ||
+        this.options.policy.resolve(capture.app.processName).mode === "disabled")
+    ) {
+      this.dismiss();
+      return false;
+    }
     const receivedAt = Date.now();
     // Metadata only in logs: never the text.
     logger.info("Selection captured", {
@@ -283,6 +316,7 @@ export class SelectionCoordinator {
     if (!app.isPackaged && this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send(IpcChannels.SELECTION_DETECTED, this.latest);
     }
+    return true;
   }
 
   private addAttempt(attempt: DetectionAttempt): void {

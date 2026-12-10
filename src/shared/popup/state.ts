@@ -1,3 +1,4 @@
+import type { TransliterationDirection } from "../ai/transliteration";
 import { isContentAction } from "../ai/content-actions";
 import type { ContentSubtype } from "../ai/content-actions";
 /**
@@ -15,6 +16,7 @@ import {
 } from "./types";
 
 export type PopupEvent =
+  | { type: "transliterate"; direction: TransliterationDirection }
   | { type: "content-action"; mode: "smart-reply" | "summarize" | "explain"; subtype: ContentSubtype }
   | { type: "read-only" }
   | { type: "await-action" }
@@ -104,6 +106,21 @@ export function canRegenerate(state: PopupState): boolean {
 
 export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
   switch (event.type) {
+    case "transliterate":
+      return {
+        ...state,
+        mode: "transliterate",
+        transliterationDirection: event.direction,
+        contentSubtype: null,
+        customReply: false,
+        customInstruction: "",
+        phase: "loading",
+        output: "",
+        variation: null,
+        selectedAlternative: null,
+        showChanges: false,
+        outputLanguage: "same",
+      };
     case "await-action":
       return { ...state, phase: "choose-action", output: "", editingInstructions: false };
     case "read-only":
@@ -116,6 +133,7 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
     case "content-action":
       return {
         ...state,
+        transliterationDirection: null,
         mode: event.mode,
         phase: "loading",
         contentSubtype: event.subtype,
@@ -164,7 +182,10 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         maxCardHeight: clampMaxHeight(event.maxCardHeight),
         mode:
           event.defaultMode ??
-          (keep && state.mode !== "custom-instructions" && !isContentAction(state.mode)
+          (keep &&
+          state.mode !== "custom-instructions" &&
+          state.mode !== "transliterate" &&
+          !isContentAction(state.mode)
             ? state.mode
             : "improve"),
         tone: keep && !event.defaultMode ? state.tone : "polite",
@@ -296,6 +317,7 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         mode: event.mode,
         customReply: false,
         contentSubtype: null,
+        transliterationDirection: null,
         tone: event.tone ?? state.tone,
         variation: null,
         selectedAlternative: null,

@@ -22,7 +22,7 @@ export interface DiscoveryContext {
 
 function isTextModel(id: string): boolean {
   // The empty alternation above always matches, so test explicitly instead.
-  return !/whisper|tts|text-to-speech|\bembed|embedding|-image|image-|dall|rerank|guard|moderation|audio|speech|transcrib|bge-|kokoro|chatterbox/i.test(
+  return !/whisper|tts|text-to-speech|\bembed|embedding|-image|image-|dall|rerank|guard|moderation|video|imagine|audio|speech|transcrib|bge-|kokoro|chatterbox/i.test(
     id,
   );
 }

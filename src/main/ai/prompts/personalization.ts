@@ -43,7 +43,9 @@ export function preferenceData(request: GenerateRequest): string {
   if (style?.enabled) {
     const { language: _language, enabled: _enabled, ...rest } = style;
     preferences = { ...rest };
-    if (request.mode === "grammar") {
+    if (request.mode === "transliterate" || request.voiceTransform === "original") {
+      preferences = { dictionary: style.dictionary };
+    } else if (request.mode === "grammar") {
       delete preferences.tone;
       delete preferences.length;
       delete preferences.instructions;

@@ -18,6 +18,10 @@ internal static class Program
         Console.SetOut(stderr);
         Console.SetError(stderr);
 
+        // Explicit standalone probe: never initialize hooks, recording, RPC or application settings.
+        if (args.Contains("--voice-diagnostics"))
+            return Voice.VoiceDiagnostics.Run(args, stdout, stderr);
+
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             stderr.WriteLine($"Fatal: {e.ExceptionObject.GetType().Name}: {(e.ExceptionObject as Exception)?.Message}");

@@ -65,8 +65,10 @@ export function cacheKey(parts: {
   outputLanguage: OutputLanguage;
   text: string;
   contentSubtype?: string;
+  transliterationDirection?: string;
   customInstruction?: string;
   writingStyle?: unknown;
+  voiceTransform?: "original" | "styled";
 }): string {
   return createHash("sha256")
     .update(
@@ -79,6 +81,8 @@ export function cacheKey(parts: {
         parts.variation ?? "-",
         parts.mode === "change-tone" && !parts.variation ? (parts.tone ?? "polite") : "-",
         parts.contentSubtype ?? "",
+        parts.transliterationDirection ?? "",
+        parts.voiceTransform ?? "",
         parts.customInstruction ?? "",
         JSON.stringify(parts.writingStyle ?? null),
         parts.writingStyle ? parts.mode : "",

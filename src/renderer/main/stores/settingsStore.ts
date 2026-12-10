@@ -2,6 +2,7 @@
  * TypeEase AI - Renderer mirror of the persisted settings owned by the main process.
  */
 import { create } from "zustand";
+import { captureConflictsWithVoice } from "../../../shared/capture-shortcut";
 import { DEFAULT_SETTINGS, type Settings, type SettingsUpdate } from "../../../shared/settings/settings";
 import { applySettingsUpdate } from "../../../shared/settings/settings";
 
@@ -31,8 +32,13 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
 
   update: async (update) => {
     const previous = get().settings;
-    set({ settings: applySettingsUpdate(previous, update) }); // optimistic
+    if (update.path === "voice" && update.value.shortcut !== previous.voice.shortcut &&
+        captureConflictsWithVoice(previous.selection.captureShortcut, update.value.shortcut)) {
+      set({ error: "That shortcut is already assigned to Capture selected text." });
+      return false;
+    }
     try {
+      set({ settings: applySettingsUpdate(previous, update) }); // optimistic
       set({ settings: await window.electronAPI.settings.set(update), error: null });
       return true;
     } catch {

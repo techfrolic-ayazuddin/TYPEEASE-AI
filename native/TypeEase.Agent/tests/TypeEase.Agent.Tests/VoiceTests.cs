@@ -1,0 +1,355 @@
+using TypeEase.Agent.Apps;
+using TypeEase.Agent.Clipboard;
+using TypeEase.Agent.Selection;
+using TypeEase.Agent.Voice;
+
+namespace TypeEase.Agent.Tests;
+
+public class VoiceTests
+{
+    [Theory]
+    [InlineData(null, false, true, false)]
+    [InlineData(false, false, true, false)]
+    [InlineData(true, false, true, true)]
+    [InlineData(false, true, true, true)]
+    [InlineData(null, true, true, true)]
+    [InlineData(null, null, true, null)]
+    [InlineData(false, null, true, null)]
+    [InlineData(null, false, false, null)]
+    public void DocumentRecordingRequiresExplicitWritableOwnedRange(bool? value, bool? range, bool ownsRange, bool? expected) =>
+        Assert.Equal(expected, UiaSelectionProvider.VoiceReadOnly(FlaUI.Core.Definitions.ControlType.Document, value, range, ownsRange));
+
+    [Fact] public void ReadableUnknownControlCannotBecomeVoiceEditable() =>
+        Assert.Null(UiaSelectionProvider.VoiceReadOnly(FlaUI.Core.Definitions.ControlType.Pane, false, false, true));
+
+    [Theory]
+    [InlineData(false, false, true, true)]
+    [InlineData(null, false, true, true)]
+    [InlineData(true, false, true, false)]
+    [InlineData(null, null, true, false)]
+    [InlineData(false, true, true, false)]
+    [InlineData(null, false, false, false)]
+    public void GroupRecordingRequiresWritableRangeAndScopedActiveCaret(bool? value, bool? range,
+        bool caretAndScope, bool expected)
+    {
+        Assert.Equal(expected, UiaVoiceEditor.GroupAllowsRecording(FlaUI.Core.Definitions.ControlType.Group,
+            value, range, () => caretAndScope));
+        Assert.False(UiaVoiceEditor.GroupAllowsRecording(FlaUI.Core.Definitions.ControlType.Pane,
+            value, range, () => caretAndScope));
+    }
+
+    [Fact] public void KnownEditWithWritableValueAndOwnedSelectionRemainsEligible() =>
+        Assert.False(UiaSelectionProvider.VoiceReadOnly(FlaUI.Core.Definitions.ControlType.Edit, false, null, true));
+
+    [Fact] public void AccessibilityVetoReasonsDistinguishProtectedFromUnprovenRanges()
+    {
+        Assert.Equal("password-field", VoiceHold.ReadFailure(new(UiaStatus.PasswordField)));
+        var unknown = new UiaReadResult(UiaStatus.PasswordStatusUnverified);
+        Assert.Equal("password-status-unverified", VoiceHold.ReadFailure(unknown));
+        Assert.False(VoiceTarget.Safe(unknown));
+        Assert.False(unknown.ClipboardFallbackSafe);
+        Assert.Equal("read-only-field", VoiceHold.ReadFailure(new(UiaStatus.ReadOnly)));
+        Assert.Equal("editable-range-unverified", VoiceHold.ReadFailure(new(UiaStatus.ReadOnly, Detail: "unproven")));
+        Assert.Equal("accessibility-timeout", VoiceHold.ReadFailure(new(UiaStatus.Timeout)));
+    }
+    [Theory]
+    [InlineData(true, true, false, true, true, 0)]
+    [InlineData(false, true, true, true, false, 0)]
+    [InlineData(null, false, false, true, null, 0)]
+    [InlineData(null, true, false, true, false, 1)]
+    [InlineData(null, true, false, false, null, 1)]
+    [InlineData(null, true, null, true, null, 1)]
+    [InlineData(null, true, true, false, true, 1)]
+    public void PasswordRecheckRequiresSameHeldEditor(bool? initial, bool before, bool? second,
+        bool after, bool? expected, int reads)
+    {
+        var checks = 0;
+        var actualReads = 0;
+        var result = UiaSelectionProvider.RecheckPassword(initial, () => ++checks == 1 ? before : after,
+            () => { actualReads++; return second; });
+        Assert.Equal(expected, result);
+        Assert.Equal(reads, actualReads);
+    }
+
+    [Fact] public void MissingOrUnavailableHoldEvidenceBlocksPasswordRecheck()
+    {
+        bool? NeverRead() => throw new InvalidOperationException();
+        Assert.Null(UiaSelectionProvider.RecheckPassword(null, null, NeverRead));
+        Assert.Null(UiaSelectionProvider.RecheckPassword(null, () => throw new InvalidOperationException(), NeverRead));
+    }
+
+    [Fact] public void HostedFocusRequiresTheActualRootAndProviderAnchor()
+    {
+        Assert.Null(VoiceFocus.OwnershipFailure(12, 10, 99, true, 12, "renderer.exe"));
+        Assert.Equal("editor-anchor-missing", VoiceFocus.OwnershipFailure(12, 10, 0, false, 0, null));
+        Assert.Equal("editor-anchor-outside-host", VoiceFocus.OwnershipFailure(12, 10, 99, false, 12, "renderer.exe"));
+        Assert.Equal("editor-anchor-process-mismatch", VoiceFocus.OwnershipFailure(12, 10, 99, true, 10, "renderer.exe"));
+        Assert.Equal("editor-process-unverified", VoiceFocus.OwnershipFailure(12, 10, 99, true, 12, null));
+    }
+
+    [Fact] public void RecoveryCannotPromoteAnUnrelatedOrCyclicFocusPath()
+    {
+        var parents = new Dictionary<string, string> { ["edit"] = "page", ["page"] = "surface" };
+        string? Parent(string id) => parents.GetValueOrDefault(id);
+        Assert.True(VoiceFocus.DescendsFrom("edit", "surface", id => id, Parent));
+        Assert.False(VoiceFocus.DescendsFrom("edit", "other-surface", id => id, Parent));
+        Assert.False(VoiceFocus.DescendsFrom("edit", "edit", id => id, Parent));
+        parents["page"] = "edit";
+        Assert.False(VoiceFocus.DescendsFrom("edit", "surface", id => id, Parent));
+    }
+
+    [Theory]
+    [InlineData("ChatGPT.exe", "chatgpt-desktop")]
+    [InlineData("chrome.exe", "chrome")]
+    [InlineData("private-company-tool.exe", "other")]
+    public void HoldTraceUsesOnlyClosedHostNames(string process, string expected) =>
+        Assert.Equal(expected, VoiceHold.DiagnosticHost(process));
+
+    private static AppIdentity App => new(100, 12345, "draft.exe", null, "Window", false);
+    private static VoiceTarget Target => new(App, "runtime", 101, "Hello world", 6, 11);
+    private static UiaReadResult Safe => new(UiaStatus.EmptySelection, IsEditable: true, IsPassword: false,
+        IsEnabled: true, IsKeyboardFocusable: true, RuntimeId: "runtime");
+    private static AppRuleSet Rules => new(AppMode.UiaAuto, new Dictionary<string, AppMode>());
+
+    [Theory]
+    [InlineData("Control+Space", 0x20)]
+    [InlineData("Control+F9", 0x78)]
+    [InlineData("Control+F10", 0x79)]
+    [InlineData("Control+F11", 0x7A)]
+    public void ApprovedTwoKeyBindings(string shortcut, int key) => Assert.Equal(new[] { 0x11, key }, VoiceHold.ShortcutKeys(shortcut));
+    [Theory]
+    [InlineData("Control+F12")]
+    [InlineData("Control+Win")]
+    [InlineData("Control+Alt")]
+    [InlineData("Alt+Win")]
+    [InlineData("Control+Shift")]
+    [InlineData("Alt+Space")]
+    [InlineData("Tab")]
+    public void UnsafeBindingsRejected(string shortcut) => Assert.Throws<ArgumentException>(() => VoiceHold.ShortcutKeys(shortcut));
+    [Theory]
+    [InlineData(0x101, 0x20)]
+    [InlineData(0x101, 0xA2)]
+    [InlineData(0x105, 0xA3)]
+    public void ReleaseThenRepressBetweenPollsCannotResumeHold(int message, int key)
+    {
+        var state = new VoiceKeyState([0x11, 0x20]);
+        state.Observe((nuint)message, key, 0);
+        state.Observe(0x100, key, 0);
+        Assert.True(state.Released);
+        Assert.False(state.Invalidated);
+    }
+    [Theory]
+    [InlineData(0x100, 0x41, 0)]
+    [InlineData(0x104, 0xA5, 0)]
+    [InlineData(0x100, 0x20, 0x10)]
+    [InlineData(0x101, 0xA2, 0x10)]
+    public void ThirdKeyOrInjectedEventPermanentlyInvalidatesHold(int message, int key, int flags)
+    {
+        var state = new VoiceKeyState([0x11, 0x20]);
+        state.Observe((nuint)message, key, flags);
+        state.Observe(0x100, 0x20, 0);
+        Assert.True(state.Invalidated);
+    }
+    [Theory]
+    [InlineData(0xA2)]
+    [InlineData(0xA3)]
+    public void CtrlBeforeSpaceAndRepeatStayHeldUntilObservedRelease(int ctrl)
+    {
+        var state = new VoiceKeyState([0x11, 0x20]);
+        state.Observe(0x100, ctrl, 0);
+        state.Observe(0x100, 0x20, 0);
+        state.Observe(0x100, 0x20, 0);
+        Assert.Null(state.Check(_ => true));
+        Assert.Equal("modifier-state-unconfirmed", state.Check(key => key != 0x11));
+        Assert.Equal("primary-state-unconfirmed", state.Check(key => key != 0x20));
+        Assert.False(state.Released);
+        state.Observe(0x101, ctrl, 0);
+        state.Observe(0x100, ctrl, 0);
+        Assert.Equal("modifier-released", state.Check(_ => true));
+    }
+
+    [Fact] public void FirstReleaseSurvivesRepressAndInjectedInputVetoWins()
+    {
+        var state = new VoiceKeyState([0x11, 0x20]);
+        state.Observe(0x101, 0x20, 0);
+        state.Observe(0x101, 0x11, 0);
+        Assert.Equal("primary-released", state.Check(_ => true));
+        state.Observe(0x100, 0x20, 0x10);
+        Assert.Equal("injected-input", state.Check(_ => true));
+    }
+
+    [Fact] public void UnrelatedReleaseAndConfiguredRepeatDoNotEndHold()
+    {
+        var state = new VoiceKeyState([0x11, 0x20]);
+        state.Observe(0x101, 0x41, 0);
+        state.Observe(0x100, 0x20, 0);
+        Assert.False(state.Released);
+        Assert.False(state.Invalidated);
+    }
+    [Fact] public void VetoOnlyAcceptsConfiguredKeysAndTheirPhysicalControlSides()
+    {
+        int[] keys = [0x11, 0x20];
+        Assert.True(VoiceKeyWatch.Related(0xA2, keys));
+        Assert.True(VoiceKeyWatch.Related(0xA3, keys));
+        Assert.True(VoiceKeyWatch.Related(0x20, keys));
+        foreach (var key in new[] { 0x41, 0x12, 0x10, 0x5B, 0x5C, 0xA5 }) Assert.False(VoiceKeyWatch.Related(key, keys));
+        Assert.Equal(new[] { 0x11, 0x12, 0x50 }, VoiceHold.ShortcutKeys("Control+Alt+P"));
+    }
+
+    [Theory]
+    [InlineData(true, true, true, true)]
+    [InlineData(false, true, true, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(true, true, false, false)]
+    [InlineData(false, false, false, false)]
+    public void ReleaseOfAnyConfiguredKeyEndsHold(bool ctrl, bool alt, bool letter, bool expected) =>
+        Assert.Equal(expected, VoiceHold.Held(ctrl, alt, letter));
+
+    [Fact] public void TargetRequiresKnownSafeEditableProperties()
+    {
+        Assert.True(VoiceTarget.Safe(Safe));
+        foreach (var bad in new[] { Safe with { IsPassword = true }, Safe with { IsPassword = null }, Safe with { IsEditable = false },
+            Safe with { IsEditable = null }, Safe with { IsEnabled = false }, Safe with { IsKeyboardFocusable = null },
+            Safe with { RuntimeId = null }, Safe with { Status = UiaStatus.Timeout }, Safe with { Status = UiaStatus.FocusMismatch } })
+            Assert.False(VoiceTarget.Safe(bad));
+    }
+    [Fact] public void ExclusionsAndElevatedOrOwnProcessesCannotStart()
+    {
+        Assert.True(VoiceHold.Allowed(App, Rules, 99));
+        Assert.False(VoiceHold.Allowed(App, Rules, 12345));
+        Assert.False(VoiceHold.Allowed(App with { IsElevated = null }, Rules, 99));
+        Assert.False(VoiceHold.Allowed(App with { IsElevated = true }, Rules, 99));
+        Assert.False(VoiceHold.Allowed(App with { ProcessName = "powershell.exe" }, Rules, 99));
+        Assert.False(VoiceHold.Allowed(App with { ProcessName = "1password.exe" }, Rules, 99));
+        Assert.False(VoiceHold.Allowed(App, new(AppMode.UiaAuto, new Dictionary<string, AppMode> { ["draft.exe"] = AppMode.Disabled }), 99));
+    }
+    [Fact] public void SelectedAppRestrictionCannotOverrideSafetyOrPerAppDisable()
+    {
+        var rules = new AppRuleSet(AppMode.Disabled, new Dictionary<string, AppMode>
+        {
+            ["draft.exe"] = AppMode.UiaAuto,
+            ["powershell.exe"] = AppMode.UiaAuto,
+            ["disabled.exe"] = AppMode.Disabled
+        });
+        Assert.True(VoiceHold.Allowed(App, rules, 99));
+        Assert.False(VoiceHold.Allowed(App with { ProcessName = "other.exe" }, rules, 99));
+        Assert.False(VoiceHold.Allowed(App with { ProcessName = "powershell.exe" }, rules, 99));
+        Assert.False(VoiceHold.Allowed(App with { ProcessName = "disabled.exe" }, rules, 99));
+        Assert.False(VoiceHold.Allowed(App with { IsElevated = true }, rules, 99));
+        Assert.False(VoiceHold.Allowed(App, new AppRuleSet(AppMode.Disabled, new Dictionary<string, AppMode>()), 99));
+    }
+    [Fact] public void AnyChangedIdentityTextCaretOrSelectionRejectsInsertion()
+    {
+        Assert.True(Target.Matches(Target)); Assert.False(Target.Matches(null));
+        foreach (var bad in new[] { Target with { App = App with { Hwnd = 200 } }, Target with { App = App with { ProcessId = 23456 } },
+            Target with { Control = 102 }, Target with { RuntimeId = "other" }, Target with { Start = 5 }, Target with { End = 6 }, Target with { Text = "Other draft" } })
+            Assert.False(Target.Matches(bad));
+    }
+    [Fact] public void SuccessRequiresExactReplacementAndResultingCaret()
+    {
+        var after = Target with { Text = "Hello there", Start = 11, End = 11 };
+        Assert.True(Target.Applied(after, "there"));
+        Assert.False(Target.Applied(Target, "there")); Assert.False(Target.Applied(null, "there"));
+        Assert.False(Target.Applied(after with { End = 10 }, "there")); Assert.False(Target.Applied(after with { Text = "Hello there!" }, "there"));
+        Assert.False(Target.Applied(after with { Control = 500 }, "there"));
+        Assert.True(Target.Applied(after with { Text = "Hello a\r\nb", Start = 10, End = 10 }, "a\rb"));
+    }
+
+    [Theory]
+    [InlineData("notepad.exe", "RichEditD2DPT", 1)]
+    [InlineData("Notepad.exe", "RichEditD2DPT", 1)]
+    [InlineData("draft.exe", "Edit", 0)]
+    [InlineData("draft.exe", "RichEditD2DPT", null)]
+    [InlineData("notepad.exe", "RichEdit50W", null)]
+    [InlineData("notepad.exe", "Chrome_RenderWidgetHostHWND", null)]
+    public void NativeControlSupportIsNarrow(string process, string windowClass, int? expected) =>
+        Assert.Equal(expected, (int?)VoiceTarget.KindFor(process, windowClass));
+
+    [Theory]
+    [InlineData("one\r\ntwo", "one\rtwo")]
+    [InlineData("one\ntwo", "one\rtwo")]
+    [InlineData("one\rtwo", "one\rtwo")]
+    [InlineData("\r\n\r\n", "\r\r")]
+    public void ModernNotepadUsesSingleParagraphCharacters(string external, string expected) =>
+        Assert.Equal(expected, VoiceTarget.ControlText(external, VoiceEditKind.NotepadRichEdit));
+
+    [Fact] public void ModernNotepadVerifiesMultilineReplacementAndUtf16Caret()
+    {
+        var before = Target with { Text = "first\rHindi: पुराना\rlast", Start = 13, End = 19, Kind = VoiceEditKind.NotepadRichEdit };
+        var inserted = "नया\r\n😀";
+        var normalized = "नया\r😀";
+        var after = before with { Text = before.Text[..13] + normalized + before.Text[19..], Start = 13 + normalized.Length, End = 13 + normalized.Length };
+        Assert.True(before.Applied(after, inserted));
+        Assert.False(before.Applied(after with { Start = after.Start + 1, End = after.End + 1 }, inserted));
+        Assert.False(before.Applied(after with { Kind = VoiceEditKind.Edit }, inserted));
+        Assert.False(before.Matches(before with { Kind = VoiceEditKind.Edit }));
+        Assert.False(before.Matches(before with { Text = before.Text + "!" }));
+    }
+
+    [Theory]
+    [InlineData("Hindi: नमस्ते 😀\nUrdu: سلام", false)]
+    [InlineData("Hindi: नमस्ते 😀\nUrdu: سلام", true)]
+    [InlineData("RTL: \u200Fسلام\u200F and API 42", false)]
+    [InlineData("RTL: \u200Fسلام\u200F and API 42", true)]
+    public void MultilingualInsertionVerifiesUtf16CaretAndExactText(string inserted, bool notepad)
+    {
+        var before = Target with { Kind = notepad ? VoiceEditKind.NotepadRichEdit : VoiceEditKind.Edit };
+        var normalized = notepad ? inserted.Replace("\n", "\r") : inserted.Replace("\n", "\r\n");
+        var expected = "Hello " + normalized;
+        var after = before with { Text = expected, Start = expected.Length, End = expected.Length };
+        Assert.True(before.Applied(after, inserted));
+        Assert.False(before.Applied(after with { Start = expected.Length - 1 }, inserted));
+        Assert.False(before.Applied(after with { Text = expected + "!" }, inserted));
+    }
+
+    private sealed class PasteFixture
+    {
+        public uint Sequence = 10;
+        public bool Valid = true;
+        public int Writes, Pastes, Restores, Validations;
+        public RestoreOutcome Outcome = RestoreOutcome.Restored;
+        public bool PasteResult = true, ThrowOnPaste;
+        public Action<PasteFixture>? OnWrite;
+        public ClipboardSnapshot Snapshot = new([new(13, null, ClipboardItemKind.HGlobal, [1, 0])], [1, 7, 16], 10);
+        public VoiceInsertResult Run() => VoicePaste.Execute(() => { Validations++; return Valid; }, () => Snapshot,
+            () => Sequence, _ => { Writes++; Sequence = 11; OnWrite?.Invoke(this); return 11; },
+            (_, expected) => { Restores++; return Sequence == expected ? Outcome : RestoreOutcome.SkippedUserChanged; },
+            () => { Pastes++; if (ThrowOnPaste) throw new InvalidOperationException(); return PasteResult; });
+    }
+    [Fact] public void VerifiedPasteRestoresClipboardWithOwnedSequence()
+    {
+        var f = new PasteFixture(); Assert.Equal(new(true, "inserted"), f.Run());
+        Assert.Equal(1, f.Writes); Assert.Equal(1, f.Pastes); Assert.Equal(1, f.Restores); Assert.Equal(3, f.Validations);
+    }
+    [Fact] public void ChangedTargetDoesNotTouchClipboard()
+    {
+        var f = new PasteFixture { Valid = false }; Assert.False(f.Run().Inserted); Assert.Equal(0, f.Writes); Assert.Equal(0, f.Restores);
+    }
+    [Fact] public void ChangedClipboardOrUnrestorableFormatsPreventWrite()
+    {
+        var f = new PasteFixture { Sequence = 12 }; Assert.False(f.Run().Inserted); Assert.Equal(0, f.Writes);
+        f = new PasteFixture(); f.Snapshot = f.Snapshot with { SkippedFormats = [0x200] };
+        Assert.False(f.Run().Inserted); Assert.Equal(0, f.Writes);
+    }
+    [Fact] public void TargetChangeAfterWriteRestoresWithoutPaste()
+    {
+        var f = new PasteFixture { OnWrite = x => x.Valid = false }; Assert.False(f.Run().Inserted);
+        Assert.Equal(0, f.Pastes); Assert.Equal(1, f.Restores);
+    }
+    [Fact] public void NewUserCopyIsNeverOverwritten()
+    {
+        var f = new PasteFixture { OnWrite = x => x.Sequence = 12 }; Assert.False(f.Run().Inserted); Assert.Equal(0, f.Pastes); Assert.Equal(12u, f.Sequence);
+    }
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public void UnverifiedOrFailedPasteStillRestores(bool throws)
+    {
+        var f = new PasteFixture { PasteResult = false, ThrowOnPaste = throws };
+        Assert.Equal(new(false, "insertion-unverified-check-target"), f.Run()); Assert.Equal(1, f.Restores);
+    }
+    [Fact] public void RestoreFailureCannotBeReportedAsFullSuccess()
+    {
+        var f = new PasteFixture { Outcome = RestoreOutcome.Failed };
+        Assert.Equal(new(true, "clipboard-restore-failed"), f.Run());
+    }
+}

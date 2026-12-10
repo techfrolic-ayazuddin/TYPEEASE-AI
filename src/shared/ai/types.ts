@@ -4,8 +4,29 @@
  */
 import { z } from "zod";
 
-export const WritingModeSchema = z.enum(["improve", "grammar", "professional", "friendly", "simplify", "shorten", "rewrite", "expand", "change-tone", "custom-instructions", "smart-reply", "summarize", "explain"]);
-export const DefaultWritingModeSchema = WritingModeSchema.exclude(["custom-instructions", "smart-reply", "summarize", "explain"]);
+export const WritingModeSchema = z.enum([
+  "improve",
+  "grammar",
+  "professional",
+  "friendly",
+  "simplify",
+  "shorten",
+  "rewrite",
+  "expand",
+  "change-tone",
+  "custom-instructions",
+  "smart-reply",
+  "summarize",
+  "explain",
+  "transliterate",
+]);
+export const DefaultWritingModeSchema = WritingModeSchema.exclude([
+  "custom-instructions",
+  "smart-reply",
+  "summarize",
+  "explain",
+  "transliterate",
+]);
 export type WritingMode = z.infer<typeof WritingModeSchema>;
 
 /**

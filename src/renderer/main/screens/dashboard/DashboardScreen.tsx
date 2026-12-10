@@ -317,7 +317,7 @@ function StatusPanel({ status }: { status: AppStatus }) {
             {active
               ? "Select text in any supported app and an Improve button appears next to it."
               : status.status === "paused"
-                ? `${statusDetail(status)}. Ctrl+Alt+Space still works.`
+                ? `${statusDetail(status)}. You can still use the capture shortcut.`
                 : "Turn it back on from the tray or Settings → General."}
           </p>
         </div>

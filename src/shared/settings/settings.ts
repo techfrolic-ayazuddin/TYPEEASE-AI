@@ -6,6 +6,9 @@
  * belong to later stages and must use dedicated secure storage, not this file.
  */
 import { z } from "zod";
+import { approvedVoiceShortcut } from "../voice-shortcut";
+import { VoiceSettingsSchema } from "../voice";
+import { captureConflictsWithVoice, DEFAULT_CAPTURE_SHORTCUT, validateCaptureShortcut } from "../capture-shortcut";
 import { DefaultWritingModeSchema as WritingModeSchema } from "../ai/types";
 
 /** Per-app detection mode (duplicated from shared/types/helper to keep this module dependency-free). */
@@ -14,10 +17,16 @@ export const SettingsAppModeSchema = z.enum(["uia-auto", "clipboard-auto", "hotk
 /** Process names are stored lower-case, without a path. */
 export const ProcessNameSchema = z
   .string()
+  .trim()
   .min(5)
   .max(128)
   .regex(/^[^\\/:*?"<>|]+\.exe$/i, "Use an executable name such as notepad.exe")
   .transform((v) => v.toLowerCase());
+
+export const SelectedAppsSchema = z
+  .array(ProcessNameSchema)
+  .max(100)
+  .transform((apps) => [...new Set(apps)]);
 
 export const PauseStateSchema = z.object({
   /** none = active; timed = until `until`; manual = until resumed. */
@@ -58,10 +67,13 @@ function storedMap<K extends z.ZodString | typeof ProcessNameSchema, V extends z
 import { WritingStyleSchema, normalizeWritingStyle } from "./writing-style";
 
 export const SettingsSchema = z.object({
+  voice: VoiceSettingsSchema.catch(() => VoiceSettingsSchema.parse({})).prefault({}),
   writingStyle: z.preprocess(normalizeWritingStyle, WritingStyleSchema),
   version: z.literal(SETTINGS_VERSION).catch(SETTINGS_VERSION),
   apps: z
     .object({
+      restrictToSelected: z.boolean().catch(false).default(false),
+      selectedApps: SelectedAppsSchema.catch([]).default([]),
       globalWritingMode: WritingModeSchema.catch("improve").default("improve"),
       defaultWritingModes: storedMap(ProcessNameSchema, WritingModeSchema),
     })
@@ -92,8 +104,14 @@ export const SettingsSchema = z.object({
       enabled: z.boolean().catch(true).default(true),
       /** Show the floating "Improve" button after selecting text with the mouse (automatic detection). */
       showButton: z.boolean().catch(true).default(true),
-      /** Register the global Ctrl+Alt+Space fallback shortcut. */
+      /** Register the global selection capture shortcut. */
       hotkeyEnabled: z.boolean().catch(true).default(true),
+      captureShortcut: z.string().transform((value, ctx) => {
+        const result = validateCaptureShortcut(value);
+        if (result.ok) return result.accelerator;
+        ctx.addIssue({ code: "custom", message: result.message });
+        return z.NEVER;
+      }).catch(DEFAULT_CAPTURE_SHORTCUT).default(DEFAULT_CAPTURE_SHORTCUT),
       /** Minimum selection length (characters) for automatic detection and capture. */
       minLength: z.number().int().min(1).max(50).catch(2).default(2),
       /** Pause of automatic detection (persisted so it survives a restart). */
@@ -141,6 +159,9 @@ export const DEFAULT_SETTINGS: Settings = SettingsSchema.parse({});
 
 /** Every renderer-writable setting, with a typed value. Anything else is rejected. */
 export const SettingsUpdateSchema = z.discriminatedUnion("path", [
+  z.object({ path: z.literal("apps.restrictToSelected"), value: z.boolean() }).strict(),
+  z.object({ path: z.literal("apps.selectedApps"), value: SelectedAppsSchema }).strict(),
+  z.object({ path: z.literal("voice"), value: VoiceSettingsSchema }).strict(),
   z.object({ path: z.literal("writingStyle"), value: WritingStyleSchema }).strict(),
   z.object({ path: z.literal("apps.globalWritingMode"), value: WritingModeSchema }).strict(),
   z
@@ -189,6 +210,19 @@ export function normalizeSettings(input: unknown): Settings {
 
 /** Return a new Settings object with the update applied. Does not mutate `current`. */
 export function applySettingsUpdate(current: Settings, update: SettingsUpdate): Settings {
+  if (update.path === "voice") {
+    if (update.value.shortcut !== current.voice.shortcut &&
+        captureConflictsWithVoice(current.selection.captureShortcut, update.value.shortcut)) {
+      throw new Error("That shortcut is already assigned to Capture selected text.");
+    }
+    if (
+      update.value.shortcut !== current.voice.shortcut &&
+      update.value.shortcut &&
+      !approvedVoiceShortcut(update.value.shortcut)
+    )
+      throw new Error("Choose an approved two-key voice shortcut");
+    return SettingsSchema.parse({ ...current, voice: update.value });
+  }
   if (update.path === "writingStyle") return SettingsSchema.parse({ ...current, writingStyle: update.value });
   if (update.path === "apps.defaultWritingModes") {
     const next = structuredClone(current);

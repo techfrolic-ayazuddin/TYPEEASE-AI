@@ -3,6 +3,7 @@ using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
 using TypeEase.Agent.Apps;
+using TypeEase.Agent.Voice;
 
 namespace TypeEase.Agent.Selection;
 
@@ -11,6 +12,7 @@ internal enum UiaStatus
     Success,
     EmptySelection,
     PasswordField,
+    PasswordStatusUnverified,
     ReadOnly,
     NoTextPattern,
     NoFocusedElement,
@@ -30,7 +32,10 @@ internal sealed record UiaReadResult(
     bool? IsEnabled = null,
     bool? IsKeyboardFocusable = null,
     string? RuntimeId = null,
-    string? TextBeforeSelection = null)
+    string? TextBeforeSelection = null,
+    string? VoiceDiagnostic = null,
+    nint NativeFocus = 0,
+    bool VoiceCopyOnly = false)
 {
     /// <summary>UIA established the focused element is a non-password text control; copying is safe.</summary>
     public bool ClipboardFallbackSafe => Status == UiaStatus.NoTextPattern && IsPassword == false && IsEditable != false;
@@ -49,7 +54,8 @@ internal sealed class UiaSelectionProvider : IDisposable
 
     /// <param name="contextChars">When &gt; 0, also read up to this many characters before the selection start
     /// (Stage 6: verifies that a paste inserted the expected text).</param>
-    public UiaReadResult Read(AppIdentity target, TimeSpan timeout, int contextChars = 0, bool allowReadOnly = false)
+    public UiaReadResult Read(AppIdentity target, TimeSpan timeout, int contextChars = 0, bool allowReadOnly = false, bool forVoice = false,
+        Func<bool>? holdStillActive = null)
     {
         Worker worker;
         lock (_gate)
@@ -57,7 +63,7 @@ internal sealed class UiaSelectionProvider : IDisposable
             worker = _worker ??= new Worker();
         }
 
-        var task = worker.Enqueue(automation => ReadCore(automation, target, contextChars, allowReadOnly));
+        var task = worker.Enqueue(automation => ReadCore(automation, target, contextChars, allowReadOnly, forVoice, holdStillActive));
         if (task.Wait(timeout))
         {
             return task.Result;
@@ -75,7 +81,8 @@ internal sealed class UiaSelectionProvider : IDisposable
         return new UiaReadResult(UiaStatus.Timeout, Detail: $"No response within {timeout.TotalMilliseconds:0} ms");
     }
 
-    private static UiaReadResult ReadCore(UIA3Automation automation, AppIdentity target, int contextChars, bool allowReadOnly)
+    private static UiaReadResult ReadCore(UIA3Automation automation, AppIdentity target, int contextChars, bool allowReadOnly, bool forVoice,
+        Func<bool>? holdStillActive)
     {
         AutomationElement? focused;
         try
@@ -92,9 +99,11 @@ internal sealed class UiaSelectionProvider : IDisposable
             return new UiaReadResult(UiaStatus.NoFocusedElement);
         }
 
+        if (forVoice) return ReadVoice(automation, focused, target, holdStillActive);
+
         var enabled = Safe(() => focused.Properties.IsEnabled.Value, false);
         var focusable = Safe(() => focused.Properties.IsKeyboardFocusable.ValueOrDefault, true);
-        var runtimeId = Safe(() => focused.Properties.RuntimeId.ValueOrDefault is { Length: > 0 } id ? string.Join(".", id) : null, null);
+        var runtimeId = Safe(() => UiaVoiceEditor.Id(focused), null);
         return ReadFocused(automation, focused, target, contextChars, allowReadOnly) with
         {
             IsEnabled = enabled,
@@ -103,30 +112,81 @@ internal sealed class UiaSelectionProvider : IDisposable
         };
     }
 
-    private static UiaReadResult ReadFocused(UIA3Automation automation, AutomationElement focused, AppIdentity target, int contextChars, bool allowReadOnly)
+    private static UiaReadResult ReadVoice(UIA3Automation automation, AutomationElement focused, AppIdentity target,
+        Func<bool>? stillHeld)
+    {
+        var nativeFocus = VoiceTarget.Focus(target);
+        var recovered = VoiceFocus.Recover(automation, target, focused, nativeFocus, stillHeld);
+        focused = recovered ?? focused;
+        var anchor = UiaVoiceEditor.Anchor(automation, focused);
+        var ownership = VoiceFocus.OwnershipFailure(focused, target, anchor);
+        if (ownership is not null) return new(UiaStatus.FocusMismatch, VoiceDiagnostic: ownership);
+        if (!VoiceFocus.SameForeground(target, nativeFocus))
+            return new(UiaStatus.FocusMismatch, VoiceDiagnostic: "native-focus-changed");
+
+        var type = focused.Properties.ControlType.Value;
+        var enabled = focused.Properties.IsEnabled.Value;
+        var focusable = Safe(() => focused.Properties.IsKeyboardFocusable.Value, false);
+        var hasFocus = Safe(() => focused.Properties.HasKeyboardFocus.Value, false);
+        var runtimeId = Safe(() => UiaVoiceEditor.Id(focused), null);
+        bool? ReadPassword() => Safe<bool?>(() => focused.Properties.IsPassword.Value, null);
+        var password = ReadPassword();
+        if (type == ControlType.Edit && stillHeld is not null && enabled && focusable && runtimeId is not null)
+            password = RecheckPassword(password, () => stillHeld() && VoiceFocus.SameForeground(target, nativeFocus) &&
+                focused.Properties.HasKeyboardFocus.Value && UiaVoiceEditor.Id(automation.FocusedElement()) == runtimeId, ReadPassword);
+
+        UiaReadResult Result(UiaStatus status, bool? editable = null, string? diagnostic = null, string? detail = null) =>
+            new(status, IsEditable: editable, IsPassword: password, ControlType: type.ToString(), Detail: detail,
+                IsEnabled: enabled, IsKeyboardFocusable: focusable, RuntimeId: runtimeId,
+                VoiceDiagnostic: diagnostic ?? (recovered is null ? null : "editor-focus-recovered"), NativeFocus: nativeFocus);
+
+        if (password != false)
+            return Result(password is null ? UiaStatus.PasswordStatusUnverified : UiaStatus.PasswordField);
+        if (!enabled || !focusable || !hasFocus || runtimeId is null)
+            return Result(UiaStatus.Error, diagnostic: "editor-focus-unverified");
+
+        var value = focused.Patterns.Value.PatternOrDefault;
+        var text = focused.Patterns.Text.PatternOrDefault;
+        var ranges = text?.GetSelection();
+        bool? valueReadOnly = value?.IsReadOnly.Value;
+        bool? rangeReadOnly = ranges is { Length: 1 } &&
+            ranges[0].GetAttributeValue(automation.TextAttributeLibrary.IsReadOnly) is bool flag ? flag : null;
+
+        if (ranges is { Length: 1 } && UiaVoiceEditor.GroupAllowsRecording(type, valueReadOnly, rangeReadOnly,
+            () => UiaVoiceEditor.HasScopedCaret(automation, target, focused, ranges[0], nativeFocus)))
+            return Result(UiaStatus.EmptySelection, true) with { VoiceCopyOnly = true };
+
+        var readOnly = VoiceReadOnly(type, valueReadOnly, rangeReadOnly, ranges is { Length: 1 });
+        if (readOnly == true) return Result(UiaStatus.ReadOnly, false);
+        if (ranges is { Length: > 1 })
+            return Result(UiaStatus.Error, diagnostic: "editor-writeability-unverified");
+
+        // Positive writeability permits recording with Copy even when the provider cannot prove a caret.
+        // This path never reads text, and the insertion adapter checks its own range and caret anew.
+        if (readOnly == false || type == ControlType.Edit && valueReadOnly == false)
+            return Result(text is null ? UiaStatus.NoTextPattern : UiaStatus.EmptySelection, true);
+        if (type is ControlType.Pane or ControlType.Document)
+            return Result(UiaStatus.ReadOnly, false, "editor-writeability-unverified", "Writable insertion range not proven");
+        return Result(UiaStatus.Error, diagnostic: "editor-writeability-unverified");
+    }
+
+    private static UiaReadResult ReadFocused(UIA3Automation automation, AutomationElement focused, AppIdentity target,
+        int contextChars, bool allowReadOnly)
     {
         var controlType = Safe(() => focused.Properties.ControlType.ValueOrDefault, ControlType.Unknown);
-        var isPassword = Safe(() => focused.Properties.IsPassword.Value, true);
+        bool? ReadPassword() => Safe<bool?>(() => focused.Properties.IsPassword.Value, null);
+        var isPassword = ReadPassword();
         var pid = Safe(() => focused.Properties.ProcessId.ValueOrDefault, 0);
 
-        var anchorElement = focused;
-        nint anchor = 0;
-        for (var hop = 0; hop < 32 && anchorElement is not null; hop++)
-        {
-            anchor = Safe(() => anchorElement.Properties.NativeWindowHandle.ValueOrDefault, IntPtr.Zero);
-            if (anchor != 0) break;
-            anchorElement = Safe(() => automation.TreeWalkerFactory.GetRawViewWalker().GetParent(anchorElement), null);
-        }
+        var anchor = Safe(() => UiaVoiceEditor.Anchor(automation, focused), nint.Zero);
         if (!HostedContent.IsHostedIn((uint)pid, target, anchor))
         {
             return new UiaReadResult(UiaStatus.FocusMismatch, IsPassword: isPassword, ControlType: controlType.ToString(),
                 Detail: "Focused element belongs to another process");
         }
 
-        if (isPassword)
-        {
-            return new UiaReadResult(UiaStatus.PasswordField, IsPassword: true, ControlType: controlType.ToString());
-        }
+        if (isPassword != false)
+            return new UiaReadResult(UiaStatus.PasswordField, IsPassword: isPassword, ControlType: controlType.ToString());
 
         // The focused element, or a close ancestor (e.g. a document hosting the caret), provides TextPattern.
         var element = focused;
@@ -213,6 +273,21 @@ internal sealed class UiaSelectionProvider : IDisposable
     }
 
     private static bool IsTextLike(ControlType type) => type is ControlType.Edit or ControlType.Document;
+
+    // Kept separate from selection capture: this permits recording with Copy, never native insertion.
+    internal static bool? VoiceReadOnly(ControlType type, bool? valueReadOnly, bool? rangeReadOnly, bool ownsRange)
+    {
+        if (valueReadOnly == true || rangeReadOnly == true) return true;
+        if (!IsTextLike(type) || !ownsRange) return null;
+        return rangeReadOnly == false || (type == ControlType.Edit && valueReadOnly == false) ? false : null;
+    }
+
+    internal static bool? RecheckPassword(bool? initial, Func<bool>? sameHeldEditor, Func<bool?> readPassword)
+    {
+        if (initial.HasValue || sameHeldEditor is null || !Safe(sameHeldEditor, false)) return initial;
+        var second = readPassword();
+        return second == false && !Safe(sameHeldEditor, false) ? null : second;
+    }
 
     private static T Safe<T>(Func<T> func, T fallback)
     {

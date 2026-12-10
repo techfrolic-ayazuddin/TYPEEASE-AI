@@ -18,6 +18,22 @@ function subscribe<T>(channel: string, callback: (payload: T) => void): () => vo
 }
 
 const electronAPI: ElectronAPI = {
+  distribution: {
+    startupStatus: () => ipcRenderer.invoke(IpcChannels.STARTUP_STATUS),
+    updateState: () => ipcRenderer.invoke(IpcChannels.UPDATE_STATE),
+    updateAction: action => ipcRenderer.invoke(IpcChannels.UPDATE_ACTION, action),
+    onUpdate: callback => subscribe(IpcChannels.UPDATE_CHANGED, callback),
+  },
+  voice: {
+    arm: () => ipcRenderer.invoke(IpcChannels.VOICE_ARM),
+    transcribe: (payload) => ipcRenderer.invoke(IpcChannels.VOICE_TRANSCRIBE, payload),
+    improve: (payload) => ipcRenderer.invoke(IpcChannels.VOICE_IMPROVE, payload),
+    cancel: () => ipcRenderer.invoke(IpcChannels.VOICE_CANCEL),
+    copy: (which) => ipcRenderer.invoke(IpcChannels.VOICE_COPY, which),
+    shortcutStatus: () => ipcRenderer.invoke(IpcChannels.VOICE_SHORTCUT_STATUS),
+    onOpen: (callback) => subscribe(IpcChannels.VOICE_OPEN, callback),
+    onSuspend: (callback) => subscribe(IpcChannels.VOICE_SUSPEND, callback),
+  },
   app: {
     getInfo: () => ipcRenderer.invoke(IpcChannels.APP_GET_INFO),
     getStatus: () => ipcRenderer.invoke(IpcChannels.APP_GET_STATUS),
@@ -52,6 +68,7 @@ const electronAPI: ElectronAPI = {
   settings: {
     get: () => ipcRenderer.invoke(IpcChannels.SETTINGS_GET),
     set: (update) => ipcRenderer.invoke(IpcChannels.SETTINGS_SET, update),
+    setCaptureShortcut: (accelerator) => ipcRenderer.invoke(IpcChannels.SETTINGS_SET_CAPTURE_SHORTCUT, accelerator),
     reset: () => ipcRenderer.invoke(IpcChannels.SETTINGS_RESET),
     onChange: (callback) => subscribe(IpcChannels.SETTINGS_CHANGED, callback),
   },

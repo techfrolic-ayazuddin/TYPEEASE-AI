@@ -86,7 +86,7 @@ export function CompatibilityLab() {
             compact
             icon={<FlaskConical />}
             title="No detection attempts yet"
-            description="Select text with the mouse in any app (or press Ctrl+Alt+Space). Each attempt appears here with its result."
+            description="Select text with the mouse or use the capture shortcut. Each attempt appears here with its result."
           />
         ) : (
           <div className="overflow-x-auto">

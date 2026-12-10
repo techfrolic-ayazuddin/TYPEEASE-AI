@@ -5,6 +5,12 @@
  * expected origin, and validates renderer payloads with Zod before acting on them.
  */
 import { app, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { z } from "zod";
+import { DEFAULT_CAPTURE_SHORTCUT, validateCaptureShortcut } from "../shared/capture-shortcut";
+import { VoiceAudioSchema, VoiceImproveSchema } from "../shared/voice";
+import type { VoiceSession } from "./voice/voice-session";
+import { PttEventSchema } from "../shared/voice-ptt";
+import type { PttController } from "./voice/ptt-controller";
 import {
   IpcChannels,
   LogEntrySchema,
@@ -48,10 +54,26 @@ import type { HelperSupervisor } from "./helper/helper-supervisor";
 import type { SelectionCoordinator } from "./selection/selection-coordinator";
 import type { DetectionController } from "./selection/detection-controller";
 import { PolicyEngine, normalizeProcess } from "./selection/policy-engine";
-import { hideMainWindow, quitApp } from "./app/lifecycle";
+import { hideMainWindow, quitApp, isAppQuitting } from "./app/lifecycle";
+import type { StartupStatus, UpdateState, UpdateAction } from "../shared/distribution";
 import { getLogsDirectory, logger } from "./utils/logging";
 
-const CURRENT_STAGE = 9;
+const CURRENT_STAGE = 11;
+
+/** Overlay has a distinct top-frame allowlist and never shares the manual-window authority. */
+export function setupVoiceOverlayIpc(window: BrowserWindow, url: string, controller: PttController): void {
+  for (const channel of [IpcChannels.PTT_STATE, IpcChannels.PTT_REPORT, IpcChannels.PTT_COPY, IpcChannels.PTT_CANCEL]) {
+    ipcMain.handle(channel, (event, payload: unknown) => {
+      if (isAppQuitting() || window.isDestroyed() || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== url)
+        throw new Error("Voice IPC rejected");
+      if (channel === IpcChannels.PTT_REPORT) return controller.report(PttEventSchema.parse(payload));
+      if (payload !== undefined) throw new Error("Voice IPC rejected");
+      if (channel === IpcChannels.PTT_STATE) return controller.state;
+      if (channel === IpcChannels.PTT_COPY) return controller.copy();
+      return controller.cancel(false);
+    });
+  }
+}
 
 let mainWindowRef: BrowserWindow | null = null;
 
@@ -87,6 +109,7 @@ function handle(channel: string, handler: Handler): void {
   ipcMain.removeHandler(channel);
   ipcMain.handle(channel, async (event, payload: unknown) => {
     assertTrustedSender(event);
+    if (isAppQuitting() && channel !== IpcChannels.APP_QUIT) throw new Error("Application is closing");
     try {
       return await handler(event, payload);
     } catch (error) {
@@ -97,6 +120,11 @@ function handle(channel: string, handler: Handler): void {
 }
 
 export interface IpcServices {
+  startupStatus: () => StartupStatus;
+  updateState: () => UpdateState;
+  updateAction: (action: UpdateAction) => Promise<UpdateState>;
+  voice: VoiceSession;
+  voiceShortcutStatus: () => string;
   helper: HelperSupervisor;
   selection: SelectionCoordinator;
   detection: DetectionController;
@@ -117,6 +145,42 @@ function assertDevelopment(): void {
 
 export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): void {
   mainWindowRef = window;
+  handle(IpcChannels.STARTUP_STATUS, (_e, payload) => {
+    z.undefined().parse(payload);
+    return services.startupStatus();
+  });
+  handle(IpcChannels.UPDATE_STATE, (_e, payload) => {
+    z.undefined().parse(payload);
+    return services.updateState();
+  });
+  handle(IpcChannels.UPDATE_ACTION, (_e, payload) => {
+    return services.updateAction(z.enum(["check", "download", "cancel", "install"]).parse(payload));
+  });
+  handle(IpcChannels.VOICE_ARM, () => {
+    if (!window.isFocused() || !window.isVisible()) throw new Error("Open voice typing before recording.");
+    return services.voice.arm();
+  });
+  handle(IpcChannels.VOICE_TRANSCRIBE, (_e, payload) => {
+    const parsed = VoiceAudioSchema.safeParse(payload);
+    if (!parsed.success) return { ok: false, error: "Invalid audio payload. Record again." };
+    if (!window.isFocused() || !window.isVisible()) {
+      parsed.data.audio.fill(0);
+      return { ok: false, error: "Focus voice typing before transcribing." };
+    }
+    return services.voice.transcribe(parsed.data);
+  });
+  handle(IpcChannels.VOICE_IMPROVE, (_e, payload) => {
+    const parsed = VoiceImproveSchema.safeParse(payload);
+    if (!parsed.success) return { ok: false, error: "Check the voice output instructions." };
+    if (!window.isFocused() || !window.isVisible()) return { ok: false, error: "Focus voice typing before improving." };
+    return services.voice.improve(parsed.data);
+  });
+  handle(IpcChannels.VOICE_CANCEL, () => services.voice.cancel());
+  handle(IpcChannels.VOICE_COPY, (_e, which) => {
+    if (which !== "original" && which !== "result") return false;
+    return services.voice.copy(which);
+  });
+  handle(IpcChannels.VOICE_SHORTCUT_STATUS, () => services.voiceShortcutStatus());
 
   // ---- AI (Stage 7): multi-provider -----------------------------------------
   // Keys travel renderer → main once; responses carry only the masked form. Never logged.
@@ -221,7 +285,30 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
   // ---- Settings -----------------------------------------------------------
   handle(IpcChannels.SETTINGS_GET, (): Settings => getSettings());
   handle(IpcChannels.SETTINGS_SET, (_event, update): Settings => updateSetting(update));
-  handle(IpcChannels.SETTINGS_RESET, (): Settings => resetSettings());
+  handle(IpcChannels.SETTINGS_SET_CAPTURE_SHORTCUT, async (_event, payload): Promise<OperationResult> => {
+    const validate = () => validateCaptureShortcut(payload, getSettings().voice.shortcut);
+    const shortcut = validate();
+    if (!shortcut.ok) return { ok: false, error: shortcut.message };
+    let validationError: string | undefined;
+    const error = await services.helper.changeCaptureShortcut(shortcut.accelerator, () => {
+      // Voice settings can change while the helper is checking Windows registration.
+      const latest = validate();
+      if (!latest.ok) {
+        validationError = latest.message;
+        throw new Error(latest.message);
+      }
+      updateInternal((draft) => {
+        draft.selection.captureShortcut = shortcut.accelerator;
+      }, "capture-shortcut");
+    });
+    return error ? { ok: false, error: validationError ?? error } : { ok: true };
+  });
+  handle(IpcChannels.SETTINGS_RESET, async (): Promise<Settings> => {
+    if (getSettings().selection.captureShortcut === DEFAULT_CAPTURE_SHORTCUT) return resetSettings();
+    const error = await services.helper.changeCaptureShortcut(DEFAULT_CAPTURE_SHORTCUT, resetSettings);
+    if (error) throw new Error(error);
+    return getSettings();
+  });
 
   subscribeToSettings((settings) => {
     if (mainWindowRef && !mainWindowRef.isDestroyed()) {

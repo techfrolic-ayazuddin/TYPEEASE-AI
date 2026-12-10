@@ -5,6 +5,18 @@
  * Every channel listed here has a handler in src/main/ipc.ts (or is a main -> renderer event).
  */
 export const IpcChannels = {
+  STARTUP_STATUS: "startup:status",
+  UPDATE_STATE: "update:state",
+  UPDATE_ACTION: "update:action",
+  UPDATE_CHANGED: "update:changed",
+  VOICE_ARM: "voice:arm",
+  VOICE_TRANSCRIBE: "voice:transcribe",
+  VOICE_IMPROVE: "voice:improve",
+  VOICE_CANCEL: "voice:cancel",
+  VOICE_COPY: "voice:copy",
+  VOICE_SHORTCUT_STATUS: "voice:shortcut-status",
+  VOICE_OPEN: "voice:open",
+  VOICE_SUSPEND: "voice:suspend",
   // Application
   APP_GET_INFO: "app:get-info",
   APP_GET_STATUS: "app:get-status",
@@ -44,6 +56,7 @@ export const IpcChannels = {
   // Settings
   SETTINGS_GET: "settings:get",
   SETTINGS_SET: "settings:set",
+  SETTINGS_SET_CAPTURE_SHORTCUT: "settings:set-capture-shortcut",
   SETTINGS_RESET: "settings:reset",
   /** main -> renderer event */
   SETTINGS_CHANGED: "settings:changed",
@@ -83,6 +96,10 @@ export const IpcChannels = {
   LOG_WRITE: "log:write",
 
   // Development only
+  PTT_STATE: "voice-ptt:state",
+  PTT_REPORT: "voice-ptt:report",
+  PTT_COPY: "voice-ptt:copy",
+  PTT_CANCEL: "voice-ptt:cancel",
   DEV_TOGGLE_DEVTOOLS: "dev:toggle-devtools",
 } as const;
 

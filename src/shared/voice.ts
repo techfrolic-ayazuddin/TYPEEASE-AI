@@ -1,0 +1,74 @@
+/** Voice contracts: bounded audio, independent preferences and review-only output. */
+import { z } from "zod";
+import { DEFAULT_VOICE_SHORTCUT } from "./voice-shortcut";
+import { VoiceSpokenSchema, VoiceOutputSchema } from "./voice-languages";
+
+export const MAX_VOICE_BYTES = 8 * 1024 * 1024;
+export const MAX_VOICE_MS = 120_000;
+export const VoiceModeSchema = z.enum([
+  "original",
+  "improve",
+  "professional",
+  "friendly",
+  "concise",
+  "custom",
+]);
+export const VoiceSettingsSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    holdMs: z.number().int().min(200).max(350).default(300),
+    showOverlay: z.boolean().default(true),
+    autoInsert: z.boolean().default(false),
+    feedbackSound: z.boolean().default(false),
+    instruction: z.string().trim().max(2000).default(""),
+    deviceId: z.string().max(512).default(""),
+    language: VoiceSpokenSchema.default("auto"),
+    output: VoiceOutputSchema.default("preserve"),
+    mode: VoiceModeSchema.default("original"),
+    provider: z.enum(["openai", "groq"]).default("openai"),
+    model: z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .regex(/^[a-zA-Z0-9._/-]+$/)
+      .default("gpt-4o-mini-transcribe"),
+    shortcut: z
+      .string()
+      .regex(/^$|^Control\+(?:Space|F(?:9|10|11))$|^Control\+Alt\+[A-Z]$/)
+      .default(DEFAULT_VOICE_SHORTCUT),
+  })
+  .strict();
+export type VoiceSettings = z.infer<typeof VoiceSettingsSchema>;
+export const VoiceAudioSchema = z
+  .object({
+    session: z.string().uuid(),
+    audio: z.instanceof(Uint8Array).refine((a) => a.byteLength >= 64 && a.byteLength <= MAX_VOICE_BYTES),
+    duration: z
+      .number()
+      .min(200)
+      .max(MAX_VOICE_MS + 1000),
+  })
+  .strict();
+export const VoiceImproveSchema = z
+  .object({
+    session: z.string().uuid(),
+    mode: VoiceModeSchema,
+    instruction: z.string().trim().max(2000),
+    output: VoiceOutputSchema,
+  })
+  .strict()
+  .refine((p) => p.mode !== "custom" || p.instruction.length > 0);
+export type VoiceAudio = z.infer<typeof VoiceAudioSchema>;
+export type VoiceImprove = z.infer<typeof VoiceImproveSchema>;
+export type VoiceResult = { ok: true; text: string; warning?: string } | { ok: false; error: string };
+export interface VoiceAPI {
+  arm(): Promise<{ session: string }>;
+  transcribe(payload: VoiceAudio): Promise<VoiceResult>;
+  improve(payload: VoiceImprove): Promise<VoiceResult>;
+  cancel(): Promise<void>;
+  copy(which: "original" | "result"): Promise<boolean>;
+  shortcutStatus(): Promise<string>;
+  onOpen(callback: () => void): () => void;
+  onSuspend(callback: () => void): () => void;
+}

@@ -1,3 +1,4 @@
+import { TRANSLITERATION, TransliterationDirectionSchema } from "../../shared/ai/transliteration";
 import { isContentAction, validContentSubtype } from "../../shared/ai/content-actions";
 import { MAX_CHARS } from "../../shared/popup/types";
 /**
@@ -124,11 +125,20 @@ export class AIService implements AIProvider {
       (!request.contentSubtype || !validContentSubtype(request.mode, request.contentSubtype))
     )
       throw new AIError("bad-request", "Invalid action subtype");
+    if (
+      request.mode === "transliterate" &&
+      (!TransliterationDirectionSchema.safeParse(request.transliterationDirection).success ||
+        request.variation !== null)
+    )
+      throw new AIError("bad-request", "Invalid transliteration direction or variation");
     const provider = this.options.provider();
     const activeId = this.options.activeProviderId?.() ?? provider.id;
     const now = this.options.now ?? Date.now;
     const started = now();
-    const target = resolveOutputLanguage(request.outputLanguage, request.inputLanguage);
+    const target =
+      request.mode === "transliterate" && request.transliterationDirection
+        ? TRANSLITERATION[request.transliterationDirection].language
+        : resolveOutputLanguage(request.outputLanguage, request.inputLanguage);
     const meta: LogMeta = {
       // The active provider (e.g. "openrouter") plus the adapter that serves it (e.g. "openai-compatible").
       // Safe diagnostics only: no key, no authorization header, no selected or generated text.
@@ -164,8 +174,10 @@ export class AIService implements AIProvider {
       outputLanguage: request.outputLanguage,
       text: request.text,
       contentSubtype: request.contentSubtype,
+      transliterationDirection: request.transliterationDirection,
       customInstruction: request.customInstruction,
       writingStyle: request.writingStyle,
+      voiceTransform: request.voiceTransform,
     });
     const hit = this.cache.get(key);
     if (hit) {
@@ -236,6 +248,10 @@ export class AIService implements AIProvider {
       if (!result) throw new AIError("bad-response", "No result");
 
       const guard = checkScript({
+        voiceOutput: !!request.voiceTransform,
+        transliterationDirection:
+          request.mode === "transliterate" ? request.transliterationDirection : undefined,
+        protectedTerms: request.writingStyle?.enabled ? request.writingStyle.dictionary : [],
         input: request.text,
         inputLanguage: request.inputLanguage,
         inputScript: request.inputScript,
@@ -299,6 +315,8 @@ export class AIService implements AIProvider {
     signal: AbortSignal,
   ): Promise<Alternative[]> {
     if (signal.aborted) throw new GenerationCancelledError();
+    if (request.mode === "transliterate")
+      throw new AIError("bad-request", "Transliteration does not support rewrite variations");
     const provider = this.options.provider();
     const activeId = this.options.activeProviderId?.() ?? provider.id;
     const now = this.options.now ?? Date.now;
@@ -365,6 +383,9 @@ export class AIService implements AIProvider {
 
       const guards = alternatives.map((alternative) =>
         checkScript({
+          transliterationDirection:
+            request.mode === "transliterate" ? request.transliterationDirection : undefined,
+          protectedTerms: request.writingStyle?.enabled ? request.writingStyle.dictionary : [],
           input: request.text,
           inputLanguage: request.inputLanguage,
           inputScript: request.inputScript,

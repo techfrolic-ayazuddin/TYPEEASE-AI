@@ -31,8 +31,10 @@ internal sealed class AgentHost : IDisposable
     private readonly CaptureWorker _worker;
     private readonly ClipboardVault _vault;
     private readonly TextReplacer _replacer;
+    private readonly Voice.VoiceHold _voice;
     private AutoDetectStatus _autoDetect = new(false, false, null);
     private Timer? _probeTimer;
+    private long _policyGeneration;
 
     public AgentHost(AgentOptions options, TextWriter stdout, TextWriter stderr)
     {
@@ -49,8 +51,11 @@ internal sealed class AgentHost : IDisposable
         _vault = new ClipboardVault(_window.Handle);
         var clipboardProvider = new ClipboardSelectionProvider(_vault);
         _reader = new SelectionReader(_uia, clipboardProvider, options.ParentProcessId ?? -1);
-        _replacer = new TextReplacer(_uia, clipboardProvider, _vault);
+        _replacer = new TextReplacer(_uia, clipboardProvider, _vault,
+            app => _reader.Rules.Resolve(app.ProcessName) is { Mode: not AppMode.Disabled, BlockedReason: null });
         _worker = new CaptureWorker();
+        _voice = new Voice.VoiceHold(_uia, _vault, () => _reader.Rules, options.ParentProcessId ?? -1,
+            value => _server.Notify("voice.phase", value), _window);
 
         _hotkey.Pressed += OnHotkey;
         _mouse.Gesture += OnGesture;
@@ -90,12 +95,24 @@ internal sealed class AgentHost : IDisposable
 
     private void RegisterMethods()
     {
+        _server.Register("voice.begin", (p, _) => _worker.RunCapture<object?>(() => _voice.Begin(p), () => throw new InvalidOperationException("Busy")));
+        _server.Register("voice.insert", (p, _) => _worker.RunCapture<object?>(() => _voice.Insert(p), () => throw new InvalidOperationException("Busy")));
+        _server.Register("voice.cancel", (p, _) => Task.FromResult<object?>(_voice.Cancel(p)));
         _server.Register(Methods.Ping, (_, _) => Task.FromResult<object?>(new PingResult(
             true, Version, Environment.ProcessId, _uptime.ElapsedMilliseconds, _hotkey.Status.Registered, _mouse.IsActive)));
+
+        _server.Register(Methods.CaptureHotkey, (parameters, _) =>
+        {
+            var (config, probe) = ParamsReader.ReadCaptureHotkey(parameters);
+            return Task.FromResult<object?>(_hotkey.Apply(config, probe));
+        });
 
         _server.Register(Methods.ConfigUpdate, (parameters, _) =>
         {
             var config = ParamsReader.ReadConfigUpdate(parameters);
+            // Invalidate work queued under the previous rules before installing new configuration.
+            Interlocked.Increment(ref _policyGeneration);
+            Interlocked.Exchange(ref _probeTimer, null)?.Dispose();
             if (config.Selection is { } selection)
             {
                 _reader.Strategy = selection.Strategy;
@@ -206,9 +223,12 @@ internal sealed class AgentHost : IDisposable
 
     private void OnHotkey()
     {
-        _ = _worker.RunCapture(() => _reader.Capture("hotkey"), () => SelectionReader.Busy("hotkey"))
+        var generation = Volatile.Read(ref _policyGeneration);
+        _ = _worker.RunCapture(() => generation == Volatile.Read(ref _policyGeneration)
+                ? _reader.Capture("hotkey") : SelectionReader.Busy("hotkey"), () => SelectionReader.Busy("hotkey"))
             .ContinueWith(task =>
             {
+                if (generation != Volatile.Read(ref _policyGeneration)) return;
                 var result = task.IsCompletedSuccessfully
                     ? task.Result
                     : SelectionReader.Busy("hotkey") with { Failure = SelectionFailure.Of(FailureCodes.InternalError) };
@@ -223,10 +243,13 @@ internal sealed class AgentHost : IDisposable
     /// </summary>
     private void OnGesture(SelectionGesture gesture)
     {
+        var generation = Volatile.Read(ref _policyGeneration);
         var delay = TimeSpan.FromMilliseconds(_reader.Detection.SettleDelayMs);
         var timer = new Timer(_ => _worker.QueueProbe(() =>
         {
+            if (generation != Volatile.Read(ref _policyGeneration)) return;
             var (available, record) = _reader.Probe(gesture);
+            if (generation != Volatile.Read(ref _policyGeneration)) return;
             if (record is not null)
             {
                 _server.Notify(Methods.SelectionProbe, record);
@@ -298,6 +321,7 @@ internal sealed class AgentHost : IDisposable
     public void Dispose()
     {
         _probeTimer?.Dispose();
+        _voice.Dispose();
         _mouse.Dispose();
         _hotkey.Dispose();
         _worker.Dispose();

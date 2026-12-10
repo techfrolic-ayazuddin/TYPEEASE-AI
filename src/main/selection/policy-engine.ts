@@ -26,12 +26,21 @@ export function normalizeProcess(process: string): string {
 }
 
 export class PolicyEngine {
-  constructor(private readonly overrides: () => Record<string, AppMode>) {}
+  constructor(
+    private readonly overrides: () => Record<string, AppMode>,
+    private readonly restriction: () => { restrictToSelected: boolean; selectedApps: string[] } = () => ({
+      restrictToSelected: false,
+      selectedApps: [],
+    }),
+  ) {}
 
   resolve(process: string): PolicyDecision {
     const name = normalizeProcess(process);
     const rule = DEFAULTS.get(name);
     if (rule?.locked) return { mode: rule.mode, source: "default", locked: true };
+    const restriction = this.restriction();
+    if (restriction.restrictToSelected && !restriction.selectedApps.includes(name))
+      return { mode: "disabled", source: "user", locked: false };
     const override = this.overrides()[name];
     if (override) return { mode: override, source: "user", locked: false };
     if (rule) return { mode: rule.mode, source: "default", locked: false };
@@ -58,7 +67,15 @@ export class PolicyEngine {
     for (const [process, mode] of Object.entries(this.overrides())) {
       if (!DEFAULTS.get(process)?.locked) rules.set(process, mode);
     }
-    return { defaultMode: UNKNOWN_APP_MODE, rules: [...rules].map(([process, mode]) => ({ process, mode })) };
+    const restriction = this.restriction();
+    if (restriction.restrictToSelected) {
+      for (const process of restriction.selectedApps) rules.set(process, this.resolve(process).mode);
+      for (const process of rules.keys()) rules.set(process, this.resolve(process).mode);
+    }
+    return {
+      defaultMode: restriction.restrictToSelected ? "disabled" : UNKNOWN_APP_MODE,
+      rules: [...rules].map(([process, mode]) => ({ process, mode })),
+    };
   }
 
   /** Rows for Settings → Apps: recently detected apps first, then the remaining rules A→Z. */

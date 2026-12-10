@@ -218,6 +218,21 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     freeNote: "Free developer tier gated by rate limits.",
     docsUrl: "https://console.groq.com/keys",
   },
+  xai: {
+    id: "xai",
+    name: "Grok (xAI)",
+    description: "Grok text models from xAI. Uses your xAI API account and credits.",
+    protocol: "openai-chat",
+    defaultBaseURL: "https://api.x.ai/v1",
+    authStyle: "bearer",
+    keyHint: "xai-…",
+    discovery: "openai-list",
+    curated: [{ id: "grok-4.7", name: "Grok 4.7", pricing: "unknown" }],
+    capabilities: CHAT_JSON_CAP,
+    fields: [],
+    hasFreeOption: false,
+    docsUrl: "https://docs.x.ai/",
+  },
   cerebras: {
     id: "cerebras",
     name: "Cerebras",
@@ -305,3 +320,9 @@ export function resolveBaseURL(def: ProviderDef, config: Record<string, string>)
   if (def.id === "openai") return null;
   return null;
 }
+
+/** Explicit file-transcription routes, independent of text-generation protocol and model selection. */
+export const TRANSCRIPTION_ROUTES = {
+  openai: "https://api.openai.com/v1/audio/transcriptions",
+  groq: "https://api.groq.com/openai/v1/audio/transcriptions",
+} as const;

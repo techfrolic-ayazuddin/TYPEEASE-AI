@@ -1,4 +1,7 @@
 import { Badge } from "../../../../../shared/ui/Badge";
+import { useEffect, useState } from "react";
+import type { UpdateAction, UpdateState } from "../../../../../shared/distribution";
+import { Button } from "../../../../../shared/ui/Button";
 import { BrandMark } from "../../../../../shared/ui/BrandMark";
 import { Card } from "../../../../../shared/ui/Card";
 import { Skeleton } from "../../../../../shared/ui/Skeleton";
@@ -15,6 +18,8 @@ const STAGE_NAMES: Record<number, string> = {
   7: "Multi-provider AI",
   8: "Variations & comparison",
   9: "History & analytics",
+  10: "Writing & voice",
+  11: "Windows distribution",
 };
 
 export function AboutSection() {
@@ -52,6 +57,7 @@ export function AboutSection() {
         </div>
       </Card>
 
+      <Updates />
       <SettingsGroup title="System information">
         <dl className="divide-y divide-line-subtle">
           {rows.map(([label, value]) => (
@@ -69,5 +75,46 @@ export function AboutSection() {
         © {new Date().getFullYear()} TypeEase AI. All rights reserved.
       </p>
     </div>
+  );
+}
+
+function Updates() {
+  const [state, setState] = useState<UpdateState | null>(null);
+  useEffect(() => {
+    let active = true;
+    let changed = false;
+    const unsubscribe = window.electronAPI.distribution.onUpdate((value) => { changed = true; setState(value); });
+    void window.electronAPI.distribution.updateState().then((value) => {
+      if (active && !changed) setState(value);
+    }).catch(() => {
+      if (active && !changed) setState({ phase: "disabled", message: "Update status is unavailable. Try reopening Settings." });
+    });
+    return () => { active = false; unsubscribe(); };
+  }, []);
+  const action = async (value: UpdateAction) => {
+    try { setState(await window.electronAPI.distribution.updateAction(value)); }
+    catch { setState({ phase: "error", message: "The update request failed. Try again." }); }
+  };
+  const busy = state?.phase === "checking" || state?.phase === "downloading";
+  return (
+    <SettingsGroup title="Updates">
+      <div className="space-y-4 px-5 py-4">
+        <p role="status" className="text-body text-fg-muted">{state?.message ?? "Loading update status…"}</p>
+        {state?.phase === "downloading" && (
+          <div className="space-y-1">
+            <progress aria-label="Update download" className="h-2 w-full accent-accent" max={100} value={state.percent ?? 0} />
+            <p className="text-small text-fg-muted">{Math.round(state.percent ?? 0)}%</p>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" disabled={!state || state.phase === "disabled" || busy || state.phase === "installing"} onClick={() => void action("check")}>
+            Check for updates
+          </Button>
+          {state?.phase === "available" && <Button onClick={() => void action("download")}>Download update</Button>}
+          {state?.phase === "downloaded" && <Button onClick={() => void action("install")}>Restart and install</Button>}
+          {busy && <Button variant="ghost" onClick={() => void action("cancel")}>Cancel</Button>}
+        </div>
+      </div>
+    </SettingsGroup>
   );
 }

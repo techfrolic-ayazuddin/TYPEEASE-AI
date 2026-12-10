@@ -42,7 +42,7 @@ export function applyInterfaceScale(window: BrowserWindow): void {
   window.webContents.setZoomFactor(getSettings().appearance.interfaceScale / 100);
 }
 
-export function createMainWindow(): BrowserWindow {
+export function createMainWindow(hidden = false): BrowserWindow {
   const { bounds, isMaximized } = getInitialWindowState();
 
   setTheme(getSettings().appearance.theme);
@@ -88,6 +88,7 @@ export function createMainWindow(): BrowserWindow {
   if (!app.isPackaged) attachDevDiagnostics(window);
 
   window.once("ready-to-show", () => {
+    if (hidden) { window.setSkipTaskbar(true); return; }
     if (isMaximized) window.maximize();
     window.show();
     logger.info("Main window shown");

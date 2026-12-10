@@ -20,8 +20,8 @@ export function helperExecutableCandidates(opts: {
   const candidates: string[] = [];
   if (!opts.isPackaged && opts.override) candidates.push(opts.override);
   if (opts.isPackaged) {
-    // electron-builder: resources/** is unpacked from the asar archive (see electron-builder.yml).
-    candidates.push(join(opts.resourcesPath, "app.asar.unpacked", "resources", "native", HELPER_EXE));
+    // Self-contained distribution extraResource, independent of the current directory and SDK.
+    candidates.push(join(opts.resourcesPath, "native", HELPER_EXE));
   } else {
     // `npm run native:build` publishes here; `dotnet build` output is the fallback.
     candidates.push(join(opts.appPath, "resources", "native", HELPER_EXE));

@@ -1,0 +1,615 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SettingsSchema, applySettingsUpdate } from "../../src/shared/settings/settings";
+import { PttController } from "../../src/main/voice/ptt-controller";
+import { VoiceSession } from "../../src/main/voice/voice-session";
+import { PttEventSchema } from "../../src/shared/voice-ptt";
+import type { VoiceDiagnosticTrace } from "../../src/main/voice/hold-diagnostics";
+import type { AIProvider, GenerateRequest } from "../../src/main/ai/types";
+import type { Transcriber } from "../../src/main/voice/transcription";
+
+function fixture(answer = "Improved words", beforeBegin?: () => Promise<unknown>, trace?: VoiceDiagnosticTrace) {
+  const prefs = SettingsSchema.parse({ voice: { enabled: true } });
+  const requests: GenerateRequest[] = [];
+  const ai: AIProvider = {
+    id: "test",
+    supportsVariations: true,
+    async *generate(request) {
+      requests.push(request);
+      yield { type: "done", text: answer };
+    },
+  };
+  const transcribe = vi.fn<Transcriber["transcribe"]>(async () => "Spoken words");
+  const native = {
+    beginVoice: vi.fn(async () => ({
+      ok: true,
+      reason: "",
+      insertable: true,
+      rect: { x: -1920, y: 0, width: 1200, height: 900 },
+    })),
+    cancelVoice: vi.fn(async () => undefined),
+    insertVoice: vi.fn(async () => ({ inserted: true, reason: "inserted" })),
+    copyText: vi.fn(async () => true),
+  };
+  const view = { send: vi.fn(), show: vi.fn(), hide: vi.fn() };
+  const voice = new VoiceSession(() => prefs, { transcribe }, ai, native.copyText);
+  const ptt = new PttController(
+    voice,
+    native,
+    () => prefs,
+    () => false,
+    view,
+    beforeBegin,
+    trace,
+  );
+  const start = async () => {
+    const pending = ptt.begin();
+    await vi.advanceTimersByTimeAsync(301);
+    await pending;
+  };
+  const listen = async () => {
+    await start();
+    await ptt.report({ type: "listening", session: ptt.state.session });
+  };
+  const release = () => ptt.nativeEvent({ session: ptt.state.session, phase: "released", reason: "" });
+  const audio = () => ({
+    type: "audio" as const,
+    session: ptt.state.session,
+    audio: new Uint8Array(128).fill(1),
+    duration: 1000,
+  });
+  return { prefs, requests, transcribe, native, view, voice, ptt, start, listen, release, audio };
+}
+beforeEach(() =>
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"],
+  }),
+);
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});
+describe("background voice lifecycle", () => {
+  it.each(["modifier-released", "primary-released"])("cancels %s during validation before threshold", async reason => {
+    const trace = vi.fn();
+    const f = fixture(undefined, undefined, trace);
+    f.native.beginVoice.mockResolvedValueOnce({
+      ok: false, reason, insertable: false, rect: { x: 0, y: 0, width: 1, height: 1 },
+    });
+    await f.ptt.begin(1);
+    expect(f.ptt.state.phase).toBe("cancelled");
+    expect(f.view.show).not.toHaveBeenCalled();
+    expect(trace.mock.calls.some(([step]) => step === "hold-threshold")).toBe(false);
+  });
+  it("keeps the native cancellation reason and timing on the original session", async () => {
+    const trace = vi.fn();
+    const f = fixture(undefined, undefined, trace);
+    await f.start();
+    const session = f.ptt.state.session;
+    f.ptt.nativeEvent({ session, phase: "cancelled", reason: "foreground-changed", nativeMs: 371 });
+    expect(trace).toHaveBeenCalledWith("native-cancelled", "foreground-changed", expect.objectContaining({ session, nativeMs: 371 }));
+    expect(trace).toHaveBeenCalledWith("failed", "foreground-changed", expect.objectContaining({ session }));
+    await f.ptt.report({ type: "listening", session });
+    expect(f.ptt.state.phase).toBe("error");
+  });
+  it("aborts before microphone setup when showing the overlay takes focus", async () => {
+    const trace = vi.fn();
+    const f = fixture(undefined, undefined, trace);
+    f.view.show.mockImplementationOnce(() => f.ptt.overlayFocused());
+    await f.start();
+    expect(f.ptt.state.phase).toBe("error");
+    expect(trace.mock.calls.some(([step]) => step === "microphone-request")).toBe(false);
+  });
+  it("records a bounded first-hold timeout and accepts a new hold without duplicating it", async () => {
+    const trace = vi.fn();
+    const f = fixture(undefined, undefined, trace);
+    f.native.beginVoice.mockRejectedValueOnce(Object.assign(new Error("private"), { name: "RpcTimeoutError" }));
+    await f.ptt.begin();
+    expect(trace).toHaveBeenCalledWith("failed", "target-timeout", expect.objectContaining({
+      attempt: 1, phase: "idle",
+    }));
+    const second = f.ptt.begin();
+    await f.ptt.begin();
+    await vi.advanceTimersByTimeAsync(301);
+    await second;
+    expect(f.native.beginVoice).toHaveBeenCalledTimes(2);
+    expect(f.ptt.state.phase).toBe("preparing");
+    expect(JSON.stringify(trace.mock.calls)).not.toContain("private");
+  });
+  it("isolates callback identities when a native veto cancels microphone preparation", async () => {
+    const trace = vi.fn();
+    const f = fixture(undefined, undefined, trace);
+    const first = f.ptt.begin(1);
+    await f.ptt.begin(2);
+    await vi.advanceTimersByTimeAsync(301);
+    await first;
+    const session = f.ptt.state.session;
+    f.ptt.nativeEvent({ session, phase: "cancelled", reason: "target-changed-or-timeout", diagnostic: "key-monitor-veto" });
+    await f.ptt.report({ session, type: "listening" });
+    expect(f.native.beginVoice).toHaveBeenCalledWith(session, f.prefs.voice.shortcut, expect.any(Boolean), true);
+    expect(trace).toHaveBeenCalledWith("controller-rejected", "active-session", { callback: 2 });
+    expect(trace).toHaveBeenCalledWith("microphone-request", undefined, expect.objectContaining({ callback: 1 }));
+    expect(trace).toHaveBeenCalledWith("native-cancelled", "key-monitor-veto", expect.objectContaining({
+      callback: 1, phase: "preparing",
+    }));
+    expect(trace.mock.calls.some(([step]) => step === "listening")).toBe(false);
+    expect(f.ptt.state.phase).toBe("error");
+    expect(f.ptt.permissionArmed()).toBe(false);
+  });
+  it("preserves the idle or finished view on startup and cancels an active hold on disconnect", async () => {
+    const f = fixture();
+    f.ptt.helperDisconnected();
+    expect(f.view.send).not.toHaveBeenCalled();
+    await f.start();
+    f.ptt.helperDisconnected();
+    expect(f.ptt.permissionArmed()).toBe(false);
+    expect(f.ptt.state.message).toContain("disconnected");
+    f.view.show.mockClear();
+    f.ptt.helperDisconnected();
+    expect(f.view.show).not.toHaveBeenCalled();
+  });
+  async function reviewFixture() {
+    const f = fixture();
+    f.prefs.voice.autoInsert = false;
+    await f.listen();
+    f.release();
+    await f.ptt.report(f.audio());
+    f.view.hide.mockClear();
+    return f;
+  }
+  it("waits for clipboard confirmation, ignores repeat Copy, then dismisses after 500 ms", async () => {
+    const f = await reviewFixture();
+    let resolve!: (ok: boolean) => void;
+    f.native.copyText.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((done) => {
+          resolve = done;
+        }),
+    );
+    const pending = f.ptt.copy();
+    expect(await f.ptt.copy()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.ptt.state.message).not.toBe("Copied");
+    expect(f.view.hide).not.toHaveBeenCalled();
+    resolve(true);
+    expect(await pending).toBe(true);
+    expect(f.ptt.state.message).toBe("Copied");
+    expect(await f.ptt.copy()).toBe(false);
+    expect(f.native.copyText).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(f.view.hide).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.view.hide).toHaveBeenCalledTimes(1);
+    expect(f.ptt.state.text).toBe("");
+  });
+  it.each([false, true])("keeps failed copy available for retry (throws: %s)", async (throws) => {
+    const f = await reviewFixture();
+    const text = f.ptt.state.text;
+    if (throws) f.native.copyText.mockRejectedValueOnce(new Error("synthetic failure"));
+    else f.native.copyText.mockResolvedValueOnce(false);
+    expect(await f.ptt.copy()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.view.hide).not.toHaveBeenCalled();
+    expect(f.ptt.state.text).toBe(text);
+    expect(f.ptt.state.message).toContain("Copy failed");
+    expect(await f.ptt.copy()).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(f.view.hide).toHaveBeenCalledTimes(1);
+  });
+  it("cancels an earlier dismissal when a new voice session starts", async () => {
+    const f = await reviewFixture();
+    await f.ptt.copy();
+    await f.start();
+    f.view.hide.mockClear();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(f.view.hide).not.toHaveBeenCalled();
+    expect(f.ptt.state.phase).toBe("preparing");
+  });
+  it.each(["close", "new-session"])("ignores copy completion after %s", async (action) => {
+    const f = await reviewFixture();
+    let resolve!: (ok: boolean) => void;
+    f.native.copyText.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((done) => {
+          resolve = done;
+        }),
+    );
+    const pending = f.ptt.copy();
+    if (action === "close") f.ptt.cancel(false);
+    else await f.start();
+    f.view.hide.mockClear();
+    f.view.send.mockClear();
+    resolve(true);
+    await pending;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(f.view.hide).not.toHaveBeenCalled();
+    expect(f.view.send).not.toHaveBeenCalled();
+  });
+  it("keeps a newer copy guarded when an older session's copy resolves", async () => {
+    const f = await reviewFixture();
+    let oldResolve!: (ok: boolean) => void, newResolve!: (ok: boolean) => void;
+    f.native.copyText.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((done) => {
+          oldResolve = done;
+        }),
+    );
+    const oldCopy = f.ptt.copy();
+    await f.listen();
+    f.release();
+    await f.ptt.report(f.audio());
+    f.native.copyText.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((done) => {
+          newResolve = done;
+        }),
+    );
+    const newCopy = f.ptt.copy();
+    oldResolve(true);
+    await oldCopy;
+    expect(await f.ptt.copy()).toBe(false);
+    expect(f.native.copyText).toHaveBeenCalledTimes(2);
+    newResolve(true);
+    await newCopy;
+    expect(f.ptt.state.message).toBe("Copied");
+  });
+  it("cancels a begin waiting for the current native policy acknowledgement", async () => {
+    let acknowledge!: () => void;
+    const pendingPolicy = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    const f = fixture("Improved words", () => pendingPolicy);
+    const begin = f.ptt.begin();
+    expect(f.native.beginVoice).not.toHaveBeenCalled();
+    f.ptt.cancel(false);
+    acknowledge();
+    await begin;
+    expect(f.native.beginVoice).not.toHaveBeenCalled();
+    expect(f.ptt.permissionArmed()).toBe(false);
+    expect(f.native.insertVoice).not.toHaveBeenCalled();
+  });
+  it("fails closed when policy delivery fails", async () => {
+    const f = fixture("Improved words", async () => {
+      throw new Error("disconnected");
+    });
+    await f.ptt.begin();
+    expect(f.native.beginVoice).not.toHaveBeenCalled();
+    expect(f.ptt.permissionArmed()).toBe(false);
+  });
+  it("converts Original using saved output before inserting", async () => {
+    const f = fixture("मैं कल कार्यालय आऊंगा।");
+    f.prefs.voice.mode = "original";
+    f.prefs.voice.output = "hi";
+    f.prefs.voice.autoInsert = true;
+    await f.listen();
+    f.release();
+    await f.ptt.report(f.audio());
+    expect(f.requests).toHaveLength(1);
+    expect(f.requests[0]).toMatchObject({ outputLanguage: "hi", voiceTransform: "original" });
+    expect(f.native.insertVoice).toHaveBeenCalledWith(expect.any(String), "मैं कल कार्यालय आऊंगा।");
+    expect(f.ptt.state.phase).toBe("completed");
+  });
+  it("keeps the original for Copy and never inserts an invalid output", async () => {
+    const f = fixture("میں کل دفتر آؤں گا۔");
+    f.prefs.voice.mode = "original";
+    f.prefs.voice.output = "hinglish";
+    f.prefs.voice.autoInsert = true;
+    await f.listen();
+    f.release();
+    await f.ptt.report(f.audio());
+    expect(f.ptt.state.phase).toBe("review");
+    expect(f.native.insertVoice).not.toHaveBeenCalled();
+    await f.ptt.copy();
+    expect(f.native.copyText).toHaveBeenCalledWith("Spoken words");
+  });
+  it("requires enablement and a shortcut", async () => {
+    const f = fixture();
+    f.prefs.voice.enabled = false;
+    await f.ptt.begin();
+    f.prefs.voice.enabled = true;
+    f.prefs.voice.shortcut = "";
+    await f.ptt.begin();
+    expect(f.native.beginVoice).not.toHaveBeenCalled();
+    expect(f.ptt.permissionArmed()).toBe(false);
+  });
+  it("waits for deliberate hold, ignores repeats and keeps media authority session-bound", async () => {
+    const f = fixture();
+    const first = f.ptt.begin();
+    await f.ptt.begin();
+    expect(f.native.beginVoice).toHaveBeenCalledTimes(1);
+    expect(f.ptt.permissionArmed()).toBe(false);
+    await vi.advanceTimersByTimeAsync(301);
+    await first;
+    expect(f.ptt.state.phase).toBe("preparing");
+    expect(f.ptt.permissionArmed()).toBe(true);
+    await f.ptt.report({ type: "listening", session: f.ptt.state.session });
+    expect(f.ptt.permissionArmed()).toBe(false);
+    expect(f.view.show).toHaveBeenCalledWith({ x: -1920, y: 0, width: 1200, height: 900 });
+  });
+  it("discards short taps without recording or upload", async () => {
+    const f = fixture();
+    const start = f.ptt.begin();
+    f.release();
+    await vi.advanceTimersByTimeAsync(301);
+    await start;
+    expect(f.ptt.state.phase).toBe("cancelled");
+    expect(f.ptt.permissionArmed()).toBe(false);
+    expect(f.transcribe).not.toHaveBeenCalled();
+  });
+  it.each([100, 450])("counts %i ms target validation toward the deliberate hold", async (validationMs) => {
+    const f = fixture();
+    const target = await f.native.beginVoice();
+    f.native.beginVoice.mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve(target), validationMs)),
+    );
+    const pending = f.ptt.begin();
+    const readyAt = Math.max(300, validationMs);
+    await vi.advanceTimersByTimeAsync(readyAt - 1);
+    expect(f.ptt.permissionArmed()).toBe(false);
+    expect(f.view.show).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(f.ptt.permissionArmed()).toBe(true);
+    expect(f.ptt.state.phase).toBe("preparing");
+  });
+  it("cannot rearm a session released while slow target validation is pending", async () => {
+    const f = fixture();
+    const target = await f.native.beginVoice();
+    f.native.beginVoice.mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve(target), 450)),
+    );
+    const pending = f.ptt.begin();
+    await vi.advanceTimersByTimeAsync(200);
+    f.release();
+    await vi.advanceTimersByTimeAsync(250);
+    await pending;
+    expect(f.ptt.permissionArmed()).toBe(false);
+    expect(f.ptt.state.phase).toBe("cancelled");
+    expect(f.transcribe).not.toHaveBeenCalled();
+  });
+  it("hides on release during preparation and ignores late microphone readiness", async () => {
+    const trace = vi.fn();
+    const f = fixture(undefined, undefined, trace);
+    await f.start();
+    const session = f.ptt.state.session;
+    expect(f.ptt.permissionArmed()).toBe(true);
+    f.view.hide.mockClear();
+    f.release();
+    await f.ptt.report({ type: "listening", session });
+    expect(f.ptt.state.phase).toBe("cancelled");
+    expect(f.ptt.permissionArmed()).toBe(false);
+    expect(f.view.hide).toHaveBeenCalledTimes(1);
+    expect(trace).toHaveBeenCalledWith(
+      "released-before-listening", undefined, expect.objectContaining({ phase: "preparing" }),
+    );
+    expect(f.transcribe).not.toHaveBeenCalled();
+  });
+  it("stops on release, uploads once, zeros audio and uses explicit Copy by default", async () => {
+    const f = fixture();
+    await f.listen();
+    f.release();
+    f.release();
+    expect(f.ptt.state.phase).toBe("stopping");
+    const audio = f.audio();
+    await f.ptt.report(audio);
+    await f.ptt.report(f.audio());
+    expect(f.transcribe).toHaveBeenCalledTimes(1);
+    expect(audio.audio.every((v) => v === 0)).toBe(true);
+    expect(f.ptt.state).toMatchObject({ phase: "review", text: "Spoken words" });
+    expect(f.native.insertVoice).not.toHaveBeenCalled();
+    expect(f.native.copyText).not.toHaveBeenCalled();
+    expect(await f.ptt.copy()).toBe(true);
+    expect(f.native.copyText).toHaveBeenCalledWith("Spoken words");
+  });
+  it.each(["idle", "preparing", "listening"])("rejects out-of-order audio during %s", async (phase) => {
+    const f = fixture();
+    if (phase !== "idle") await f.start();
+    if (phase === "listening") await f.ptt.report({ type: "listening", session: f.ptt.state.session });
+    const audio = f.audio();
+    await f.ptt.report(audio);
+    expect(f.transcribe).not.toHaveBeenCalled();
+    expect(audio.audio.every((v) => v === 0)).toBe(true);
+  });
+  it("cancels a stalled microphone preparation and releases authority", async () => {
+    const f = fixture();
+    await f.start();
+    await vi.advanceTimersByTimeAsync(12001);
+    expect(f.ptt.state.phase).toBe("error");
+    expect(f.ptt.permissionArmed()).toBe(false);
+    expect(f.native.cancelVoice).toHaveBeenCalled();
+  });
+  it("rejects stale native notifications and audio", async () => {
+    const f = fixture();
+    await f.listen();
+    const id = f.ptt.state.session;
+    f.ptt.cancel(false);
+    await f.listen();
+    f.ptt.nativeEvent({ session: id, phase: "cancelled", reason: "target" });
+    const audio = { ...f.audio(), session: id };
+    await f.ptt.report(audio);
+    expect(f.ptt.state.phase).toBe("listening");
+    expect(f.transcribe).not.toHaveBeenCalled();
+    expect(audio.audio.every((v) => v === 0)).toBe(true);
+  });
+  it("ignores late transcription after target change and cannot insert or copy", async () => {
+    const f = fixture();
+    f.prefs.voice.autoInsert = true;
+    let resolve!: (s: string) => void;
+    f.transcribe.mockImplementation(
+      () =>
+        new Promise((r) => {
+          resolve = r;
+        }),
+    );
+    await f.listen();
+    f.release();
+    const report = f.ptt.report(f.audio());
+    f.ptt.nativeEvent({ session: f.ptt.state.session, phase: "cancelled", reason: "target-changed" });
+    resolve("Late private text");
+    await report;
+    expect(f.ptt.state.text).toBe("");
+    expect(f.native.insertVoice).not.toHaveBeenCalled();
+    expect(await f.ptt.copy()).toBe(false);
+  });
+  it("preserves available original text when improvement is cancelled", async () => {
+    const f = fixture();
+    f.prefs.voice.mode = "professional";
+    let resolve!: () => void;
+    const wait = new Promise<void>((r) => {
+      resolve = r;
+    });
+    vi.spyOn(f.voice, "improve").mockImplementation(async () => {
+      await wait;
+      return { ok: true, text: "Late improvement" };
+    });
+    await f.listen();
+    f.release();
+    const report = f.ptt.report(f.audio());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.ptt.state.phase).toBe("improving");
+    f.ptt.nativeEvent({ session: f.ptt.state.session, phase: "cancelled", reason: "target-changed" });
+    resolve();
+    await report;
+    expect(f.ptt.state.text).toBe("Spoken words");
+    expect(f.native.copyText).not.toHaveBeenCalled();
+  });
+  it.each([false, true])("requires both opt-in and supported target (supported=%s)", async (supported) => {
+    const f = fixture();
+    f.prefs.voice.autoInsert = true;
+    f.native.beginVoice.mockResolvedValue({
+      ok: true,
+      reason: "",
+      insertable: supported,
+      rect: { x: 0, y: 0, width: 900, height: 700 },
+    });
+    await f.listen();
+    f.release();
+    await f.ptt.report(f.audio());
+    expect(f.native.beginVoice).toHaveBeenCalledWith(f.ptt.state.session, "Control+Space", true);
+    expect(f.native.insertVoice).toHaveBeenCalledTimes(supported ? 1 : 0);
+    expect(f.ptt.state.phase).toBe(supported ? "completed" : "review");
+    if (!supported)
+      expect(f.ptt.state.message).toBe(
+        "TypeEase could not verify the caret. Copy the transcript and paste it into your editor.",
+      );
+    if (supported) {
+      expect(f.ptt.state.message).toBe("Inserted");
+      f.view.hide.mockClear();
+      await vi.advanceTimersByTimeAsync(499);
+      expect(f.view.hide).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.view.hide).toHaveBeenCalledTimes(1);
+      expect(f.ptt.state.phase).toBe("cancelled");
+    }
+  });
+  it.each(["target-changed", "insertion-unverified-check-target", "clipboard-restore-failed"])(
+    "never reports insertion success for %s",
+    async (reason) => {
+      const f = fixture();
+      f.prefs.voice.autoInsert = true;
+      f.native.insertVoice.mockResolvedValue({ inserted: reason === "clipboard-restore-failed", reason });
+      await f.listen();
+      f.release();
+      await f.ptt.report(f.audio());
+      expect(f.ptt.state).toMatchObject({ phase: "review", text: "Spoken words" });
+      expect(f.native.copyText).not.toHaveBeenCalled();
+    },
+  );
+  it("routes custom instructions through the shared writing engine", async () => {
+    const f = fixture();
+    f.prefs.voice.mode = "custom";
+    f.prefs.voice.instruction = "Make concise";
+    f.prefs.voice.provider = "groq";
+    f.prefs.voice.model = "whisper-large-v3";
+    f.prefs.voice.language = "mixed";
+    await f.listen();
+    f.release();
+    await f.ptt.report(f.audio());
+    expect(f.transcribe.mock.calls[0]?.[1]).toMatchObject({
+      provider: "groq",
+      model: "whisper-large-v3",
+      language: "mixed",
+    });
+    expect(f.requests[0]).toMatchObject({ mode: "custom-instructions", customInstruction: "Make concise" });
+    expect(f.ptt.state.text).toBe("Improved words");
+  });
+  it("keeps original transcript if custom instructions are empty", async () => {
+    const f = fixture();
+    f.prefs.voice.mode = "custom";
+    await f.listen();
+    f.release();
+    await f.ptt.report(f.audio());
+    expect(f.requests).toHaveLength(0);
+    expect(f.ptt.state).toMatchObject({ phase: "review", text: "Spoken words" });
+  });
+  it.each(["permission", "device", "recording", "empty"] as const)(
+    "cleans up %s failures without upload",
+    async (reason) => {
+      const f = fixture();
+      await f.start();
+      await f.ptt.report({ type: "error", session: f.ptt.state.session, reason });
+      expect(f.ptt.state.phase).toBe("error");
+      expect(f.ptt.permissionArmed()).toBe(false);
+      expect(f.transcribe).not.toHaveBeenCalled();
+    },
+  );
+  it("surfaces transcription errors without leaking audio or claiming success", async () => {
+    const f = fixture();
+    f.transcribe.mockRejectedValue(new Error("Network unavailable"));
+    await f.listen();
+    f.release();
+    const audio = f.audio();
+    await f.ptt.report(audio);
+    expect(f.ptt.state.message).toBe("Network unavailable");
+    expect(audio.audio.every((v) => v === 0)).toBe(true);
+    expect(f.native.insertVoice).not.toHaveBeenCalled();
+  });
+  it("keeps capture visible with processing display disabled and shows final result", async () => {
+    const f = fixture();
+    f.prefs.voice.showOverlay = false;
+    f.prefs.voice.autoInsert = true;
+    await f.listen();
+    expect(f.view.show).toHaveBeenCalled();
+    f.release();
+    await f.ptt.report(f.audio());
+    expect(f.view.show).toHaveBeenCalledTimes(2);
+    expect(f.ptt.state.phase).toBe("completed");
+  });
+  it("times out an abandoned session and ignores late events", async () => {
+    const f = fixture();
+    await f.listen();
+    await vi.advanceTimersByTimeAsync(245001);
+    expect(f.ptt.state.phase).toBe("error");
+    f.release();
+    expect(f.ptt.state.phase).toBe("error");
+  });
+  it("preserves saved shortcuts and persists opt-in independently of writing providers", () => {
+    for (const shortcut of ["Control+Alt+V", "Control+Alt+Z", ""]) {
+      const prefs = SettingsSchema.parse({ voice: { shortcut } });
+      expect(prefs.voice.shortcut).toBe(shortcut);
+      expect(prefs.voice.autoInsert).toBe(false);
+      const next = applySettingsUpdate(prefs, {
+        path: "voice",
+        value: { ...prefs.voice, autoInsert: true, feedbackSound: true },
+      });
+      const reloaded = SettingsSchema.parse(JSON.parse(JSON.stringify(next)));
+      expect(reloaded.voice).toEqual(next.voice);
+      expect(reloaded.ai).toEqual(prefs.ai);
+    }
+  });
+  it("rejects renderer insertion text, URLs and invalid audio contracts", () => {
+    const f = fixture();
+    expect(PttEventSchema.safeParse({ ...f.audio(), text: "Injected" }).success).toBe(false);
+    expect(PttEventSchema.safeParse({ type: "begin", session: "fake" }).success).toBe(false);
+  });
+});
+
+it.each([200, 250, 300, 350])("honors configured deliberate hold %i ms", async (holdMs) => {
+  const f = fixture();
+  f.prefs.voice.holdMs = holdMs;
+  const pending = f.ptt.begin();
+  await vi.advanceTimersByTimeAsync(holdMs - 1);
+  expect(f.ptt.permissionArmed()).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await pending;
+  expect(f.ptt.permissionArmed()).toBe(true);
+});

@@ -28,22 +28,28 @@ function devContentSecurityPolicy(): Plugin {
 
 export default defineConfig({
   main: {
-    plugins: [{
-      name: "typeease:database-migrations",
-      generateBundle() {
-        const dir = resolve(__dirname, "src/main/storage/migrations");
-        for (const name of readdirSync(dir).filter(name => name.endsWith(".sql"))) {
-          this.emitFile({ type: "asset", fileName: "migrations/" + name, source: readFileSync(resolve(dir, name)) });
-        }
+    plugins: [
+      {
+        name: "typeease:database-migrations",
+        generateBundle() {
+          const dir = resolve(__dirname, "src/main/storage/migrations");
+          for (const name of readdirSync(dir).filter((name) => name.endsWith(".sql"))) {
+            this.emitFile({
+              type: "asset",
+              fileName: "migrations/" + name,
+              source: readFileSync(resolve(dir, name)),
+            });
+          }
+        },
       },
-    }],
+    ],
     resolve: {
       alias: { "@shared": resolve(__dirname, "src/shared") },
     },
     build: {
       rollupOptions: {
         // sql.js initializes its Emscripten module through CommonJS at runtime.
-        external: ["sql.js"],
+        external: ["sql.js", "electron-updater", "builder-util-runtime"],
         input: {
           index: resolve(__dirname, "src/main/index.ts"),
         },
@@ -60,6 +66,7 @@ export default defineConfig({
           main: resolve(__dirname, "src/preload/main.ts"),
           selectionButton: resolve(__dirname, "src/preload/selection-button.ts"),
           popup: resolve(__dirname, "src/preload/popup.ts"),
+          voice: resolve(__dirname, "src/preload/voice.ts"),
         },
       },
     },
@@ -80,6 +87,7 @@ export default defineConfig({
           main: resolve(__dirname, "src/renderer/main/index.html"),
           selectionButton: resolve(__dirname, "src/renderer/selection-button/index.html"),
           popup: resolve(__dirname, "src/renderer/popup/index.html"),
+          voice: resolve(__dirname, "src/renderer/voice/index.html"),
         },
       },
     },

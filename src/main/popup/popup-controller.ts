@@ -1,3 +1,4 @@
+import { TRANSLITERATION, TransliterationDirectionSchema } from "../../shared/ai/transliteration";
 import { isContentAction, validContentSubtype, contentLabel } from "../../shared/ai/content-actions";
 /**
  * TypeEase AI - Floating assistant controller (Stage 4; variations and session cache since Stage 8).
@@ -268,6 +269,19 @@ export class PopupController {
     )
       return;
     switch (action.type) {
+      case "transliterate":
+        if (!TransliterationDirectionSchema.safeParse(action.direction).success) return;
+        if (
+          action.sessionId !== this.state.sessionId ||
+          !this.session?.capture ||
+          this.session.applying ||
+          ["too-short", "too-long"].includes(this.state.phase)
+        )
+          return;
+        this.cancelGeneration();
+        this.resetAlternatives();
+        this.dispatch({ type: "transliterate", direction: action.direction });
+        return this.generate();
       case "content-action":
         if (
           action.sessionId !== this.state.sessionId ||
@@ -316,7 +330,7 @@ export class PopupController {
         });
         return this.generate();
       case "set-mode":
-        if (this.state.readOnly || isContentAction(action.mode)) return;
+        if (this.state.readOnly || action.mode === "transliterate" || isContentAction(action.mode)) return;
         if (action.mode === "custom-instructions")
           return this.handle({
             type: "edit-instructions",
@@ -335,24 +349,29 @@ export class PopupController {
         this.dispatch({ type: "set-mode", mode: action.mode, tone: action.tone });
         return this.regenerate();
       case "set-variation":
-        if (isContentAction(this.state.mode) || this.state.readOnly) return;
+        if (this.state.mode === "transliterate" || isContentAction(this.state.mode) || this.state.readOnly)
+          return;
         if (!this.state.variationsAvailable) return;
         if (action.variation === this.state.variation && this.state.selectedAlternative === null) return;
         this.dispatch({ type: "set-variation", variation: action.variation });
         return this.regenerate();
       case "set-output-language":
+        if (this.state.mode === "transliterate") return;
         if (action.language === this.state.outputLanguage) return;
         this.resetAlternatives(); // They were written in the previous language.
         this.dispatch({ type: "set-output-language", language: action.language });
         return this.regenerate();
       case "more-variations":
-        if (isContentAction(this.state.mode) || this.state.readOnly) return;
+        if (this.state.mode === "transliterate" || isContentAction(this.state.mode) || this.state.readOnly)
+          return;
         return this.moreVariations();
       case "select-alternative":
-        if (isContentAction(this.state.mode) || this.state.readOnly) return;
+        if (this.state.mode === "transliterate" || isContentAction(this.state.mode) || this.state.readOnly)
+          return;
         return this.selectAlternative(action.id);
       case "toggle-changes":
-        if (isContentAction(this.state.mode) || this.state.readOnly) return;
+        if (this.state.mode === "transliterate" || isContentAction(this.state.mode) || this.state.readOnly)
+          return;
         return this.dispatch({ type: "toggle-changes" });
       case "toggle-pin":
         return this.dispatch({ type: "toggle-pin" });
@@ -624,6 +643,8 @@ export class PopupController {
   private currentRequest(variation = this.state.variationsAvailable ? this.state.variation : null) {
     const style = this.env.writingStyle?.();
     return {
+      transliterationDirection:
+        this.state.mode === "transliterate" ? (this.state.transliterationDirection ?? undefined) : undefined,
       contentSubtype: isContentAction(this.state.mode) ? (this.state.contentSubtype ?? undefined) : undefined,
       customInstruction:
         this.state.mode === "custom-instructions" || this.state.customReply
@@ -656,6 +677,7 @@ export class PopupController {
             ? this.state.customInstruction
             : null,
           this.state.contentSubtype,
+          this.state.transliterationDirection,
           this.currentRequest().writingStyle ?? null,
           this.currentRequest().writingStyle ? this.state.mode : null,
         ]),
@@ -668,6 +690,7 @@ export class PopupController {
   }
 
   private styleKey(): string {
+    if (this.state.mode === "transliterate") return `transliterate:${this.state.transliterationDirection}`;
     if (isContentAction(this.state.mode)) return `content:${this.state.mode}:${this.state.contentSubtype}`;
     const variation = this.state.variationsAvailable ? this.state.variation : null;
     return variation
@@ -676,7 +699,10 @@ export class PopupController {
   }
 
   private generate(delayMs = 0): void {
-    if (this.state.phase === "choose-action" || (this.state.readOnly && !isContentAction(this.state.mode)))
+    if (
+      this.state.phase === "choose-action" ||
+      (this.state.readOnly && this.state.mode !== "transliterate" && !isContentAction(this.state.mode))
+    )
       return;
     if (this.state.customReply && !this.state.customInstruction.trim()) return;
     this.cancelGeneration();
@@ -876,11 +902,14 @@ export class PopupController {
     if (!original || !output) return;
     const capture = this.session?.capture;
     const storeText = !isContentAction(mode) && !this.state.readOnly;
-    const variationLabel = isContentAction(mode)
-      ? contentLabel(mode, this.state.contentSubtype)
-      : variation
-        ? variation.charAt(0).toUpperCase() + variation.slice(1)
-        : null;
+    const variationLabel =
+      mode === "transliterate" && this.state.transliterationDirection
+        ? TRANSLITERATION[this.state.transliterationDirection].label
+        : isContentAction(mode)
+          ? contentLabel(mode, this.state.contentSubtype)
+          : variation
+            ? variation.charAt(0).toUpperCase() + variation.slice(1)
+            : null;
     this.env.recordAction({
       action,
       storeText,

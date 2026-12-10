@@ -1,0 +1,82 @@
+/** Dedicated background voice contract. Audio can only complete a main-authorized held session. */
+import { z } from "zod";
+import { VoiceAudioSchema } from "./voice";
+export type PttPhase =
+  | "idle"
+  | "preparing"
+  | "listening"
+  | "stopping"
+  | "transcribing"
+  | "improving"
+  | "inserting"
+  | "review"
+  | "completed"
+  | "cancelled"
+  | "error";
+export interface PttState {
+  session: string;
+  phase: PttPhase;
+  message: string;
+  text: string;
+  deviceId: string;
+  theme: "dark" | "light";
+  reduceMotion: boolean;
+  feedbackSound: boolean;
+}
+export const PttEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("listening"), session: z.string().uuid() }).strict(),
+  z.object({ type: z.literal("audio"), ...VoiceAudioSchema.shape }).strict(),
+  z
+    .object({
+      type: z.literal("error"),
+      session: z.string().uuid(),
+      reason: z.enum(["permission", "device", "recording", "empty"]),
+    })
+    .strict(),
+]);
+export type PttEvent = z.infer<typeof PttEventSchema>;
+export interface PttAPI {
+  state(): Promise<PttState>;
+  report(event: PttEvent): Promise<void>;
+  cancel(): Promise<void>;
+  copy(): Promise<boolean>;
+  onState(cb: (state: PttState) => void): () => void;
+}
+export const NativeHoldDiagnosticSchema = z.enum([
+  "primary-released", "modifier-released", "primary-state-unconfirmed", "modifier-state-unconfirmed",
+  "injected-input", "extra-key-down", "foreground-changed",
+  "busy", "keys-not-held", "extra-modifier", "no-foreground", "app-policy",
+  "focus-monitor-init", "key-monitor-init", "target-check-failed", "monitor-ready",
+  "focus-monitor-veto", "key-monitor-veto", "key-released", "foreground-check-failed", "lifetime-expired",
+  "controller-cancel-requested", "editor-anchor-missing", "editor-anchor-outside-host",
+  "editor-anchor-process-mismatch", "editor-process-unverified", "native-focus-changed",
+  "editor-focus-recovered", "editor-focus-unverified", "editor-writeability-unverified",
+  "editor-recheck-failed", "editor-changed-during-setup",
+]);
+export const NativeVoiceEventSchema = z
+  .object({
+    session: z.string().uuid(),
+    phase: z.enum(["released", "cancelled"]),
+    nativeMs: z.number().int().nonnegative().optional(),
+    reason: z.string().max(80),
+    diagnostic: NativeHoldDiagnosticSchema.optional(),
+  })
+  .strict();
+export type NativeVoiceEvent = z.infer<typeof NativeVoiceEventSchema>;
+export const NativeVoiceBeginSchema = z
+  .object({
+    ok: z.boolean(),
+    operation: z.enum(["shortcut-check", "focus-monitor-init", "key-monitor-init", "editor-validation",
+      "adapter-setup", "editor-recheck", "editor-verified"]).optional(),
+    nativeMs: z.number().int().nonnegative().optional(),
+    reason: z.string().max(100),
+    diagnostic: NativeHoldDiagnosticSchema.optional(),
+    host: z.enum(["chatgpt-desktop", "chrome", "edge", "firefox", "brave", "teams", "word", "notepad", "other"]).optional(),
+    insertable: z.boolean(),
+    rect: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).strict(),
+  })
+  .strict();
+export type NativeVoiceBegin = z.infer<typeof NativeVoiceBeginSchema>;
+export const NativeVoiceInsertSchema = z
+  .object({ inserted: z.boolean(), reason: z.string().max(100) })
+  .strict();

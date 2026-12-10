@@ -1,0 +1,299 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using TypeEase.Agent.Apps;
+using TypeEase.Agent.Clipboard;
+using TypeEase.Agent.Ipc;
+using TypeEase.Agent.Selection;
+using TypeEase.Agent.Windowing;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+
+namespace TypeEase.Agent.Voice;
+
+/// <summary>Activated only by Electron's registered hotkey. Polls configured keys only while held.</summary>
+internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, Func<AppRuleSet> rules,
+    int parentPid, Action<object> notify, MessageWindow window) : IDisposable
+{
+    internal enum AdapterSetup { Reject, CopyOnly, WordEligibility, Insertion }
+
+    internal static AdapterSetup PlanAdapter(UiaReadResult read, bool wordCandidate, bool autoInsert)
+    {
+        if (!VoiceTarget.Safe(read))
+        {
+            if (!wordCandidate) return AdapterSetup.Reject;
+            return autoInsert ? AdapterSetup.Insertion : AdapterSetup.WordEligibility;
+        }
+        return autoInsert && !read.VoiceCopyOnly ? AdapterSetup.Insertion : AdapterSetup.CopyOnly;
+    }
+
+    private readonly object _gate = new();
+    private Session? _session;
+    private sealed class Session(string id, AppIdentity app, int[] keys, bool authorized, VoiceTarget? target, bool diagnostics)
+    {
+        public readonly string Id = id;
+        public readonly AppIdentity App = app;
+        public readonly int[] Keys = keys;
+        public readonly VoiceKeyState Input = new(keys);
+        public VoiceKeyWatch? KeyWatch;
+        public readonly bool Authorized = authorized;
+        public readonly bool Diagnostics = diagnostics;
+        public VoiceTarget? Target = target;
+        public VoiceEditorSession? Editor;
+        public string? RuntimeId;
+        public readonly Stopwatch Clock = Stopwatch.StartNew();
+        public bool Released;
+        public nint NativeFocus;
+        private string? _invalidation;
+        public string? Invalidation => Volatile.Read(ref _invalidation);
+        public bool Invalidated => Invalidation is not null;
+        public void Invalidate(string reason) => Interlocked.CompareExchange(ref _invalidation, reason, null);
+        public Timer? Timer;
+        public VoiceFocusWatch? FocusWatch;
+    }
+    internal static bool Held(bool ctrl, bool alt, bool letter) => ctrl && alt && letter;
+    private static bool Down(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
+    internal static int[] ShortcutKeys(string shortcut) => shortcut switch
+    {
+        "Control+Space" => [0x11, 0x20],
+        "Control+F9" => [0x11, 0x78], "Control+F10" => [0x11, 0x79],
+        "Control+F11" => [0x11, 0x7A],
+        _ when Regex.IsMatch(shortcut, "^Control\\+Alt\\+[A-Z]$") => [0x11, 0x12, shortcut[^1]],
+        _ => throw new ArgumentException("Unsupported shortcut")
+    };
+    private static bool Keys(int[] keys) => keys.All(Down);
+    private static bool ExtraModifier(int[] keys) => new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }.Any(key => !keys.Contains(key) && Down(key));
+    internal static bool Allowed(AppIdentity app, AppRuleSet rules, int parentPid) =>
+        app.ProcessId != parentPid && app.ProcessId != Environment.ProcessId && app.IsElevated == false &&
+        rules.Resolve(app.ProcessName) is { Mode: not AppMode.Disabled, BlockedReason: null };
+
+    public object Begin(JsonElement? parameters)
+    {
+        var diagnostics = parameters is { ValueKind: JsonValueKind.Object } value &&
+            value.TryGetProperty("diagnostics", out var flag) && flag.ValueKind == JsonValueKind.True;
+        var p = diagnostics ? Read(parameters, "session", "shortcut", "autoInsert", "diagnostics") :
+            Read(parameters, "session", "shortcut", "autoInsert");
+        string? host = null;
+        var clock = Stopwatch.StartNew();
+        var stage = "shortcut-check";
+        object Reject(string reason, string detail) =>
+            Rejected(reason, diagnostics ? detail : null, host, stage, clock.ElapsedMilliseconds);
+        var id = Id(p);
+        var shortcut = p.GetProperty("shortcut").GetString() ?? "";
+        var keys = ShortcutKeys(shortcut);
+        var authorized = p.GetProperty("autoInsert").GetBoolean();
+        lock (_gate)
+        {
+            if (_session is not null) return Reject("busy", "busy");
+            var app = AppIdentity.FromForegroundWindow();
+            if (diagnostics && app is not null) host = DiagnosticHost(app.ProcessName);
+            if (new VoiceKeyState(keys).Check(Down) is { } missing) return Reject(missing, missing);
+            if (ExtraModifier(keys)) return Reject("target-unavailable", "extra-modifier");
+            if (app is null) return Reject("target-unavailable", "no-foreground");
+            if (!Allowed(app, rules(), parentPid)) return Reject("target-unavailable", "app-policy");
+            // Install vetoes before the potentially slow UIA read. No gap during target validation.
+            var current = new Session(id, app, keys, authorized, null, diagnostics);
+            _session = current;
+            stage = "focus-monitor-init";
+            var readyDiagnostic = "monitor-ready";
+            try {
+                current.FocusWatch = new VoiceFocusWatch(window, app.Hwnd, () => current.Invalidate("foreground-changed"));
+                stage = "key-monitor-init";
+                current.KeyWatch = new VoiceKeyWatch(window, current.Input);
+                stage = "editor-validation";
+                bool StillHeld() => ReferenceEquals(Volatile.Read(ref _session), current) && !current.Invalidated &&
+                    !current.Input.Invalidated && !current.Input.Released && Keys(keys) && !ExtraModifier(keys) && Foreground(current);
+                var read = uia.Read(app, TimeSpan.FromMilliseconds(700), forVoice: true, holdStillActive: StillHeld);
+                var word = WordCandidate(app, read);
+                var earlyVeto = HoldVeto(current);
+                if (earlyVeto is not null) { End(); return Reject(earlyVeto, earlyVeto); }
+                readyDiagnostic = read.VoiceDiagnostic ?? "monitor-ready";
+                var setup = PlanAdapter(read, word, authorized);
+                if (setup == AdapterSetup.Reject) { End(); return Reject(ReadFailure(read), readyDiagnostic); }
+                stage = "adapter-setup";
+                current.NativeFocus = read.NativeFocus;
+                current.RuntimeId = read.RuntimeId;
+                if (setup == AdapterSetup.Insertion) current.Target = VoiceTarget.Capture(app, read);
+                if (setup == AdapterSetup.WordEligibility)
+                    current.Editor = new VoiceEditorSession(app, () => new WordVoiceEditor(app, read.RuntimeId!, metadataOnly: true), true);
+                else if (setup == AdapterSetup.Insertion && current.Target is null)
+                    current.Editor = new VoiceEditorSession(app, read.RuntimeId!, word);
+                if (!VoiceTarget.Safe(read) && current.Editor?.Writable != true)
+                {
+                    var reason = current.Editor?.Reason ?? "adapter-unavailable";
+                    End();
+                    return Reject(reason, readyDiagnostic);
+                }
+                // An adapter can take time to initialize. Bind Recording and Copy to the same
+                // verified editor, even when no exact insertion adapter is available.
+                var setupVeto = HoldVeto(current);
+                if (setupVeto is not null) { End(); return Reject(setupVeto, setupVeto); }
+                stage = "editor-recheck";
+                var verified = uia.Read(app, TimeSpan.FromMilliseconds(300), forVoice: true, holdStillActive: StillHeld);
+                setupVeto = HoldVeto(current);
+                if (setupVeto is not null) { End(); return Reject(setupVeto, setupVeto); }
+                if (!VoiceTarget.Safe(verified) && !(word && WordCandidate(app, verified) && current.Editor?.Writable == true))
+                { End(); return Reject(ReadFailure(verified), verified.VoiceDiagnostic ?? "editor-recheck-failed"); }
+                if (read.NativeFocus != verified.NativeFocus)
+                { End(); return Reject("native-focus-changed", "native-focus-changed"); }
+                if (read.RuntimeId != verified.RuntimeId || read.VoiceCopyOnly != verified.VoiceCopyOnly)
+                { End(); return Reject("editor-changed-during-setup", "editor-changed-during-setup"); }
+            }
+            catch
+            {
+                End();
+                var code = stage is "focus-monitor-init" or "key-monitor-init" ? stage : "target-check-failed";
+                return Reject("target-or-monitor-unavailable", code);
+            }
+            var veto = HoldVeto(current);
+            if (veto is not null) { End(); return Reject(veto, veto); }
+            current.Timer = new Timer(_ => Tick(current), null, 25, 25);
+            PInvoke.GetWindowRect((HWND)app.Hwnd, out var rect);
+            var insertable = authorized && (current.Target is not null || current.Editor?.Insertable == true);
+            var reasonCode = !authorized ? "auto-insert-disabled" : insertable ? "" : "caret-insertion-unverified";
+            var bounds = new { x = rect.left, y = rect.top, width = rect.right - rect.left, height = rect.bottom - rect.top };
+            return diagnostics
+                ? new { ok = true, reason = reasonCode, insertable, rect = bounds, diagnostic = readyDiagnostic, host, operation = "editor-verified", nativeMs = clock.ElapsedMilliseconds }
+                : new { ok = true, reason = reasonCode, insertable, rect = bounds };
+        }
+    }
+    internal static string DiagnosticHost(string processName) => processName.ToLowerInvariant() switch
+    {
+        "chatgpt.exe" => "chatgpt-desktop",
+        "chrome.exe" => "chrome",
+        "msedge.exe" => "edge",
+        "firefox.exe" => "firefox",
+        "brave.exe" => "brave",
+        "ms-teams.exe" or "teams.exe" => "teams",
+        "winword.exe" => "word",
+        "notepad.exe" => "notepad",
+        _ => "other",
+    };
+
+    private static object Rejected(string reason, string? diagnostic, string? host, string operation, long nativeMs)
+    {
+        var rect = new { x = 0, y = 0, width = 0, height = 0 };
+        if (diagnostic is null) return new { ok = false, reason, insertable = false, rect };
+        return host is null ? new { ok = false, reason, insertable = false, rect, diagnostic, operation, nativeMs } :
+            new { ok = false, reason, insertable = false, rect, diagnostic, host, operation, nativeMs };
+    }
+    private string? HoldVeto(Session s) =>
+        s.Invalidation ?? s.Input.Check(Down) ?? (ExtraModifier(s.Keys) ? "extra-modifier" : ForegroundVeto(s));
+    private string? ForegroundVeto(Session s)
+    {
+        if ((nint)PInvoke.GetForegroundWindow() != s.App.Hwnd) return "foreground-changed";
+        if (AppIdentity.GetWindowProcessId((HWND)s.App.Hwnd) != s.App.ProcessId) return "foreground-check-failed";
+        if (!Allowed(s.App, rules(), parentPid)) return "app-policy";
+        if (s.NativeFocus != 0)
+        {
+            var focus = VoiceTarget.Focus(s.App);
+            if (focus == 0) return "editor-focus-unverified";
+            if (focus != s.NativeFocus) return "native-focus-changed";
+        }
+        return null;
+    }
+    internal static bool WordCandidate(AppIdentity app, UiaReadResult read) =>
+        app.ProcessName.Equals("winword.exe", StringComparison.OrdinalIgnoreCase) &&
+        read.IsPassword == false && read.IsEnabled == true && read.IsKeyboardFocusable == true &&
+        read.RuntimeId is { Length: > 0 } && read.ControlType is "Pane" or "Document" &&
+        (read.Status == UiaStatus.NoTextPattern && read.IsEditable != false ||
+            read.Status == UiaStatus.ReadOnly && read.Detail == "Writable insertion range not proven");
+    internal static string ReadFailure(UiaReadResult read) => read.Status switch
+    {
+        UiaStatus.PasswordField => "password-field",
+        UiaStatus.PasswordStatusUnverified => "password-status-unverified",
+        UiaStatus.ReadOnly => read.Detail is null ? "read-only-field" : "editable-range-unverified",
+        UiaStatus.Timeout => "accessibility-timeout",
+        UiaStatus.FocusMismatch => "target-changed",
+        _ => "unsafe-or-unsupported-field"
+    };
+    private bool Foreground(Session s) => (nint)PInvoke.GetForegroundWindow() == s.App.Hwnd &&
+        AppIdentity.GetWindowProcessId((HWND)s.App.Hwnd) == s.App.ProcessId && Allowed(s.App, rules(), parentPid);
+    private void Tick(Session s)
+    {
+        lock (_gate)
+        {
+            if (_session != s) return;
+            var veto = s.Invalidation ?? s.Input.Veto ?? ForegroundVeto(s);
+            if (s.Clock.ElapsedMilliseconds > (s.Released ? 240_000 : 120_000)) veto ??= "lifetime-expired";
+            var release = s.Released ? null : s.Input.Check(Down);
+            if (release is not (null or "primary-released" or "modifier-released")) veto ??= release;
+            if (veto is not null)
+            {
+                End();
+                NotifyPhase(s, "cancelled", veto);
+                return;
+            }
+            if (release is not null)
+            {
+                s.Released = true;
+                s.KeyWatch?.Dispose();
+                s.Timer?.Change(100, 100); // From here, foreground/session lifetime only; no keyboard polling.
+                NotifyPhase(s, "released", release);
+            }
+        }
+    }
+    private void NotifyPhase(Session session, string phase, string reason)
+    {
+        if (session.Diagnostics)
+            notify(new { session = session.Id, phase, reason, diagnostic = reason, nativeMs = session.Clock.ElapsedMilliseconds });
+        else notify(new { session = session.Id, phase, reason });
+    }
+    public object Cancel(JsonElement? parameters)
+    {
+        var id = Id(Read(parameters, "session"));
+        var current = Volatile.Read(ref _session);
+        if (current?.Id == id)
+        {
+            current.Invalidate("controller-cancel-requested");
+        }
+        lock (_gate) { if (_session?.Id == id) End(); }
+        return new { ok = true };
+    }
+    public object Insert(JsonElement? parameters)
+    {
+        var p = Read(parameters, "session", "text");
+        var id = Id(p);
+        var text = p.GetProperty("text").GetString() ?? "";
+        if (text.Length is < 1 or > 12000 || text.Contains('\0')) throw new ArgumentException("Invalid text");
+        lock (_gate)
+        {
+            var s = _session;
+            if (s is null || s.Id != id || !s.Authorized || !s.Released || s.Target is null && s.Editor?.Insertable != true)
+                return new { inserted = false, reason = "copy-only" };
+            try
+            {
+                bool Live() => !s.Invalidated && !s.Input.Invalidated && _session == s && s.Clock.ElapsedMilliseconds < 240_000 && Foreground(s);
+                bool Valid()
+                {
+                    if (!Live() || Down(0x11) || Down(0x12) || s.Keys.Any(Down) || Down(0x10) || Down(0x5B) || Down(0x5C)) return false;
+                    var read = uia.Read(s.App, TimeSpan.FromMilliseconds(500), forVoice: true);
+                    var same = s.Target is not null ? s.Target.Matches(VoiceTarget.Capture(s.App, read)) :
+                        read.RuntimeId == s.RuntimeId && (VoiceTarget.Safe(read) || WordCandidate(s.App, read)) && s.Editor!.Matches();
+                    return same && Live();
+                }
+                uint stagedSequence = 0;
+                var result = VoicePaste.Execute(Valid, () => vault.Snapshot(), () => ClipboardVault.SequenceNumber,
+                    snapshot => stagedSequence = vault.WriteReplacementText(text, snapshot), (snapshot, sequence) => vault.Restore(snapshot, sequence),
+                    () => s.Target is not null
+                        ? Live() && VoiceTarget.Paste(s.Target.Control) &&
+                            s.Target.Applied(VoiceTarget.Capture(s.App, uia.Read(s.App, TimeSpan.FromMilliseconds(500), forVoice: true)), text)
+                        : s.Editor!.PasteAndVerify(text, Live, () => ClipboardVault.SequenceNumber == stagedSequence));
+                return new { inserted = result.Inserted, reason = result.Reason };
+            }
+            finally { End(); }
+        }
+    }
+    private void End() { _session?.Timer?.Dispose(); _session?.FocusWatch?.Dispose(); _session?.KeyWatch?.Dispose(); _session?.Editor?.Dispose(); _session = null; }
+    public void Dispose() { lock (_gate) End(); }
+    private static string Id(JsonElement p) => Guid.TryParse(p.GetProperty("session").GetString(), out var id)
+        ? id.ToString() : throw new ArgumentException("Invalid session");
+    private static JsonElement Read(JsonElement? p, params string[] fields)
+    {
+        if (p is not { ValueKind: JsonValueKind.Object } value || value.EnumerateObject().Count() != fields.Length ||
+            value.EnumerateObject().Any(x => !fields.Contains(x.Name))) throw new ArgumentException("Invalid voice parameters");
+        return value;
+    }
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+}

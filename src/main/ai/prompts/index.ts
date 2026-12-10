@@ -1,3 +1,5 @@
+import { TRANSLITERATION } from "../../../shared/ai/transliteration";
+import { transliterationInstruction, transliterationSystem } from "./transliteration";
 import { contentInstruction, contentSystem } from "./content-actions";
 /**
  * TypeEase AI - Builds the Responses API request content for a writing request (pure, unit tested).
@@ -28,6 +30,7 @@ import { VARIATION_PROMPTS } from "./variations";
 import { preferenceData, preferenceRules } from "./personalization";
 
 export const MODE_PROMPTS: Record<WritingMode, string> = {
+  transliterate: "Convert Hindi script without translating.",
   "smart-reply": "Draft a reply to the selected incoming message.",
   summarize: "Summarize the selection.",
   explain: "Explain the selection.",
@@ -59,8 +62,20 @@ export { VARIATION_PROMPTS };
 
 /** The style instruction: a selected variation replaces the writing mode's instruction (Stage 8). */
 export function styleInstruction(
-  request: Pick<GenerateRequest, "mode" | "variation" | "tone" | "contentSubtype">,
+  request: Pick<
+    GenerateRequest,
+    | "mode"
+    | "variation"
+    | "tone"
+    | "contentSubtype"
+    | "transliterationDirection"
+    | "strictLanguage"
+    | "voiceTransform"
+  >,
 ): string {
+  if (request.mode === "transliterate") return transliterationInstruction(request);
+  if (request.voiceTransform === "original")
+    return "Original voice transcript: convert only the language/script explicitly requested. Do not polish, summarize, expand, fix grammar or change tone. Preserve the speaker's wording as closely as conversion permits.";
   const content = contentInstruction(request);
   if (content) return content;
   if (request.variation) return VARIATION_PROMPTS[request.variation];
@@ -119,13 +134,40 @@ function languageAndTarget(request: GenerateRequest): {
   target: Language;
   translating: boolean;
 } {
+  if (request.voiceTransform && request.outputLanguage !== "same") {
+    return {
+      languageRules: `${request.transliterationDirection ? "Convert only the Hindi script in the selected direction. Preserve existing English words and the source meaning; do not translate or polish." : translatePrompt(request.outputLanguage, request.strictLanguage === true)}
+Voice output rules override custom instructions, saved style and detection guesses. Never add facts, promises, greetings or answers to the dictated text. Preserve names, dictionary terms, technical terms, URLs, email addresses, numbers and code exactly.
+${request.transliterationDirection ? "Use the selected script for Hindi. Protected source terms may retain their original script." : request.outputLanguage === "hinglish" ? "Write Hindi in Latin letters only, with natural English technical words. Translate English or Urdu meaning into Roman Hindi; do not preserve untranslated English sentences or Urdu/Devanagari prose. Protected source terms are the only script exceptions." : "Convert all ordinary prose into the selected language and script; do not leave untranslated sentences. Names and protected source terms may retain their original script."}
+${request.strictLanguage ? "The previous result failed validation. Recheck every sentence, script and protected source token before returning the corrected text." : ""}`,
+      target: request.outputLanguage,
+      translating: request.outputLanguage !== request.inputLanguage,
+    };
+  }
+  if (request.mode === "transliterate" && request.transliterationDirection) {
+    const direction = TRANSLITERATION[request.transliterationDirection];
+    return {
+      languageRules:
+        "The explicit transliteration direction overrides language detection and the output-language selector. Preserve English and other languages; never translate.",
+      target: direction.language,
+      translating: direction.targetScript === "devanagari",
+    };
+  }
   const translating = request.outputLanguage !== "same" && request.outputLanguage !== request.inputLanguage;
   const target: Language = request.outputLanguage === "same" ? request.inputLanguage : request.outputLanguage;
   const strict = request.strictLanguage === true;
   const languageRules = translating
     ? translatePrompt(target, strict)
     : preserveLanguagePrompt(request.inputLanguage, request.inputScript, request.languageConfident, strict);
-  return { languageRules, target, translating };
+  return {
+    languageRules:
+      languageRules +
+      (request.voiceTransform
+        ? "\nVoice output rules override custom instructions and saved style. Never invent facts, promises, greetings or answers. Preserve names, dictionary terms, technical terms, URLs, email addresses, numbers and code exactly."
+        : ""),
+    target,
+    translating,
+  };
 }
 
 function userInput(text: string): string {
@@ -140,7 +182,7 @@ function userInput(text: string): string {
 export function buildPrompt(request: GenerateRequest): BuiltPrompt {
   const { languageRules, target, translating } = languageAndTarget(request);
   const instructions = [
-    contentSystem(SYSTEM_PROMPT, request),
+    transliterationSystem(contentSystem(SYSTEM_PROMPT, request), request),
     styleInstruction(request),
     preferenceRules(request),
     languageRules,
@@ -161,7 +203,7 @@ export function buildMessages(request: GenerateRequest): {
 } {
   const { languageRules, target, translating } = languageAndTarget(request);
   const system = [
-    contentSystem(SYSTEM_PROMPT_TEXT, request),
+    transliterationSystem(contentSystem(SYSTEM_PROMPT_TEXT, request), request),
     styleInstruction(request),
     preferenceRules(request),
     languageRules,
@@ -219,7 +261,7 @@ export function buildAlternativesPrompt(
 ): BuiltAlternativesPrompt {
   const { languageRules, target, translating } = languageAndTarget(request);
   const system = [
-    contentSystem(systemPromptAlternatives(count), request),
+    transliterationSystem(contentSystem(systemPromptAlternatives(count), request), request),
     styleInstruction(request),
     preferenceRules(request),
     languageRules,

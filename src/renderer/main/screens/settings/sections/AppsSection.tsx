@@ -1,14 +1,18 @@
 /**
  * TypeEase AI - Settings → Apps (Stage 3): per-application detection rules.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Lock, Plus, RotateCcw, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, Lock, Plus, RotateCcw, Search } from "lucide-react";
 import { ALL_ACTIONS, DefaultWritingModeSchema } from "../../../../../shared/ai/types";
+import { ProcessNameSchema } from "../../../../../shared/settings/settings";
+import { selectedAppCandidate } from "../../../../../shared/selected-app-candidate";
+import { Toggle } from "../../../../../shared/ui/Toggle";
 import type { AppMode, AppRuleRow } from "../../../../../shared/types/helper";
 import { Badge } from "../../../../../shared/ui/Badge";
 import { Button } from "../../../../../shared/ui/Button";
 import { Card } from "../../../../../shared/ui/Card";
 import { Input } from "../../../../../shared/ui/Input";
+import { MenuPopover } from "../../../../../shared/ui/MenuPopover";
 import { SegmentedControl } from "../../../../../shared/ui/SegmentedControl";
 import { useToast } from "../../../../../shared/ui/Toast";
 import { cn } from "../../../../../shared/ui/cn";
@@ -22,7 +26,7 @@ const MODE_OPTIONS: Array<{ value: AppMode; label: string; hint: string }> = [
     label: "Auto + clipboard",
     hint: "UI Automation first, then the protected clipboard copy for apps that need it",
   },
-  { value: "hotkey-only", label: "Shortcut", hint: "No automatic button; use Ctrl+Alt+Space" },
+  { value: "hotkey-only", label: "Shortcut", hint: "Use the capture shortcut instead of the Improve button" },
   { value: "disabled", label: "Off", hint: "TypeEase AI does nothing in this app" },
 ];
 
@@ -32,6 +36,10 @@ export function AppsSection() {
   const [rows, setRows] = useState<AppRuleRow[] | null>(null);
   const [query, setQuery] = useState("");
   const [newApp, setNewApp] = useState("");
+  const [selectedApp, setSelectedApp] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [selectedQuery, setSelectedQuery] = useState("");
+  const [confirmReset, setConfirmReset] = useState(false);
   const preferences = useSettingsStore((s) => s.settings.apps);
   const [writingApp, setWritingApp] = useState("");
   const executable = writingApp.trim().toLowerCase();
@@ -41,7 +49,13 @@ export function AppsSection() {
 
   const reload = useCallback(() => void window.electronAPI.apps.getRules().then(setRows), []);
   // Reload whenever main-process settings change (rules, recently detected apps).
-  useEffect(reload, [reload, selection.appRules, selection.knownApps]);
+  useEffect(reload, [
+    reload,
+    selection.appRules,
+    selection.knownApps,
+    preferences.restrictToSelected,
+    preferences.selectedApps,
+  ]);
 
   const setMode = async (process: string, mode: AppMode | null) => {
     try {
@@ -76,6 +90,12 @@ export function AppsSection() {
   }, [rows, query]);
   const recent = filtered.filter((r) => r.lastSeen !== null);
   const others = filtered.filter((r) => r.lastSeen === null);
+  const candidate = selectedAppCandidate(
+    selectedApp,
+    preferences.selectedApps,
+    rows ?? [],
+    selection.appRules,
+  );
 
   return (
     <div className="space-y-7">
@@ -84,72 +104,153 @@ export function AppsSection() {
         description="Choose how TypeEase AI behaves in each application. Changes apply immediately."
       />
 
+      <SettingsGroup title="Selected applications">
+        <SettingRow
+          title="Restrict to selected apps"
+          description="When enabled, external selection capture and Push-to-Talk work only in this list. Existing safety blocks still apply. Manual Voice typing remains available."
+          control={
+            <Toggle
+              aria-label="Restrict to selected apps"
+              checked={preferences.restrictToSelected}
+              onCheckedChange={(value) => update({ path: "apps.restrictToSelected", value })}
+            />
+          }
+        />
+        <div className="space-y-3 p-5">
+          <div className="flex flex-wrap gap-2">
+            <AppPicker
+              label="Executable to allow"
+              rows={rows ?? []}
+              value={selectedApp}
+              onChange={setSelectedApp}
+              unavailable={(process) =>
+                selectedAppCandidate(process, preferences.selectedApps, rows ?? [], selection.appRules).reason
+              }
+            />
+            <Button
+              variant="secondary"
+              disabled={!rows || !candidate.allowed || adding}
+              onClick={async () => {
+                if (!candidate.allowed || adding) return;
+                setAdding(true);
+                try {
+                  if (
+                    await update({
+                      path: "apps.selectedApps",
+                      value: [...preferences.selectedApps, candidate.process],
+                    })
+                  ) {
+                    setSelectedApp("");
+                    setConfirmReset(false);
+                  } else toast({ variant: "danger", title: "Couldn't add the app. Please try again." });
+                } finally {
+                  setAdding(false);
+                }
+              }}
+            >
+              Add app
+            </Button>
+          </div>
+          {selectedApp && candidate.reason && (
+            <p role="status" className="text-sm text-fg-muted">
+              {candidate.reason}
+            </p>
+          )}
+          <Input
+            aria-label="Search selected applications"
+            placeholder="Search selected apps"
+            value={selectedQuery}
+            onChange={(event) => setSelectedQuery(event.target.value)}
+          />
+          {preferences.selectedApps.length === 0 && (
+            <p className="text-sm text-fg-muted">
+              No selected apps. With restriction enabled, all external capture and Push-to-Talk are blocked.
+            </p>
+          )}
+          {preferences.selectedApps
+            .filter((process) => process.includes(selectedQuery.trim().toLowerCase()))
+            .map((process) => (
+              <div key={process} className="flex items-center justify-between gap-3 text-sm">
+                <span className="break-all text-fg">{process}</span>
+                <Button
+                  variant="secondary"
+                  aria-label={`Remove ${process}`}
+                  onClick={() =>
+                    update({
+                      path: "apps.selectedApps",
+                      value: preferences.selectedApps.filter((name) => name !== process),
+                    })
+                  }
+                >
+                  Remove
+                </Button>
+              </div>
+            ))}
+          <Button
+            variant={confirmReset ? "danger" : "secondary"}
+            disabled={!preferences.selectedApps.length}
+            onClick={async () => {
+              if (!confirmReset) {
+                setConfirmReset(true);
+                return;
+              }
+              await update({ path: "apps.selectedApps", value: [] });
+              setConfirmReset(false);
+            }}
+          >
+            {confirmReset ? "Confirm clear selected apps" : "Clear selected apps"}
+          </Button>
+          {confirmReset && (
+            <Button variant="secondary" onClick={() => setConfirmReset(false)}>
+              Cancel
+            </Button>
+          )}
+        </div>
+      </SettingsGroup>
+
       <SettingsGroup title="Default writing mode">
         <SettingRow
           title="Global default"
           description="Used when an app has no writing preference."
           control={
-            <select
-              aria-label="Global default writing mode"
+            <WritingModeMenu
+              label="Global default writing mode"
               value={preferences.globalWritingMode}
-              onChange={(e) =>
-                void update({
+              onChange={(value) =>
+                update({
                   path: "apps.globalWritingMode",
-                  value: DefaultWritingModeSchema.parse(e.target.value),
+                  value: DefaultWritingModeSchema.parse(value),
                 })
               }
-            >
-              {ALL_ACTIONS.map(({ id, label }) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-            </select>
+            />
           }
         />
         <SettingRow
           title="Application override"
           description="Choose or enter the executable name."
           control={
-            <div className="flex flex-wrap gap-2">
-              <Input
-                list="writing-apps"
-                aria-label="Application executable for writing preference"
-                placeholder="notepad.exe"
+            <div className="flex flex-wrap justify-end gap-2">
+              <AppPicker
+                label="Application executable for writing preference"
+                rows={rows ?? []}
                 value={writingApp}
-                onChange={(e) => setWritingApp(e.target.value)}
+                onChange={setWritingApp}
               />
-              <datalist id="writing-apps">
-                {[
-                  ...new Set([
-                    ...(rows ?? []).map((r) => r.process),
-                    ...Object.keys(preferences.defaultWritingModes),
-                  ]),
-                ].map((p) => (
-                  <option key={p} value={p} />
-                ))}
-              </datalist>
-              <select
-                aria-label="Default writing mode for application"
+              <WritingModeMenu
+                label="Default writing mode for application"
+                allowGlobal
                 disabled={!/^[^\\/:*?"<>|]+\.exe$/i.test(executable)}
                 value={preferences.defaultWritingModes[executable] ?? ""}
-                onChange={(e) =>
-                  void update({
+                onChange={(value) =>
+                  update({
                     path: "apps.defaultWritingModes",
                     value: {
                       process: executable,
-                      mode: DefaultWritingModeSchema.parse(e.target.value) || null,
+                      mode: value === "" ? null : DefaultWritingModeSchema.parse(value),
                     },
                   })
                 }
-              >
-                <option value="">Use global default</option>
-                {ALL_ACTIONS.map(({ id, label }) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
           }
         />
@@ -206,6 +307,178 @@ export function AppsSection() {
         compatibility notes have been tested; others use the same rules but may not expose their selection.
       </p>
     </div>
+  );
+}
+
+function AppPicker({
+  label,
+  rows,
+  value,
+  onChange,
+  unavailable,
+}: {
+  label: string;
+  rows: AppRuleRow[];
+  value: string;
+  onChange: (value: string) => void;
+  unavailable?: (process: string) => string;
+}) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const close = useCallback(() => setOpen(false), []);
+  const query = search.trim().toLowerCase();
+  const matches = rows.filter((row) => `${row.name} ${row.process}`.toLowerCase().includes(query));
+  const manual = ProcessNameSchema.safeParse(search);
+  const choose = (process: string) => {
+    onChange(process);
+    close();
+    anchor.current?.focus();
+  };
+  const item = (process: string, name: string, blocked = "") => (
+    <button
+      key={process}
+      type="button"
+      role="menuitem"
+      tabIndex={-1}
+      disabled={!!blocked}
+      className="flex w-full flex-col rounded-md px-3 py-2 text-left text-body text-fg outline-none hover:bg-overlay-strong focus-visible:bg-accent-muted disabled:cursor-not-allowed disabled:opacity-50"
+      onClick={() => choose(process)}
+    >
+      <span>{name}</span>
+      <span className="break-all text-small text-fg-muted">{process}</span>
+      {blocked && <span className="text-small text-fg-muted">{blocked}</span>}
+    </button>
+  );
+  return (
+    <>
+      <Button
+        ref={anchor}
+        variant="secondary"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="min-w-44 max-w-full justify-between"
+        onClick={() => {
+          setSearch("");
+          setOpen(!open);
+        }}
+        onKeyDown={(event) => {
+          if (["ArrowDown", "ArrowUp"].includes(event.key)) {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
+      >
+        <span className="truncate">
+          {rows.find((row) => row.process === value)?.name || value || "Choose an app"}
+        </span>
+        <ChevronDown aria-hidden="true" />
+      </Button>
+      {open && (
+        <MenuPopover anchor={anchor} onClose={close} label={label}>
+          <div className="sticky top-0 bg-surface-3 p-2">
+            <Input
+              data-menu-search
+              aria-label={`Search ${label.toLowerCase()}`}
+              placeholder="Search names or executables"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+          {matches.map((row) =>
+            item(
+              row.process,
+              row.name,
+              unavailable?.(row.process) || (row.locked ? "Blocked for safety." : ""),
+            ),
+          )}
+          {manual.success &&
+            !rows.some((row) => row.process === manual.data) &&
+            item(manual.data, "Use this executable", unavailable?.(manual.data))}
+          {!matches.length && !manual.success && (
+            <p role="status" className="px-3 py-2 text-small text-fg-muted">
+              No matches. Enter an executable such as notepad.exe.
+            </p>
+          )}
+        </MenuPopover>
+      )}
+    </>
+  );
+}
+
+function WritingModeMenu({
+  label,
+  value,
+  onChange,
+  disabled = false,
+  allowGlobal = false,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => Promise<boolean>;
+  disabled?: boolean;
+  allowGlobal?: boolean;
+}) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const { toast } = useToast();
+  const options = [...(allowGlobal ? [{ id: "", label: "Use global default" }] : []), ...ALL_ACTIONS];
+  const choose = async (next: string) => {
+    close();
+    anchor.current?.focus();
+    if (next === value) return;
+    setSaving(true);
+    try {
+      if (!(await onChange(next))) throw new Error("Settings update failed");
+    } catch {
+      toast({ variant: "danger", title: "Couldn't save the writing mode", description: "Please try again." });
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <>
+      <Button
+        ref={anchor}
+        variant="secondary"
+        className="min-w-44 justify-between"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={disabled || saving}
+        onClick={() => setOpen((current) => !current)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
+      >
+        {options.find((option) => option.id === value)?.label ?? "Choose writing mode"}
+        <ChevronDown aria-hidden="true" className={cn(open && "rotate-180")} />
+      </Button>
+      {open && !disabled && (
+        <MenuPopover anchor={anchor} onClose={close} label={label}>
+          {options.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={value === option.id}
+              tabIndex={-1}
+              className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-body text-fg outline-none hover:bg-overlay-strong focus-visible:bg-accent-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+              onClick={() => void choose(option.id)}
+            >
+              {option.label}
+              {value === option.id && <Check aria-hidden="true" className="size-4 shrink-0 text-accent" />}
+            </button>
+          ))}
+        </MenuPopover>
+      )}
+    </>
   );
 }
 

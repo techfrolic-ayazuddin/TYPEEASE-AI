@@ -16,6 +16,7 @@ export interface TrayActions {
   pause: (action: PauseAction) => void;
   setEnabled: (enabled: boolean) => void;
   openSettings: () => void;
+  openVoice: () => void;
 }
 
 let tray: Tray | null = null;
@@ -68,6 +69,7 @@ export function buildTrayMenu(status: AppStatus, act: TrayActions): MenuItemCons
   const paused = status.status === "paused";
   return [
     { label: "Open TypeEase AI", click: () => showMainWindow() },
+    { label: "Voice typing", click: () => act.openVoice() },
     { label: statusLabel(status), enabled: false },
     { type: "separator" },
     { label: "Pause for 15 minutes", enabled, click: () => act.pause("15m") },

@@ -12,22 +12,24 @@ namespace TypeEase.Agent.Hooks;
 /// </summary>
 internal sealed class HotkeyService : IDisposable
 {
-    private const int HotkeyId = 0x7E01;
-    private const int ErrorHotkeyAlreadyRegistered = 1409;
-
     private readonly MessageWindow _window;
-    private bool _registered;
+    private readonly HotkeyRegistration _registration;
 
-    public HotkeyStatus Status { get; private set; } = new(false, "Ctrl+Alt+Space", false, null, null);
+    public HotkeyStatus Status => _registration.Status;
 
     public event Action? Pressed;
 
     public HotkeyService(MessageWindow window)
     {
         _window = window;
+        _registration = new HotkeyRegistration(
+            (id, definition) => PInvoke.RegisterHotKey(window.Handle, id,
+                definition.Modifiers | HOT_KEY_MODIFIERS.MOD_NOREPEAT, (uint)definition.Key)
+                ? 0 : Marshal.GetLastPInvokeError(),
+            id => PInvoke.UnregisterHotKey(window.Handle, id));
         _window.HotkeyPressed += id =>
         {
-            if (id == HotkeyId)
+            if (_registration.ActiveId == id)
             {
                 Pressed?.Invoke();
             }
@@ -35,49 +37,8 @@ internal sealed class HotkeyService : IDisposable
     }
 
     /// <summary>Apply a configuration. Thread-safe; marshals to the window thread.</summary>
-    public HotkeyStatus Apply(HotkeyConfig config) =>
-        _window.Invoke(() => ApplyOnWindowThread(config), TimeSpan.FromSeconds(2));
-
-    private HotkeyStatus ApplyOnWindowThread(HotkeyConfig config)
-    {
-        if (!config.Enabled)
-        {
-            Unregister();
-            return Status = new HotkeyStatus(false, config.Accelerator, false, null, null);
-        }
-
-        // Validate before touching the current registration, so a bad value never removes a working hotkey.
-        if (!HotkeyParser.TryParse(config.Accelerator, out var definition, out var parseError))
-        {
-            return new HotkeyStatus(true, config.Accelerator, false, "invalid-accelerator", parseError);
-        }
-
-        Unregister();
-
-        var ok = PInvoke.RegisterHotKey(
-            _window.Handle, HotkeyId, definition!.Modifiers | HOT_KEY_MODIFIERS.MOD_NOREPEAT, (uint)definition.Key);
-        if (!ok)
-        {
-            var code = Marshal.GetLastPInvokeError();
-            return Status = code == ErrorHotkeyAlreadyRegistered
-                ? new HotkeyStatus(true, definition.Display, false, "already-registered",
-                    $"{definition.Display} is already in use by another application.")
-                : new HotkeyStatus(true, definition.Display, false, "register-failed",
-                    $"RegisterHotKey failed with Windows error {code}.");
-        }
-
-        _registered = true;
-        return Status = new HotkeyStatus(true, definition.Display, true, null, null);
-    }
-
-    private void Unregister()
-    {
-        if (_registered)
-        {
-            PInvoke.UnregisterHotKey(_window.Handle, HotkeyId);
-            _registered = false;
-        }
-    }
+    public HotkeyStatus Apply(HotkeyConfig config, bool probe = false) =>
+        _window.Invoke(() => _registration.Apply(config, probe), TimeSpan.FromSeconds(2));
 
     public void Dispose()
     {
@@ -85,13 +46,13 @@ internal sealed class HotkeyService : IDisposable
         {
             if (_window.IsOwnerThread)
             {
-                Unregister();
+                _registration.Release();
             }
-            else if (_registered)
+            else
             {
                 _window.Invoke(() =>
                 {
-                    Unregister();
+                    _registration.Release();
                     return true;
                 }, TimeSpan.FromSeconds(1));
             }
@@ -100,5 +61,70 @@ internal sealed class HotkeyService : IDisposable
         {
             // Process exit releases the registration anyway.
         }
+    }
+}
+
+/// <summary>Registers a candidate before releasing the active binding. Called on the message-window thread.</summary>
+internal sealed class HotkeyRegistration(Func<int, HotkeyDefinition, int> register, Func<int, bool> unregister)
+{
+    private const int FirstId = 0x7E01;
+    private const int SecondId = 0x7E02;
+    private const int ProbeId = 0x7E03;
+    private const int ErrorHotkeyAlreadyRegistered = 1409;
+
+    public int? ActiveId { get; private set; }
+    public HotkeyStatus Status { get; private set; } = new(false, "Ctrl+Alt+Space", false, null, null);
+
+    public HotkeyStatus Apply(HotkeyConfig config, bool probe)
+    {
+        if (!config.Enabled && !probe)
+        {
+            if (!Release()) return Failure(config.Accelerator, "unregister-failed", "Windows could not release the capture shortcut.", probe);
+            return Status = new HotkeyStatus(false, config.Accelerator, false, null, null);
+        }
+
+        if (!HotkeyParser.TryParse(config.Accelerator, out var definition, out var parseError))
+            return Failure(config.Accelerator, "invalid-accelerator", parseError, probe);
+
+        if (ActiveId is not null && definition!.Display == Status.Accelerator)
+            return Status;
+
+        var candidateId = probe ? ProbeId : ActiveId == FirstId ? SecondId : FirstId;
+        var code = register(candidateId, definition!);
+        if (code != 0)
+        {
+            return code == ErrorHotkeyAlreadyRegistered
+                ? Failure(definition!.Display, "already-registered", $"{definition.Display} is already in use by Windows or another application.", probe)
+                : Failure(definition!.Display, "register-failed", $"Windows could not register {definition.Display} (error {code}). Choose another shortcut.", probe);
+        }
+
+        var accepted = new HotkeyStatus(true, definition!.Display, true, null, null);
+        if (probe)
+        {
+            return unregister(candidateId) ? accepted
+                : Failure(definition.Display, "unregister-failed", "Windows could not release the shortcut after checking it.", probe);
+        }
+        if (!Release())
+        {
+            unregister(candidateId);
+            return Failure(definition.Display, "unregister-failed", "Windows could not release the previous shortcut.", probe);
+        }
+
+        ActiveId = candidateId;
+        return Status = accepted;
+    }
+
+    public bool Release()
+    {
+        if (ActiveId is int id && !unregister(id)) return false;
+        ActiveId = null;
+        return true;
+    }
+
+    private HotkeyStatus Failure(string accelerator, string code, string? message, bool probe)
+    {
+        var failure = new HotkeyStatus(true, accelerator, false, code, message);
+        if (!probe && ActiveId is null) Status = failure;
+        return failure;
     }
 }

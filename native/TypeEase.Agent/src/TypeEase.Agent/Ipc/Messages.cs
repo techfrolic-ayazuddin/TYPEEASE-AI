@@ -68,6 +68,7 @@ internal static class Methods
     // Electron -> helper (requests)
     public const string Ping = "ping";
     public const string ConfigUpdate = "config.update";
+    public const string CaptureHotkey = "hotkey.configure";
     public const string SelectionCapture = "selection.capture";
     public const string Shutdown = "shutdown";
     public const string ClipboardCopy = "clipboard.copy";

@@ -1,8 +1,8 @@
 /**
  * TypeEase AI - OpenAICompatibleProvider: Chat Completions for OpenAI-compatible endpoints.
  *
- * Serves the 8 OpenAI-compatible providers of the registry (OpenRouter, Qwen, Z.ai, DeepSeek, Groq, Cerebras,
- * Mistral, Custom), each with its own base URL, key and model. Open models do not reliably honour strict JSON
+ * Serves the OpenAI-compatible providers of the registry (OpenRouter, Qwen, Z.ai, DeepSeek, Groq, Grok,
+ * Cerebras, Mistral, Custom), each with its own base URL, key and model. Open models do not reliably honour strict JSON
  * schemas, so this provider asks for PLAIN TEXT and streams it directly; the language badge comes from the
  * on-device detector (layer 1), and the script guard still validates the result. Tolerant cleanup unwraps a
  * stray code fence / JSON object the model may add. Provider SDKs stay inside src/main/ai.

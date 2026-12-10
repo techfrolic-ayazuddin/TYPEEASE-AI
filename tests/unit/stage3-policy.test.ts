@@ -143,6 +143,12 @@ describe("buildHelperConfig", () => {
     expect(build(off).autoDetect.enabled).toBe(false);
     expect(build(off).hotkey.enabled).toBe(false);
   });
+
+  it("uses the saved capture shortcut when the helper starts or reconnects", () => {
+    const customized = structuredClone(settings);
+    customized.selection.captureShortcut = "Ctrl+Alt+F10";
+    expect(build(customized).hotkey).toEqual({ enabled: true, accelerator: "Ctrl+Alt+F10" });
+  });
 });
 
 describe("SessionTracker", () => {

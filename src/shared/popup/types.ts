@@ -1,3 +1,4 @@
+import { TransliterationDirectionSchema, type TransliterationDirection } from "../ai/transliteration";
 import { ContentSubtypeSchema, validContentSubtype, type ContentSubtype } from "../ai/content-actions";
 /**
  * TypeEase AI - Floating assistant popup: state (main → popup) and actions (popup → main, Zod-validated).
@@ -33,6 +34,7 @@ export const AlternativeIdSchema = z.string().regex(/^variation-\d{1,2}$/);
 import { CustomInstructionSchema } from "../settings/writing-style";
 
 export interface PopupState {
+  transliterationDirection: TransliterationDirection | null;
   contentSubtype: ContentSubtype | null;
   customReply: boolean;
   readOnly: boolean;
@@ -99,6 +101,7 @@ export interface PopupState {
 }
 
 export const INITIAL_POPUP_STATE: PopupState = {
+  transliterationDirection: null,
   contentSubtype: null,
   customReply: false,
   readOnly: false,
@@ -146,6 +149,13 @@ export const INITIAL_POPUP_STATE: PopupState = {
 /** Everything the popup renderer may ask for. Strict: unknown fields are rejected. */
 export const PopupActionSchema = z
   .discriminatedUnion("type", [
+    z
+      .object({
+        type: z.literal("transliterate"),
+        sessionId: z.number().int().positive(),
+        direction: TransliterationDirectionSchema,
+      })
+      .strict(),
     z
       .object({
         type: z.literal("content-action"),

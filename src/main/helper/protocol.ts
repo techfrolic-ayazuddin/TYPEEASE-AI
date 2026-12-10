@@ -24,6 +24,7 @@ export const HelperMethods = {
   // Electron -> helper requests
   PING: "ping",
   CONFIG_UPDATE: "config.update",
+  CAPTURE_HOTKEY: "hotkey.configure",
   SELECTION_CAPTURE: "selection.capture",
   SHUTDOWN: "shutdown",
   CLIPBOARD_COPY: "clipboard.copy",
@@ -148,5 +149,3 @@ export interface HelperConfig {
   apps: { defaultMode: AppMode; rules: Array<{ process: string; mode: AppMode }> };
   detection: { minLength: number; maxLength: number; settleDelayMs: number; includePreview: boolean };
 }
-
-export const DEFAULT_HOTKEY = "Ctrl+Alt+Space";

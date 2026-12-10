@@ -2,6 +2,7 @@
  * TypeEase AI - Root component.
  */
 import { ToastProvider } from "../../shared/ui/Toast";
+import { VoiceTyping } from "./voice/VoiceTyping";
 import { useAppBootstrap } from "./hooks/useAppBootstrap";
 import { MainLayout } from "./layouts/MainLayout";
 import { DashboardScreen } from "./screens/dashboard/DashboardScreen";
@@ -35,6 +36,7 @@ function App() {
       <MainLayout>
         <ActiveScreen />
       </MainLayout>
+      <VoiceTyping />
     </ToastProvider>
   );
 }

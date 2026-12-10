@@ -9,6 +9,14 @@ internal static class ParamsReader
     private static readonly HashSet<string> TopLevelKeys = ["hotkey", "selection", "autoDetect", "apps", "detection"];
     public const int MaxAppRules = 200;
 
+    public static (HotkeyConfig Config, bool Probe) ReadCaptureHotkey(JsonElement? parameters)
+    {
+        var root = RequireObject(parameters, "params");
+        RejectUnknown(root, ["accelerator", "probe"], "params");
+        return (new HotkeyConfig(true, RequireString(root, "accelerator", "params", 64)),
+            RequireBool(root, "probe", "params"));
+    }
+
     public static ConfigUpdateParams ReadConfigUpdate(JsonElement? parameters)
     {
         var root = RequireObject(parameters, "params");

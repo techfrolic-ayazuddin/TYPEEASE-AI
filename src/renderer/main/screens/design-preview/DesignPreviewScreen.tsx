@@ -2,7 +2,8 @@
  * TypeEase AI - Design Preview (development builds only).
  * Living reference for the shared component library in src/shared/ui.
  */
-import { useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
+import { MenuPopover } from "../../../../shared/ui/MenuPopover";
 import { Bell, Plus, Search, Settings2, Sparkles, Trash2 } from "lucide-react";
 import { Badge } from "../../../../shared/ui/Badge";
 import { Button, IconButton } from "../../../../shared/ui/Button";
@@ -48,12 +49,46 @@ export function DesignPreviewScreen() {
   const [chips, setChips] = useState<string[]>(["Improve"]);
   const [segment, setSegment] = useState("week");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuAnchor = useRef<HTMLButtonElement>(null);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
 
   const toggleChip = (name: string) =>
     setChips((current) => (current.includes(name) ? current.filter((c) => c !== name) : [...current, name]));
 
   return (
     <div className="space-y-8">
+      <Showcase
+        title="Anchored menu"
+        description="Portaled, viewport-aware menu with independent scrolling and keyboard navigation."
+      >
+        <Button
+          ref={menuAnchor}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen(!menuOpen)}
+        >
+          Open menu
+        </Button>
+        {menuOpen && (
+          <MenuPopover anchor={menuAnchor} onClose={closeMenu} label="Preview choices">
+            {["Selected choice", "Another choice"].map((label, index) => (
+              <button
+                key={label}
+                role="menuitemradio"
+                aria-checked={index === 0}
+                className="block w-full rounded-md px-3 py-2 text-left focus-visible:ring-2 focus-visible:ring-accent"
+                onClick={() => {
+                  closeMenu();
+                  menuAnchor.current?.focus();
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </MenuPopover>
+        )}
+      </Showcase>
       <Textarea aria-label="Writing instructions preview" placeholder="Your writing instructions" rows={3} />
       <PageHeader
         eyebrow="Development only"

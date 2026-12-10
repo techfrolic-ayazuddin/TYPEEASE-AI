@@ -10,11 +10,13 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { app } from "electron";
-import type { z } from "zod";
+import { z } from "zod";
+import { NativeVoiceBeginSchema, NativeVoiceEventSchema, NativeVoiceInsertSchema, type NativeVoiceEvent } from "../../shared/voice-ptt";
 import {
   type AutoDetectStatus,
   type HelperStatus,
   type HotkeyStatus,
+  HotkeyStatusSchema,
   type SelectionAvailable,
   type SelectionDetected,
   SelectionDetectedSchema,
@@ -36,6 +38,7 @@ import {
 } from "./protocol";
 import { RpcClient } from "./rpc-client";
 import { helperExecutableCandidates, restartDelayMs } from "./helper-paths";
+import { PendingWrites } from "../app/pending-writes";
 
 export { HELPER_EXE, helperExecutableCandidates, restartDelayMs } from "./helper-paths";
 
@@ -47,6 +50,7 @@ const STABLE_AFTER_MS = 60_000;
 const MAX_RESTARTS_BEFORE_GIVING_UP = 8;
 
 export interface HelperSupervisorEvents {
+  "voice-phase": [NativeVoiceEvent];
   status: [HelperStatus];
   "selection-detected": [SelectionDetected];
   "selection-available": [SelectionAvailable];
@@ -65,7 +69,10 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
   private missedPings = 0;
   private consecutiveFailures = 0;
   private stopping = false;
+  private readonly writes = new PendingWrites();
+  get writing(): boolean { return this.writes.busy; }
   private config: HelperConfig;
+  private configQueue: Promise<void> = Promise.resolve();
   private current: HelperStatus;
 
   constructor(config: HelperConfig) {
@@ -151,6 +158,7 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
     this.stopping = true;
     this.clearRestart();
     this.clearTimers();
+    await this.writes.drain();
     const child = this.child;
     if (!child) {
       this.update({ state: "stopped", pid: null });
@@ -187,7 +195,59 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
   async configure(config: HelperConfig): Promise<void> {
     this.config = config;
     this.update({ strategy: config.selection.strategy });
-    if (this.current.state === "connected") await this.pushConfig();
+    if (this.current.state === "connected") await this.queueConfig(() => this.pushConfig());
+  }
+
+  async changeCaptureShortcut(accelerator: string, commit: () => void): Promise<string | null> {
+    return this.writes.track(this.queueConfig(async () => {
+      const rpc = this.rpc;
+      if (this.stopping || !rpc || this.current.state !== "connected") {
+        return "The TypeEase AI helper is unavailable. Try again when it is connected.";
+      }
+      const enabled = this.config.hotkey.enabled;
+      const probe = !enabled;
+      let status: HotkeyStatus;
+      try {
+        status = await rpc.request(HelperMethods.CAPTURE_HOTKEY, { accelerator, probe }, HotkeyStatusSchema, 4_000);
+      } catch (error) {
+        logger.warn("Capture shortcut check failed", { error: String(error) });
+        await this.restoreCaptureConfig(rpc);
+        return "The TypeEase AI helper could not check the shortcut. Try again.";
+      }
+      if (!status.registered || status.accelerator !== accelerator) {
+        return status.error ?? "Windows could not register this shortcut. Choose another combination.";
+      }
+
+      if (this.stopping || rpc !== this.rpc || enabled !== this.config.hotkey.enabled) {
+        await this.restoreCaptureConfig(rpc);
+        return "Capture availability changed while saving. Try again.";
+      }
+      try {
+        commit();
+      } catch (error) {
+        logger.warn("Capture shortcut could not be saved", { error: String(error) });
+        if (!probe) await this.restoreCaptureConfig(rpc);
+        return "The capture shortcut could not be saved. Try again.";
+      }
+      this.config = { ...this.config, hotkey: { ...this.config.hotkey, accelerator } };
+      if (!probe) this.update({ hotkey: status });
+      return null;
+    }));
+  }
+
+  private queueConfig<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.configQueue.then(operation);
+    this.configQueue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  private async restoreCaptureConfig(rpc: RpcClient): Promise<void> {
+    if (this.rpc !== rpc) return;
+    try {
+      await this.pushConfig();
+    } catch (error) {
+      logger.warn("Restoring the capture shortcut failed", { error: String(error) });
+    }
   }
 
   async capture(trigger: "button" | "debug"): Promise<SelectionDetected> {
@@ -197,22 +257,36 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
 
   /** Copy text the user explicitly asked to copy (popup Copy button). */
   async copyText(text: string): Promise<boolean> {
-    if (!this.rpc || this.current.state !== "connected") return false;
-    const result = await this.rpc.request(
+    if (this.stopping || !this.rpc || this.current.state !== "connected") return false;
+    const result = await this.writes.track(this.rpc.request(
       HelperMethods.CLIPBOARD_COPY,
       { text },
       ClipboardCopyResultSchema,
       4_000,
-    );
+    ));
     return result.copied;
   }
 
   /** Stage 6: replace the captured selection with the result. Main builds the request from the stored capture. */
+  async beginVoice(session: string, shortcut: string, autoInsert: boolean, diagnostics?: boolean) {
+    if (this.stopping || !this.rpc || this.current.state !== "connected") throw new Error("Native helper unavailable");
+    return this.rpc.request("voice.begin", {
+      session, shortcut, autoInsert, ...(diagnostics && { diagnostics: true }),
+    }, NativeVoiceBeginSchema, 3000);
+  }
+  async cancelVoice(session: string): Promise<void> {
+    if (this.rpc) await this.rpc.request("voice.cancel", { session }, z.object({ ok: z.boolean() }).strict(), 2000);
+  }
+  async insertVoice(session: string, text: string) {
+    if (this.stopping || !this.rpc || this.current.state !== "connected") return { inserted: false, reason: "helper-unavailable" };
+    return this.writes.track(this.rpc.request("voice.insert", { session, text }, NativeVoiceInsertSchema, 5000));
+  }
+
   async replaceText(request: TextReplaceRequest): Promise<TextReplaceResult> {
-    if (!this.rpc || this.current.state !== "connected") {
+    if (this.stopping || !this.rpc || this.current.state !== "connected") {
       return { outcome: "failed", reason: "helper-unavailable" };
     }
-    return this.rpc.request(HelperMethods.TEXT_REPLACE, request, TextReplaceResultSchema, 8_000);
+    return this.writes.track(this.rpc.request(HelperMethods.TEXT_REPLACE, request, TextReplaceResultSchema, 8_000));
   }
 
   // ---------------------------------------------------------------------------
@@ -235,6 +309,11 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
     };
 
     switch (method) {
+      case "voice.phase": {
+        const phase = parse(NativeVoiceEventSchema);
+        if (phase) this.emit("voice-phase", phase);
+        break;
+      }
       case HelperMethods.READY: {
         const ready = parse(NotificationSchemas[HelperMethods.READY]);
         if (ready) void this.onReady(ready);
@@ -285,7 +364,7 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
 
     this.update({ version: ready.version });
     try {
-      await this.pushConfig();
+      await this.queueConfig(() => this.pushConfig());
     } catch (error) {
       this.kill(`Configuring the helper failed: ${String(error)}`);
       return;

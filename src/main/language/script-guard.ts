@@ -12,10 +12,14 @@ import { LANGUAGE_SCRIPT, type Language, type Script } from "../../shared/ai/typ
 import { detectLanguage } from "./detector";
 import { countScripts, scriptShare } from "./scripts";
 import { latinWords, scoreHinglish } from "./hinglish-lexicon";
+import { TRANSLITERATION, type TransliterationDirection } from "../../shared/ai/transliteration";
 
-export type GuardFailure = "script-changed" | "language-changed" | "terms-translated";
+export type GuardFailure = "script-changed" | "language-changed" | "terms-translated" | "source-changed";
 
 export interface GuardInput {
+  voiceOutput?: boolean;
+  transliterationDirection?: TransliterationDirection;
+  protectedTerms?: string[];
   input: string;
   inputLanguage: Language;
   inputScript: Script;
@@ -75,6 +79,82 @@ export function checkScript(input: GuardInput): GuardResult {
     expectedScript,
     outputScript,
   });
+
+  // Voice insertion must never accept a known wrong script, even in a short answer.
+  // This is a conservative local check, not a semantic translation-quality proof.
+  if (input.voiceOutput) {
+    const expected = LANGUAGE_SCRIPT[input.target];
+    const terms = [...TECHNICAL_TERMS, ...(input.protectedTerms ?? [])].flatMap((term) => {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return input.input.match(new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "giu")) ?? [];
+    });
+    const tokens =
+      input.input.match(
+        /```[\s\S]*?```|`[^`]+`|https?:\/\/[^\s]+|[\w.+-]+@[\w.-]+\.[a-z]+|\{\{[^}]+\}\}|\d+(?:[.,:/-]\d+)*/gi,
+      ) ?? [];
+    if (tokens.some((token) => !input.output.includes(token))) return fail("source-changed", expected);
+    if (terms.some((term) => !input.output.includes(term))) return fail("terms-translated", expected);
+    if (!input.explicitTarget) return checkScript({ ...input, voiceOutput: false });
+    let prose = input.output;
+    for (const term of [...terms, ...tokens].sort((a, b) => b.length - a.length))
+      prose = prose.split(term).join("");
+    const remaining = countScripts(prose);
+    if (!remaining.total) return pass(expected);
+    const share = scriptShare(remaining, expected);
+    if (expected === "latin") {
+      if (share !== 1) return fail("script-changed", expected);
+    } else {
+      // Latin names/technical vocabulary may remain, but unrelated scripts may not.
+      if (share === 0 || remaining.total - remaining.latin - share * remaining.total > 0.01)
+        return fail("script-changed", expected);
+      if (share < 0.5 && latinWords(prose).length >= 4) return fail("language-changed", expected);
+    }
+    const words = latinWords(prose);
+    if (input.target === "hinglish" && words.length >= 4 && scoreHinglish(words).strong === 0)
+      return fail("language-changed", expected);
+    if (input.target === "en" && scoreHinglish(words).strong > 0) return fail("language-changed", expected);
+    if (LATIN_EUROPEAN.has(input.target)) {
+      for (const sentence of prose.split(/[.!?\n]+/)) {
+        const detected = detectLanguage(sentence);
+        if (
+          !detected.uncertain &&
+          detected.language !== input.target &&
+          (LATIN_EUROPEAN.has(detected.language) || detected.language === "hinglish")
+        )
+          return fail("language-changed", expected);
+      }
+    }
+    return pass(expected);
+  }
+
+  // Only an explicitly validated transliteration request authorizes this script change.
+  if (input.transliterationDirection) {
+    const direction = TRANSLITERATION[input.transliterationDirection];
+    const protectedTerms = [...TECHNICAL_TERMS, ...(input.protectedTerms ?? [])].flatMap((term) => {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return input.input.match(new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "giu")) ?? [];
+    });
+    const tokens = input.input.match(/https?:\/\/[^\s]+|[\w.+-]+@[\w.-]+\.[a-z]+|\d+(?:[.,:/-]\d+)*/gi) ?? [];
+    if (tokens.some((token) => !input.output.includes(token)))
+      return fail("source-changed", direction.targetScript);
+    if (protectedTerms.some((term) => input.input.includes(term) && !input.output.includes(term)))
+      return fail("terms-translated", direction.targetScript);
+    let source = input.input;
+    let output = input.output;
+    for (const term of [...protectedTerms, ...tokens].sort((a, b) => b.length - a.length)) {
+      source = source.split(term).join("");
+      output = output.split(term).join("");
+    }
+    if (direction.targetScript === "latin") {
+      if (/[\p{Script=Devanagari}\p{Script=Arabic}]/u.test(output)) return fail("script-changed", "latin");
+    } else if (
+      (/\p{Script=Devanagari}/u.test(source) || scoreHinglish(latinWords(source)).strong > 0) &&
+      !/\p{Script=Devanagari}/u.test(output)
+    ) {
+      return fail("script-changed", "devanagari");
+    }
+    return pass(direction.targetScript);
+  }
 
   // Too little text to judge.
   if (counts.total < 3) return pass(null);

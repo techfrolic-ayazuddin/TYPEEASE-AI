@@ -11,7 +11,7 @@ module.exports = {
     "prettier",
   ],
   plugins: ["@typescript-eslint", "react-hooks", "react-refresh"],
-  ignorePatterns: ["out", "release", "dist", "node_modules", "coverage", "scripts/*.mjs"],
+  ignorePatterns: ["out", "release", "dist", "node_modules", "coverage", "scripts/*.mjs", "docs/evidence/**"],
   rules: {
     "react-hooks/rules-of-hooks": "error",
     "react-hooks/exhaustive-deps": "warn",

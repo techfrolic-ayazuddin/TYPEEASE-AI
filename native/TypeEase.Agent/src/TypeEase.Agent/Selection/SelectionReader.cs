@@ -39,6 +39,12 @@ internal sealed class SelectionReader(UiaSelectionProvider uia, ClipboardSelecti
 
     public SelectionDetectedParams Capture(string trigger)
     {
+        var started = DateTimeOffset.UtcNow.ToString("O");
+        return CaptureCore(trigger) with { Timestamp = started };
+    }
+
+    private SelectionDetectedParams CaptureCore(string trigger)
+    {
         var sw = Stopwatch.StartNew();
         var id = Interlocked.Increment(ref _captureId);
 

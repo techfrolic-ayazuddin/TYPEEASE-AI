@@ -141,6 +141,112 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("Stage 10.5C transliteration sessions", () => {
+  function useTransliterationProvider() {
+    const requests: GenerateRequest[] = [];
+    const signals: AbortSignal[] = [];
+    controller = new PopupController(
+      view,
+      {
+        id: "fixture",
+        supportsVariations: true,
+        async *generate(r, signal) {
+          requests.push(r);
+          signals.push(signal);
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          yield {
+            type: "done",
+            text:
+              r.mode !== "transliterate"
+                ? "initial"
+                : r.transliterationDirection === "hi-latin-to-deva"
+                  ? "मुझे आज जाना है।"
+                  : "Mujhe aaj jana hai.",
+          };
+        },
+      },
+      env,
+    );
+    return { requests, signals };
+  }
+  it("keeps read-only captures idle until explicit conversion and rejects Apply", async () => {
+    const { requests } = useTransliterationProvider();
+    controller.open({ ...capture("Mujhe aaj jana hai."), isEditable: false }, null);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(requests).toHaveLength(0);
+    controller.handleAction({
+      type: "transliterate",
+      sessionId: view.last.sessionId,
+      direction: "hi-latin-to-deva",
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(requests[0]).toMatchObject({
+      text: "Mujhe aaj jana hai.",
+      mode: "transliterate",
+      transliterationDirection: "hi-latin-to-deva",
+      variation: null,
+    });
+    controller.handleAction({ type: "apply" });
+    expect(env.applied).toEqual([]);
+    controller.handleAction({ type: "copy" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(env.copied).toEqual(["मुझे आज जाना है।"]);
+  });
+  it("routes valid editable Apply through the existing replacement handler", async () => {
+    useTransliterationProvider();
+    controller.open(capture("Mujhe aaj jana hai."), null);
+    controller.handleAction({
+      type: "transliterate",
+      sessionId: view.last.sessionId,
+      direction: "hi-latin-to-deva",
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    controller.handleAction({ type: "apply" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(env.applied).toEqual([{ text: "Mujhe aaj jana hai.", replacement: "मुझे आज जाना है।" }]);
+  });
+  it("cancels stale directions, isolates session cache and refuses stale sessions and variations", async () => {
+    const { requests, signals } = useTransliterationProvider();
+    controller.open(capture("Mujhe aaj jana hai."), null);
+    const sessionId = view.last.sessionId;
+    controller.handleAction({
+      type: "transliterate",
+      sessionId: sessionId - 1,
+      direction: "hi-latin-to-deva",
+    });
+    expect(requests).toHaveLength(1);
+    controller.handleAction({ type: "transliterate", sessionId, direction: "hi-latin-to-deva" });
+    controller.handleAction({ type: "transliterate", sessionId, direction: "hi-deva-to-latin" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(true);
+    expect(view.last.output).toBe("Mujhe aaj jana hai.");
+    controller.handleAction({ type: "more-variations" });
+    expect(requests).toHaveLength(3);
+    controller.handleAction({ type: "transliterate", sessionId, direction: "hi-latin-to-deva" });
+    await vi.advanceTimersByTimeAsync(100);
+    controller.handleAction({ type: "transliterate", sessionId, direction: "hi-deva-to-latin" });
+    expect(view.last.output).toBe("Mujhe aaj jana hai.");
+    expect(requests).toHaveLength(4);
+  });
+  it("keeps an invalidated writable selection Copy-only after conversion", async () => {
+    useTransliterationProvider();
+    controller.open(capture("Mujhe aaj jana hai."), null);
+    await vi.advanceTimersByTimeAsync(100);
+    controller.handleAction({ type: "edit-instructions", sessionId: view.last.sessionId });
+    controller.handleAction({ type: "cancel-instructions", sessionId: view.last.sessionId });
+    controller.handleAction({
+      type: "transliterate",
+      sessionId: view.last.sessionId,
+      direction: "hi-latin-to-deva",
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    controller.handleAction({ type: "apply" });
+    expect(env.applied).toEqual([]);
+    expect(view.last.selectionValid).toBe(false);
+  });
+});
+
 describe("Stage 10.5A instruction sessions", () => {
   it("invalidates Apply before focusing, including Back, and permits explicit Copy", async () => {
     const focus = vi.fn((enabled: boolean) => {
@@ -848,25 +954,45 @@ it("keeps a manual tone on refresh and switches to the next app's default on a n
   expect(controller.current.mode).toBe("professional");
 });
 
-
 describe("Stage 10.5B content safety", () => {
-  const choices = Object.entries(CONTENT_ACTIONS).flatMap(([mode, values]) => values.map(([subtype]) => ({ mode: mode as ContentAction, subtype })));
-  it.each(choices)("keeps $mode / $subtype Copy-only even for writable sources", async ({ mode, subtype }) => {
-    const { c } = await openCounting();
-    const record = vi.fn(); env.recordAction = record;
-    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode, subtype });
-    if (subtype === "custom") c.handleAction({ type: "custom-instructions", sessionId: c.current.sessionId, instruction: "Ask for clarification.", language: "same" });
-    await vi.advanceTimersByTimeAsync(1500);
-    expect(c.current).toMatchObject({ phase: "result", mode, contentSubtype: subtype });
-    c.handleAction({ type: "apply" });
-    await vi.advanceTimersByTimeAsync(200);
-    expect(env.applied).toHaveLength(0);
-    expect(env.copied).toHaveLength(0);
-    c.handleAction({ type: "copy" });
-    await vi.advanceTimersByTimeAsync(10);
-    expect(env.copied).toHaveLength(1);
-    expect(record).toHaveBeenCalledWith(expect.objectContaining({ storeText: false, original: "", result: "", mode, action: "copied", variationLabel: expect.any(String) }));
-  });
+  const choices = Object.entries(CONTENT_ACTIONS).flatMap(([mode, values]) =>
+    values.map(([subtype]) => ({ mode: mode as ContentAction, subtype })),
+  );
+  it.each(choices)(
+    "keeps $mode / $subtype Copy-only even for writable sources",
+    async ({ mode, subtype }) => {
+      const { c } = await openCounting();
+      const record = vi.fn();
+      env.recordAction = record;
+      c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode, subtype });
+      if (subtype === "custom")
+        c.handleAction({
+          type: "custom-instructions",
+          sessionId: c.current.sessionId,
+          instruction: "Ask for clarification.",
+          language: "same",
+        });
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(c.current).toMatchObject({ phase: "result", mode, contentSubtype: subtype });
+      c.handleAction({ type: "apply" });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(env.applied).toHaveLength(0);
+      expect(env.copied).toHaveLength(0);
+      c.handleAction({ type: "copy" });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(env.copied).toHaveLength(1);
+      expect(record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          storeText: false,
+          original: "",
+          result: "",
+          mode,
+          action: "copied",
+          variationLabel: expect.any(String),
+        }),
+      );
+    },
+  );
   it("requires an explicit action for read-only captures and blocks ordinary actions", async () => {
     const provider = new CountingProvider();
     const c = new PopupController(view, provider, env);
@@ -878,7 +1004,12 @@ describe("Stage 10.5B content safety", () => {
     c.handleAction({ type: "edit-instructions", sessionId: c.current.sessionId });
     await vi.advanceTimersByTimeAsync(2000);
     expect(provider.calls).toHaveLength(0);
-    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "summarize", subtype: "key-points" });
+    c.handleAction({
+      type: "content-action",
+      sessionId: c.current.sessionId,
+      mode: "summarize",
+      subtype: "key-points",
+    });
     await vi.advanceTimersByTimeAsync(1500);
     expect(provider.calls).toHaveLength(1);
     c.handleAction({ type: "apply" });
@@ -886,33 +1017,61 @@ describe("Stage 10.5B content safety", () => {
   });
   it("rejects stale sessions, mismatched subtypes and mode bypasses", async () => {
     const { c, provider } = await openCounting();
-    c.handleAction({ type: "content-action", sessionId: c.current.sessionId + 1, mode: "explain", subtype: "simple" });
-    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "explain", subtype: "polite" });
+    c.handleAction({
+      type: "content-action",
+      sessionId: c.current.sessionId + 1,
+      mode: "explain",
+      subtype: "simple",
+    });
+    c.handleAction({
+      type: "content-action",
+      sessionId: c.current.sessionId,
+      mode: "explain",
+      subtype: "polite",
+    });
     c.handleAction({ type: "set-mode", mode: "smart-reply" });
     await vi.advanceTimersByTimeAsync(1500);
     expect(provider.calls).toHaveLength(1);
   });
   it("isolates subtype caches and ignores rewrite variations for content actions", async () => {
     const { c, provider } = await openCounting();
-    const choose = (subtype: "short" | "detailed") => c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "summarize", subtype });
-    choose("short"); await vi.advanceTimersByTimeAsync(1500);
-    choose("detailed"); await vi.advanceTimersByTimeAsync(1500);
-    choose("short"); await vi.advanceTimersByTimeAsync(1500);
+    const choose = (subtype: "short" | "detailed") =>
+      c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "summarize", subtype });
+    choose("short");
+    await vi.advanceTimersByTimeAsync(1500);
+    choose("detailed");
+    await vi.advanceTimersByTimeAsync(1500);
+    choose("short");
+    await vi.advanceTimersByTimeAsync(1500);
     expect(provider.calls).toHaveLength(3);
     c.handleAction({ type: "set-variation", variation: "friendly" });
     c.handleAction({ type: "more-variations" });
     c.handleAction({ type: "select-alternative", id: "variation-1" });
     await vi.advanceTimersByTimeAsync(1500);
-    expect(provider.calls).toHaveLength(3); expect(provider.alternativeCalls).toHaveLength(0);
+    expect(provider.calls).toHaveLength(3);
+    expect(provider.alternativeCalls).toHaveLength(0);
     route = { ...route, modelId: "other-model" };
-    choose("short"); await vi.advanceTimersByTimeAsync(1500);
+    choose("short");
+    await vi.advanceTimersByTimeAsync(1500);
     expect(provider.calls).toHaveLength(4);
   });
   it("cancels stale content streams when another action or capture arrives", async () => {
-    const { c, provider } = await openCounting(new CountingProvider(new MockAIProvider({ firstToken: [400, 400], perChunk: [10, 10] })));
-    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "explain", subtype: "simple" });
+    const { c, provider } = await openCounting(
+      new CountingProvider(new MockAIProvider({ firstToken: [400, 400], perChunk: [10, 10] })),
+    );
+    c.handleAction({
+      type: "content-action",
+      sessionId: c.current.sessionId,
+      mode: "explain",
+      subtype: "simple",
+    });
     await vi.advanceTimersByTimeAsync(50);
-    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "smart-reply", subtype: "polite" });
+    c.handleAction({
+      type: "content-action",
+      sessionId: c.current.sessionId,
+      mode: "smart-reply",
+      subtype: "polite",
+    });
     await vi.advanceTimersByTimeAsync(1500);
     expect(c.current).toMatchObject({ mode: "smart-reply", contentSubtype: "polite", phase: "result" });
     c.open({ ...capture("New readonly source for a separate capture."), isEditable: false }, null);
@@ -922,21 +1081,37 @@ describe("Stage 10.5B content safety", () => {
   });
   it("invalidates before Custom Reply focus and keeps Back safe without generating", async () => {
     const { c, provider } = await openCounting();
-    const focus = vi.fn((enabled: boolean) => { if (enabled) expect(c.current.selectionValid).toBe(false); });
+    const focus = vi.fn((enabled: boolean) => {
+      if (enabled) expect(c.current.selectionValid).toBe(false);
+    });
     Object.assign(view, { setInstructionFocus: focus });
-    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "smart-reply", subtype: "custom" });
-    expect(c.current.editingInstructions).toBe(true); expect(focus).toHaveBeenLastCalledWith(true);
+    c.handleAction({
+      type: "content-action",
+      sessionId: c.current.sessionId,
+      mode: "smart-reply",
+      subtype: "custom",
+    });
+    expect(c.current.editingInstructions).toBe(true);
+    expect(focus).toHaveBeenLastCalledWith(true);
     c.handleAction({ type: "cancel-instructions", sessionId: c.current.sessionId });
     c.handleAction({ type: "retry" });
     await vi.advanceTimersByTimeAsync(1500);
     expect(c.current).toMatchObject({ phase: "choose-action", selectionValid: false });
-    expect(provider.calls).toHaveLength(1); expect(focus).toHaveBeenLastCalledWith(false);
+    expect(provider.calls).toHaveLength(1);
+    expect(focus).toHaveBeenLastCalledWith(false);
   });
   it("rejects content generation over the bound without silent truncation", async () => {
-    const provider = new CountingProvider(); const c = new PopupController(view, provider, env);
+    const provider = new CountingProvider();
+    const c = new PopupController(view, provider, env);
     c.open(capture("word ".repeat(801)), null);
-    c.handleAction({ type: "content-action", sessionId: c.current.sessionId, mode: "summarize", subtype: "short" });
+    c.handleAction({
+      type: "content-action",
+      sessionId: c.current.sessionId,
+      mode: "summarize",
+      subtype: "short",
+    });
     await vi.advanceTimersByTimeAsync(1500);
-    expect(c.current.phase).toBe("too-long"); expect(provider.calls).toHaveLength(0);
+    expect(c.current.phase).toBe("too-long");
+    expect(provider.calls).toHaveLength(0);
   });
 });

@@ -5,7 +5,8 @@
   "main": "out/main/index.js",
   "scripts": {
     "predev": "node scripts/ensure-native.mjs",
-    "dev": "electron-vite dev",
+    "dev": "node scripts/dev.mjs",
+    "voice:diagnose": "node scripts/voice-diagnose.mjs",
     "build": "npm run typecheck && electron-vite build",
     "preview": "electron-vite preview",
     "lint": "eslint . --ext ts,tsx,cjs --report-unused-disable-directives --max-warnings 0",
@@ -18,7 +19,10 @@
     "native:build": "node scripts/ensure-native.mjs --force",
     "native:test": "dotnet test native/TypeEase.Agent/TypeEase.Agent.sln --nologo",
     "test:all": "npm test && npm run native:test",
-    "dist": "npm run native:build && npm run build && electron-builder --win"
+    "native:dist": "node scripts/publish-native.mjs",
+    "licenses": "node scripts/collect-licenses.mjs",
+    "dist:verify": "node scripts/verify-distribution.mjs",
+    "dist": "npm run native:dist && npm run build && npm run licenses && node scripts/build-installer.mjs && npm run dist:verify"
   },
   "keywords": [
     "electron",
@@ -35,10 +39,12 @@
     "@radix-ui/react-slot": "^1.1.0",
     "@radix-ui/react-switch": "^1.1.0",
     "@radix-ui/react-toast": "^1.2.0",
+    "builder-util-runtime": "9.7.0",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.0",
     "electron-log": "^5.1.2",
     "electron-store": "^10.0.0",
+    "electron-updater": "6.8.11",
     "lucide-react": "^0.441.0",
     "openai": "^7.69.0",
     "partial-json": "^0.1.7",
@@ -58,10 +64,10 @@
     "@types/sql.js": "^1.16.1",
     "@typescript-eslint/eslint-plugin": "^8.74.0",
     "@typescript-eslint/parser": "^8.45.0",
-    "@vitejs/plugin-react": "^4.3.1",
-    "electron": "^31.3.1",
-    "electron-builder": "^24.13.3",
-    "electron-vite": "^2.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
     "eslint": "^8.57.0",
     "eslint-config-prettier": "^9.1.2",
     "eslint-plugin-react-hooks": "^4.6.2",
@@ -69,7 +75,10 @@
     "prettier": "^3.3.3",
     "tailwindcss": "^4.1.14",
     "typescript": "^5.5.4",
-    "vite": "^5.4.5",
-    "vitest": "^2.1.1"
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  },
+  "overrides": {
+    "tar": "8.1.5"
   }
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { MORE_ACTIONS, ToneSchema } from "../../src/shared/ai/types";
+import OpenAI from "openai";
+import { MORE_ACTIONS, ToneSchema, WritingModeSchema } from "../../src/shared/ai/types";
 import { styleInstruction } from "../../src/main/ai/prompts";
 import { AIManager, type ManagerSettings } from "../../src/main/ai/ai-manager";
 import { SecretStore, type SecretCrypto, type StoredSecret } from "../../src/main/storage/secret-store";
@@ -42,7 +43,12 @@ function memorySettings(initial: { activeProvider?: string } = {}): ManagerSetti
 const silent = { info: () => undefined, warn: () => undefined };
 
 function manager(
-  opts: { settings?: ManagerSettings; fetchFn?: typeof fetch; allowLocalHttp?: boolean } = {},
+  opts: {
+    settings?: ManagerSettings;
+    fetchFn?: typeof fetch;
+    allowLocalHttp?: boolean;
+    createOpenAIClient?: (key: string, baseURL: string | undefined) => OpenAI;
+  } = {},
 ) {
   const secrets = new SecretStore(crypto, memoryPersistence());
   const m = new AIManager({
@@ -53,12 +59,73 @@ function manager(
     fetchFn: (opts.fetchFn ?? (async () => new Response("{}", { status: 200 }))) as never,
     allowLocalHttp: opts.allowLocalHttp ?? false,
     openAiModel: () => MODELS.fast,
-    createOpenAIClient: () => ({}) as never,
+    createOpenAIClient: opts.createOpenAIClient ?? (() => ({}) as never),
   });
   return { manager: m, secrets };
 }
 
 describe("AIManager provider resolution", () => {
+  it("routes every writing action through the xAI SDK endpoint and consumes SSE without network access", async () => {
+    const requests: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      requests.push({
+        url: String(input),
+        headers: new Headers(init?.headers),
+        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+      });
+      const chunk = (content: string, finish_reason: string | null = null) =>
+        `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content }, finish_reason }] })}\n\n`;
+      return new Response(chunk("Synthetic ") + chunk("result", "stop") + "data: [DONE]\n\n", {
+        headers: { "content-type": "text/event-stream" },
+      });
+    };
+    const settings = memorySettings({ activeProvider: "xai" });
+    const { manager: m, secrets } = manager({
+      settings,
+      createOpenAIClient: (apiKey, baseURL) =>
+        new OpenAI({ apiKey, baseURL, fetch: mockFetch, maxRetries: 0 }),
+    });
+    secrets.save("xai", "xai-synthetic-fixture-key");
+    settings.setModel("xai", "grok-manual-fixture");
+    for (const mode of WritingModeSchema.options) {
+      const request: GenerateRequest = {
+        text: "Synthetic source",
+        mode,
+        variation: null,
+        inputLanguage: "en",
+        inputScript: "latin",
+        languageConfident: true,
+        outputLanguage: "same",
+        ...(mode === "smart-reply"
+          ? { contentSubtype: "professional" as const }
+          : mode === "summarize"
+            ? { contentSubtype: "short" as const }
+            : mode === "explain"
+              ? { contentSubtype: "simple" as const }
+              : {}),
+        ...(mode === "transliterate" ? { transliterationDirection: "hi-latin-to-deva" as const } : {}),
+      };
+      const events: GenerateEvent[] = [];
+      for await (const event of m.provider().generate(request, new AbortController().signal))
+        events.push(event);
+      expect(events.some((e) => e.type === "delta")).toBe(true);
+      expect(events.at(-1)).toMatchObject({ type: "done", text: "Synthetic result" });
+    }
+    expect(requests).toHaveLength(WritingModeSchema.options.length);
+    for (const request of requests) {
+      expect(request.url).toBe("https://api.x.ai/v1/chat/completions");
+      expect(request.headers.get("authorization")).toBe("Bearer xai-synthetic-fixture-key");
+      expect(request.body).toMatchObject({ model: "grok-manual-fixture", stream: true });
+      expect(request.body.max_tokens).toBeGreaterThan(0);
+      expect(request.body).not.toHaveProperty("response_format");
+      expect(request.body.messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ role: "system" }),
+          expect.objectContaining({ role: "user" }),
+        ]),
+      );
+    }
+  });
   it("builds the right adapter per active provider protocol", () => {
     const settings = memorySettings();
     const { manager: m, secrets } = manager({ settings });
@@ -94,6 +161,26 @@ describe("AIManager provider resolution", () => {
 });
 
 describe("AIManager keys and status", () => {
+  it("isolates encrypted xAI credentials, masked renderer state, model and default selection", () => {
+    const settings = memorySettings();
+    const { manager: m, secrets } = manager({ settings });
+    const key = "xai-synthetic-private-12345678";
+    expect(m.saveKey("xai", key).ok).toBe(true);
+    expect(m.saveKey("openrouter", "sk-other-synthetic-87654321").ok).toBe(true);
+    expect(JSON.stringify(m.state())).not.toContain(key);
+    expect(m.statusOf("xai").maskedKey).toContain("5678");
+    m.setModel("xai", "grok-manual-fixture");
+    m.setActive("xai");
+    expect(m.provider()).toBeInstanceOf(OpenAICompatibleProvider);
+    expect(m.modelId()).toBe("grok-manual-fixture");
+    expect(m.saveKey("xai", "xai-updated-private-abcdefgh").ok).toBe(true);
+    expect(secrets.masked("xai")).toContain("efgh");
+    m.setActive("openrouter");
+    m.removeKey("xai");
+    expect(m.statusOf("xai").configured).toBe(false);
+    expect(m.statusOf("openrouter").configured).toBe(true);
+    expect(m.state().activeProvider).toBe("openrouter");
+  });
   it("saves, masks, and removes keys per provider independently", () => {
     const { manager: m } = manager();
     expect(m.saveKey("openrouter", "sk-or-v1-abcdefabcdef1234").ok).toBe(true);
@@ -131,6 +218,40 @@ describe("AIManager keys and status", () => {
 });
 
 describe("AIManager connection test and discovery", () => {
+  it("discovers xAI text models using bearer auth without generation or another endpoint", async () => {
+    const fetchFn = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: [{ id: "grok-text-fixture" }, { id: "grok-imagine-image" }, { id: "grok-video" }],
+          }),
+        ),
+    );
+    const { manager: m } = manager({ fetchFn: fetchFn as never });
+    m.saveKey("xai", "xai-synthetic-12345678");
+    expect((await m.testConnection("xai")).connection).toBe("connected");
+    const models = await m.discover("xai", true);
+    expect(models.models.map((x) => x.id)).toEqual(["grok-text-fixture"]);
+    for (const call of fetchFn.mock.calls as unknown as Array<[string, RequestInit]>) {
+      expect(call[0]).toBe("https://api.x.ai/v1/models");
+      expect(call[1]).toMatchObject({
+        method: "GET",
+        headers: { authorization: "Bearer xai-synthetic-12345678" },
+      });
+    }
+  });
+  it.each([401, 402, 404, 429, 500])(
+    "reports xAI connection failure %i without provider fallback",
+    async (status) => {
+      const settings = memorySettings({ activeProvider: "xai" });
+      const fetchFn = vi.fn(async () => new Response("synthetic error", { status }));
+      const { manager: m } = manager({ settings, fetchFn: fetchFn as never });
+      m.saveKey("xai", "xai-synthetic-12345678");
+      expect((await m.testConnection("xai")).connection).not.toBe("connected");
+      expect(m.state().activeProvider).toBe("xai");
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+    },
+  );
   it("tests via the model-list endpoint (no text) and marks connected", async () => {
     const fetchFn = vi.fn(
       async () =>
@@ -600,23 +721,28 @@ describe("OpenRouter key check (public model list)", () => {
 });
 
 it("routes every additional action and tone through each registered adapter with the selected model", async () => {
-  for (const {id} of routedManager("openai").m.state().providers) {
-    const {m, secrets, settings, clients, fetches} = routedManager(id);
+  for (const { id } of routedManager("openai").m.state().providers) {
+    const { m, secrets, settings, clients, fetches } = routedManager(id);
     const key = "unit-test-credential-" + id;
     secrets.save(id, key);
     settings.setModel(id, "fixture-model");
     if (id === "custom") m.setConfig(id, "baseURL", "https://custom.test/v1");
-    const actions = MORE_ACTIONS.flatMap<GenerateRequest>(({id: mode}) => mode === "change-tone"
-      ? ToneSchema.options.map((tone) => ({...genRequest(), mode, tone}))
-      : [{...genRequest(), mode}]);
+    const actions = MORE_ACTIONS.flatMap<GenerateRequest>(({ id: mode }) =>
+      mode === "change-tone"
+        ? ToneSchema.options.map((tone) => ({ ...genRequest(), mode, tone }))
+        : [{ ...genRequest(), mode }],
+    );
     for (const req of actions) {
       const events = await collectEvents(m.provider().generate(req, new AbortController().signal));
-      expect(events.at(-1), id).toMatchObject({type: "done"});
-      const client = clients.at(-1), fetched = fetches.at(-1);
+      expect(events.at(-1), id).toMatchObject({ type: "done" });
+      const client = clients.at(-1),
+        fetched = fetches.at(-1);
       const body = client?.bodies.at(-1) ?? fetched?.body;
       expect(JSON.stringify(body), id).toContain(JSON.stringify(styleInstruction(req)).slice(1, -1));
       expect(JSON.stringify(body) + (fetched?.url ?? ""), id).toContain("fixture-model");
-      expect(client?.apiKey ?? fetched?.headers["x-goog-api-key"] ?? fetched?.headers["x-api-key"], id).toBe(key);
+      expect(client?.apiKey ?? fetched?.headers["x-goog-api-key"] ?? fetched?.headers["x-api-key"], id).toBe(
+        key,
+      );
     }
   }
 });

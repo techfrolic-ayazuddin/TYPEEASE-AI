@@ -36,7 +36,8 @@ internal static class ReplaceMethod
 /// The user's clipboard is snapshotted first and restored only if the user did not copy something new during
 /// Apply (sequence-number guard). Selected text is never logged.
 /// </summary>
-internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionProvider clipboard, ClipboardVault vault)
+internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionProvider clipboard, ClipboardVault vault,
+    Func<AppIdentity, bool>? appAllowed = null)
 {
     private static readonly TimeSpan VerifyUiaTimeout = TimeSpan.FromMilliseconds(1200);
     private static readonly TimeSpan PostPasteUiaTimeout = TimeSpan.FromMilliseconds(900);
@@ -53,7 +54,7 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
         }
 
         var app = AppIdentity.FromWindow(target);
-        if (app is null || app.ProcessId != request.TargetPid || SecurityFilter.BlockedProcessReason(app.ProcessName.ToLowerInvariant()) is not null)
+        if (app is null || app.ProcessId != request.TargetPid || appAllowed?.Invoke(app) == false || SecurityFilter.BlockedProcessReason(app.ProcessName.ToLowerInvariant()) is not null)
         {
             return Result(ReplaceOutcome.TargetChanged, reason: FailureCodes.NoForegroundWindow);
         }
@@ -78,6 +79,7 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
     /// <summary>Returns a failing result when the target/element/selection is not safe, or null when safe to replace.</summary>
     private TextReplaceResult? Verify(TextReplaceParams request, AppIdentity app)
     {
+        if (appAllowed?.Invoke(app) == false) return Result(ReplaceOutcome.Cancelled, reason: FailureCodes.UnsupportedApplication);
         if (string.IsNullOrEmpty(request.RuntimeId) || !TargetMatches(request))
             return Result(ReplaceOutcome.TargetChanged, reason: FailureCodes.FocusChanged);
 
@@ -155,9 +157,10 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
         return null;
     }
 
-    private static bool TargetMatches(TextReplaceParams request)
+    private bool TargetMatches(TextReplaceParams request)
         => PInvoke.GetForegroundWindow() == (HWND)request.TargetWindow &&
-           AppIdentity.GetWindowProcessId((HWND)request.TargetWindow) == request.TargetPid;
+           AppIdentity.GetWindowProcessId((HWND)request.TargetWindow) == request.TargetPid &&
+           (appAllowed is null || (AppIdentity.FromWindow((HWND)request.TargetWindow) is { } app && appAllowed(app)));
 
     private static bool SafeClipboardFocus(UiaReadResult read, TextReplaceParams request)
         => read.IsEnabled == true && read.IsEditable == true && read.IsPassword == false &&

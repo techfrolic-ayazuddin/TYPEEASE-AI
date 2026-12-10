@@ -1,8 +1,117 @@
 # Dependencies
 node_modules
 
-# Local project documentation
-/docs/
+# Documentation is private by default; publish only the reviewed files below.
+/docs/*
+!/docs/SDD.md
+!/docs/TYPEEASE-AI-SOFTWARE-DESIGN-DOCUMENT.pdf
+!/docs/TYPEEASE-AI-SOFTWARE-DESIGN-DOCUMENT.print.html
+!/docs/export_sdd.py
+!/docs/render_sdd_pages.ps1
+!/docs/architecture.md
+!/docs/ipc-protocol.md
+!/docs/compatibility-matrix.md
+!/docs/USER-GUIDE.md
+!/docs/STAGE-13B-MEDIA-INVENTORY.md
+!/docs/MEDIA-RECORDING-PLAN.md
+!/docs/media-manifest.json
+!/docs/PUBLIC-FILES.json
+!/docs/fixtures/
+/docs/fixtures/*
+!/docs/fixtures/voice-editors.html
+!/docs/diagrams/
+/docs/diagrams/*
+!/docs/diagrams/*.mmd
+!/docs/diagrams/*.svg
+!/docs/diagrams/README.md
+!/docs/diagrams/generate.py
+!/docs/images/
+/docs/images/*
+!/docs/images/stage12-popup-synthetic.png
+!/docs/media/
+/docs/media/*
+!/docs/media/ai-providers.gif
+!/docs/media/ai-providers.png
+!/docs/media/ai-providers.webm
+!/docs/media/selected-apps.gif
+!/docs/media/selected-apps.png
+!/docs/media/per-app-modes.gif
+!/docs/media/per-app-modes.png
+!/docs/media/personalization.gif
+!/docs/media/personalization.png
+!/docs/media/voice-settings.gif
+!/docs/media/voice-settings.png
+!/docs/media/privacy.gif
+!/docs/media/privacy.png
+!/docs/media/history-dashboard.gif
+!/docs/media/history-dashboard.png
+!/docs/media/themes.gif
+!/docs/media/themes.png
+!/docs/media/installation-policy.gif
+!/docs/media/installation-policy.png
+!/docs/media/improve-writing.gif
+!/docs/media/improve-writing.png
+!/docs/media/improve-writing.webm
+!/docs/media/fix-grammar.gif
+!/docs/media/fix-grammar.png
+!/docs/media/professional.gif
+!/docs/media/professional.png
+!/docs/media/friendly.gif
+!/docs/media/friendly.png
+!/docs/media/simplify.gif
+!/docs/media/simplify.png
+!/docs/media/shorten.gif
+!/docs/media/shorten.png
+!/docs/media/rewrite.gif
+!/docs/media/rewrite.png
+!/docs/media/expand.gif
+!/docs/media/expand.png
+!/docs/media/change-tone.gif
+!/docs/media/change-tone.png
+!/docs/media/more-variations.gif
+!/docs/media/more-variations.png
+!/docs/media/custom-instructions.gif
+!/docs/media/custom-instructions.png
+!/docs/media/smart-reply.gif
+!/docs/media/smart-reply.png
+!/docs/media/summarize.gif
+!/docs/media/summarize.png
+!/docs/media/explain.gif
+!/docs/media/explain.png
+!/docs/media/translation.gif
+!/docs/media/translation.png
+!/docs/media/transliteration.gif
+!/docs/media/transliteration.png
+!/docs/stages/
+/docs/stages/*
+!/docs/stages/STAGE-13B.md
+!/docs/stages/STAGE-13B.1.md
+!/docs/stages/STAGE-13B.2.md
+!/docs/stages/STAGE-13B.3.md
+!/docs/stages/STAGE-13B.4.md
+!/docs/stages/STAGE-13B.6.md
+!/docs/stages/STAGE-13B.7.md
+!/docs/stages/STAGE-13B.8.md
+!/docs/stages/STAGE-13C.md
+!/docs/codex-evidence/
+/docs/codex-evidence/*
+!/docs/codex-evidence/README.md
+!/docs/codex-evidence/TYPEEASE-CODEX-EVIDENCE-PACK.md
+!/docs/codex-evidence/TYPEEASE-CODEX-EVIDENCE-PACK.pdf
+!/docs/codex-evidence/DEVELOPMENT-LIFECYCLE-MAPPING.md
+!/docs/codex-evidence/CODEX-CAPABILITY-MATRIX.md
+!/docs/codex-evidence/MODEL-AND-REASONING-EVIDENCE.md
+!/docs/codex-evidence/PROMPT-EVIDENCE-INDEX.md
+!/docs/codex-evidence/JUDGING-CRITERIA-MAPPING.md
+!/docs/codex-evidence/HUMAN-CODEX-COLLABORATION.md
+!/docs/codex-evidence/ENGINEERING-DECISIONS.md
+!/docs/codex-evidence/BUG-FIX-CASE-STUDIES.md
+!/docs/codex-evidence/TESTING-AND-QA-EVIDENCE.md
+!/docs/codex-evidence/AUTOMATION-EVIDENCE.md
+!/docs/codex-evidence/RELEASE-VERIFICATION.md
+!/docs/codex-evidence/KNOWN-LIMITATIONS.md
+!/docs/codex-evidence/SUBMISSION-CHECKLIST.md
+!/docs/codex-evidence/SOURCE-EVIDENCE-INDEX.md
 
 # Build outputs (build/ holds electron-builder resources and is tracked)
 out
@@ -12,6 +121,11 @@ release
 # IDE
 .vscode
 .idea
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
 *.swp
 *.swo
 
@@ -22,6 +136,10 @@ Thumbs.db
 # Logs
 *.log
 logs
+*.dmp
+*.mdmp
+crash-reports/
+Crashpad/
 
 # Environment (keep .env.example as a safe placeholder)
 .env
@@ -32,6 +150,13 @@ logs
 secrets.json
 **/secrets.json
 window-state.json
+**/settings.json
+**/typeease.db
+**/typeease.db.*
+**/typeease.db-*
+**/typeease.sqlite
+**/typeease.sqlite-*
+*.tmp
 *.pem
 *.pfx
 *.p12
@@ -45,6 +170,19 @@ test-profile
 test-profile/
 .test-profile
 profiles/
+typeease13b-qa-*/
+typeease13b-installer-audit/
+typeease13b1-qa-*/
+private-chat-exports/
+private-transcript-exports/
+local-probes/
+
+# Raw local Codex records; keep useful project configuration eligible.
+.codex/sessions/
+.codex/archived_sessions/
+.codex/history.jsonl
+.codex/log/
+codex-session-exports/
 
 # Test coverage
 coverage
@@ -57,3 +195,4 @@ native/**/bin
 native/**/obj
 native/**/TestResults
 resources/native
+/build/stage12-dependencies/

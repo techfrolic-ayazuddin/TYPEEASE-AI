@@ -22,8 +22,8 @@ export function setMainWindow(window: BrowserWindow): void {
 
   window.on("close", (event) => {
     if (isQuitting) return;
+    event.preventDefault();
     if (getSettings().general.closeToTray) {
-      event.preventDefault();
       hideMainWindow();
       logger.info("Main window hidden to tray");
     } else {
@@ -63,6 +63,8 @@ export function hideMainWindow(): void {
 export function isAppQuitting(): boolean {
   return isQuitting;
 }
+
+export function markAppQuitting(value: boolean): void { isQuitting = value; }
 
 /** Fully exit the application (tray Exit, renderer Quit). */
 export function quitApp(): void {
