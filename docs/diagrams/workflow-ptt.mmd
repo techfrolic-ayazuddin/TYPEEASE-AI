@@ -1,0 +1,18 @@
+%% Push-to-Talk
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Hold approved shortcut<br/>target checked"]:::step
+  N2["Record while held<br/>overlay indicator"]:::step
+  N1 --> N2
+  N3["Release<br/>short tap cancels"]:::step
+  N2 --> N3
+  N4["Transcribe<br/>configured speech route"]:::step
+  N3 --> N4
+  N5["Optional conversion<br/>language / style"]:::step
+  N4 -.-> N5
+  N6["If target stale<br/>Copy review"]:::step
+  N4 -.-> N6
+  N7["If supported + opted in<br/>guarded insert"]:::step
+  N4 -.-> N7
+  N8["Cleanup<br/>tracks and buffers"]:::step
+  N4 -.-> N8

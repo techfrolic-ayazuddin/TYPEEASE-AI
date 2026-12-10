@@ -1,0 +1,16 @@
+%% Manual voice typing
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Open voice drawer<br/>explicit start"]:::step
+  N2["Grant microphone<br/>browser permission"]:::step
+  N1 --> N2
+  N3["Record / stop<br/>bounded session"]:::step
+  N2 --> N3
+  N4["Transcribe in cloud<br/>OpenAI or Groq"]:::step
+  N3 --> N4
+  N5["If denied / oversized<br/>error and cleanup"]:::step
+  N4 -.-> N5
+  N6["Optional improve<br/>writing provider"]:::step
+  N4 -.-> N6
+  N7["Review and Copy / insert<br/>target support applies"]:::step
+  N4 -.-> N7

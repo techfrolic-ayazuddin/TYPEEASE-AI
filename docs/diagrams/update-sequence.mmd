@@ -1,0 +1,18 @@
+%% Secure update | production path disabled
+sequenceDiagram
+  participant A0 as User
+  participant A1 as Electron main
+  participant A2 as Update feed
+  participant A3 as Downloader
+  participant A4 as Verifier
+  participant A5 as Installer
+  A0->>A1: Manual check; disabled in candidate
+  A1->>A2: Fetch trusted metadata if enabled
+  A2->>A1: Exact version, name, size, SHA-512
+  A1->>A4: Validate metadata
+  A1->>A3: Download to controlled path
+  A3->>A4: Verify bytes + Authenticode publisher
+  A4->>A1: Accept / reject
+  A1->>A0: Ask before restart
+  A0->>A1: Approve
+  A1->>A5: Install on restart

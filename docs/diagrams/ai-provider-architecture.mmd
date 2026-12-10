@@ -1,0 +1,14 @@
+%% AI provider architecture
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Settings<br/>provider, model, key"]:::step
+  N2["Encrypted secrets<br/>Windows safeStorage"]:::step
+  N3["AI service<br/>timeouts, retry, cache"]:::step
+  N4["Provider registry<br/>adapter isolation"]:::step
+  N5["OpenAI Responses<br/>writing"]:::step
+  N6["Gemini / Anthropic<br/>native writing APIs"]:::step
+  N7["9 compatible routes<br/>OpenRouter, Qwen, Z.ai, DeepSeek, Groq, Grok, Cerebras, Mistral, Custom"]:::step
+  N8["Active provider only<br/>no silent switch"]:::step
+  N9["Voice settings<br/>separate choice"]:::step
+  N10["Transcription<br/>OpenAI or Groq"]:::step
+  N11["Transcript<br/>optional writing conversion"]:::step

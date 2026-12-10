@@ -1,0 +1,21 @@
+%% Selected-text improvement and Apply
+sequenceDiagram
+  participant A0 as User
+  participant A1 as Windows app
+  participant A2 as Native helper
+  participant A3 as Electron main
+  participant A4 as AI provider
+  participant A5 as Popup
+  A0->>A1: Select text / invoke
+  A1->>A2: UIA selection + target
+  A2->>A3: JSON-RPC capture
+  A3->>A3: Validate app, text, policy
+  A3->>A4: Request active model
+  A4->>A3: Stream response
+  A3->>A5: Validated result
+  A5->>A0: Review; choose Apply / Copy
+  A0->>A5: Apply
+  A5->>A3: Apply request
+  A3->>A2: Reverify focus / selection
+  A2->>A1: Guarded replacement or refuse
+  A3->>A5: On refusal: Copy / retry

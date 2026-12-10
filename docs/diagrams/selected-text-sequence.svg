@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1170 664" width="1170" height="664" role="img" aria-label="Selected-text improvement and Apply">
+<defs><marker id="a" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7" fill="#347c9c"/></marker></defs>
+<rect width="1170" height="664" fill="#f5f9fc"/><text x="28" y="42" font-size="23" font-weight="700" fill="#17344d">Selected-text improvement and Apply</text>
+<rect x="35" y="56" width="150" height="32" rx="8" fill="#14648b"/><text x="110" y="77" text-anchor="middle" font-size="13" font-weight="700" fill="white">User</text>
+<path d="M110 90 V639" stroke="#abc2d1" stroke-dasharray="4 5"/>
+<rect x="225" y="56" width="150" height="32" rx="8" fill="#14648b"/><text x="300" y="77" text-anchor="middle" font-size="13" font-weight="700" fill="white">Windows app</text>
+<path d="M300 90 V639" stroke="#abc2d1" stroke-dasharray="4 5"/>
+<rect x="415" y="56" width="150" height="32" rx="8" fill="#14648b"/><text x="490" y="77" text-anchor="middle" font-size="13" font-weight="700" fill="white">Native helper</text>
+<path d="M490 90 V639" stroke="#abc2d1" stroke-dasharray="4 5"/>
+<rect x="605" y="56" width="150" height="32" rx="8" fill="#14648b"/><text x="680" y="77" text-anchor="middle" font-size="13" font-weight="700" fill="white">Electron main</text>
+<path d="M680 90 V639" stroke="#abc2d1" stroke-dasharray="4 5"/>
+<rect x="795" y="56" width="150" height="32" rx="8" fill="#14648b"/><text x="870" y="77" text-anchor="middle" font-size="13" font-weight="700" fill="white">AI provider</text>
+<path d="M870 90 V639" stroke="#abc2d1" stroke-dasharray="4 5"/>
+<rect x="985" y="56" width="150" height="32" rx="8" fill="#14648b"/><text x="1060" y="77" text-anchor="middle" font-size="13" font-weight="700" fill="white">Popup</text>
+<path d="M1060 90 V639" stroke="#abc2d1" stroke-dasharray="4 5"/>
+<path d="M110 112 H291" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="124.0" y="95" width="162" height="17" fill="#f5f9fc"/>
+<text x="205.0" y="107" text-anchor="middle" font-size="11" fill="#203b51">Select text / invoke</text>
+<path d="M300 150 H481" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="314.0" y="133" width="162" height="17" fill="#f5f9fc"/>
+<text x="395.0" y="145" text-anchor="middle" font-size="11" fill="#203b51">UIA selection + target</text>
+<path d="M490 188 H671" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="504.0" y="171" width="162" height="17" fill="#f5f9fc"/>
+<text x="585.0" y="183" text-anchor="middle" font-size="11" fill="#203b51">JSON-RPC capture</text>
+<path d="M680 226 h42 v15 h-42" fill="none" stroke="#347c9c" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="649" y="209" width="162" height="17" fill="#f5f9fc"/>
+<text x="730" y="221" text-anchor="middle" font-size="11" fill="#203b51">Validate app, text, policy</text>
+<path d="M680 264 H861" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="694.0" y="247" width="162" height="17" fill="#f5f9fc"/>
+<text x="775.0" y="259" text-anchor="middle" font-size="11" fill="#203b51">Request active model</text>
+<path d="M870 302 H689" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="694.0" y="285" width="162" height="17" fill="#f5f9fc"/>
+<text x="775.0" y="297" text-anchor="middle" font-size="11" fill="#203b51">Stream response</text>
+<path d="M680 340 H1051" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="789.0" y="323" width="162" height="17" fill="#f5f9fc"/>
+<text x="870.0" y="335" text-anchor="middle" font-size="11" fill="#203b51">Validated result</text>
+<path d="M1060 378 H119" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="504.0" y="361" width="162" height="17" fill="#f5f9fc"/>
+<text x="585.0" y="373" text-anchor="middle" font-size="11" fill="#203b51">Review; choose Apply / Copy</text>
+<path d="M110 416 H1051" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="504.0" y="399" width="162" height="17" fill="#f5f9fc"/>
+<text x="585.0" y="411" text-anchor="middle" font-size="11" fill="#203b51">Apply</text>
+<path d="M1060 454 H689" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="789.0" y="437" width="162" height="17" fill="#f5f9fc"/>
+<text x="870.0" y="449" text-anchor="middle" font-size="11" fill="#203b51">Apply request</text>
+<path d="M680 492 H499" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="504.0" y="475" width="162" height="17" fill="#f5f9fc"/>
+<text x="585.0" y="487" text-anchor="middle" font-size="11" fill="#203b51">Reverify focus / selection</text>
+<path d="M490 530 H309" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="314.0" y="513" width="162" height="17" fill="#f5f9fc"/>
+<text x="395.0" y="525" text-anchor="middle" font-size="11" fill="#203b51">Guarded replacement or refuse</text>
+<path d="M680 568 H1051" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="789.0" y="551" width="162" height="17" fill="#f5f9fc"/>
+<text x="870.0" y="563" text-anchor="middle" font-size="11" fill="#203b51">On refusal: Copy / retry</text>
+</svg>

@@ -1,0 +1,16 @@
+%% Selected-app restriction
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Enable restriction<br/>Settings"]:::step
+  N2["Choose allowed apps<br/>local identity list"]:::step
+  N1 --> N2
+  N3["Invoke writing / voice<br/>current app identity"]:::step
+  N2 --> N3
+  N4["If allowed<br/>continue action"]:::step
+  N3 --> N4
+  N5["If excluded or sensitive<br/>stop before cloud request"]:::step
+  N4 -.-> N5
+  N6["If app changes<br/>cancel / disable Apply"]:::step
+  N4 -.-> N6
+  N7["Copy only if output exists<br/>user action"]:::step
+  N4 -.-> N7

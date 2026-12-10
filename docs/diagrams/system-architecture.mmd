@@ -1,0 +1,14 @@
+%% System architecture
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Windows editor<br/>selection / caret"]:::step
+  N2["C# native helper<br/>UIA, hooks, guarded input"]:::step
+  N3["Electron main<br/>policy and orchestration"]:::step
+  N4["Preload IPC<br/>typed, trusted bridge"]:::step
+  N5["React windows<br/>main, popup, selection, voice"]:::step
+  N6["Writing AI service<br/>active provider only"]:::step
+  N7["Cloud writing provider<br/>explicit request"]:::step
+  N8["Cloud speech provider<br/>OpenAI or Groq"]:::step
+  N9["Local persistence<br/>settings, encrypted secrets, SQLite"]:::step
+  N10["System tray<br/>lifecycle and shortcuts"]:::step
+  N11["NSIS package / updater<br/>updates disabled in candidate"]:::step

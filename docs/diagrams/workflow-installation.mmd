@@ -1,0 +1,16 @@
+%% Installation and first use
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Run unsigned installer<br/>Windows warning may appear"]:::step
+  N2["Per-user install<br/>choose shortcut"]:::step
+  N1 --> N2
+  N3["Launch main window<br/>no wizard"]:::step
+  N2 --> N3
+  N4["Open Settings<br/>configure provider"]:::step
+  N3 --> N4
+  N5["If install is blocked<br/>stop / review artifact"]:::step
+  N4 -.-> N5
+  N6["If provider unavailable<br/>save settings, retry"]:::step
+  N4 -.-> N6
+  N7["Start selected-text action<br/>only after setup"]:::step
+  N4 -.-> N7

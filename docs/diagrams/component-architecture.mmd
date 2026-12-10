@@ -1,0 +1,14 @@
+%% Component architecture
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["native/TypeEase.Agent<br/>Windows UIA and input"]:::step
+  N2["src/main/selection<br/>capture policy and session"]:::step
+  N3["src/main/index.ts + ipc.ts<br/>lifecycle and trusted routes"]:::step
+  N4["src/preload<br/>per-window APIs"]:::step
+  N5["src/renderer<br/>main, popup, button, voice"]:::step
+  N6["src/main/ai<br/>registry, adapters, requests"]:::step
+  N7["src/main/language<br/>detect and ScriptGuard"]:::step
+  N8["src/main/voice<br/>session and insertion"]:::step
+  N9["src/shared<br/>contracts and catalogs"]:::step
+  N10["src/main/storage<br/>SQL.js and repositories"]:::step
+  N11["build/ + electron-builder.yml<br/>Windows distribution"]:::step

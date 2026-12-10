@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- Disposable local editor controls. No script, requests, storage, submission or application integration. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+    <title>TypeEase disposable voice editors</title>
+    <style>
+      :root { color-scheme: light dark; --bg: Canvas; --fg: CanvasText; --border: GrayText; --focus: Highlight; }
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 24px; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+      main { max-width: 720px; margin: auto; }
+      h1 { font-size: 24px; line-height: 1.25; margin: 0 0 16px; }
+      p { margin: 0 0 24px; }
+      section { margin: 0 0 24px; }
+      label, .label { display: block; font-weight: 600; margin-bottom: 8px; }
+      input, textarea, [contenteditable] { width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: 4px; font: inherit; color: inherit; background: var(--bg); }
+      textarea, [contenteditable] { min-height: 112px; resize: vertical; overflow-wrap: anywhere; }
+      input:hover, textarea:hover, [contenteditable]:hover { border-color: var(--fg); }
+      :focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+      small { display: block; margin-top: 8px; font-size: 14px; }
+      @media (max-width: 400px) { body { padding: 16px; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Disposable voice editors</h1>
+      <p>Use synthetic text only. Refresh to clear your changes. This page has no submit action, scripts or network access. Local results do not establish Teams, Gmail or WhatsApp compatibility.</p>
+      <section>
+        <label for="textarea">Standard textarea</label>
+        <textarea id="textarea" spellcheck="false" autocomplete="off"></textarea>
+      </section>
+      <section>
+        <label for="text">Single-line text input</label>
+        <input id="text" type="text" spellcheck="false" autocomplete="off">
+      </section>
+      <section>
+        <span class="label" id="editable-label">Multiline contenteditable</span>
+        <div id="editable" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="editable-label" spellcheck="false"></div>
+      </section>
+      <section>
+        <label for="readonly">Read-only field</label>
+        <textarea id="readonly" readonly>Synthetic read-only sample. Insertion must be blocked.</textarea>
+      </section>
+      <section>
+        <label for="password">Password field</label>
+        <input id="password" type="password" autocomplete="off" aria-describedby="password-help">
+        <small id="password-help">Leave empty. Recording and insertion must be blocked. Never type a real password here.</small>
+      </section>
+    </main>
+  </body>
+</html>

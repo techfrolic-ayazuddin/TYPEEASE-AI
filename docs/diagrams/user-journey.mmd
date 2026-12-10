@@ -1,0 +1,22 @@
+%% User journey
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Install per user<br/>NSIS x64"]:::step
+  N2["Open main window<br/>no separate wizard"]:::step
+  N1 --> N2
+  N3["Set writing provider<br/>key and model"]:::step
+  N2 --> N3
+  N4["Set preferences<br/>apps, languages, voice"]:::step
+  N3 --> N4
+  N5["Select text or start voice<br/>explicit action"]:::step
+  N4 --> N5
+  N6["Review result<br/>popup or voice overlay"]:::step
+  N5 --> N6
+  N7["Apply where supported<br/>fresh target check"]:::step
+  N6 --> N7
+  N8["Copy fallback<br/>read-only / unsupported"]:::step
+  N7 --> N8
+  N9["History and dashboard<br/>local data"]:::step
+  N8 --> N9
+  N10["Settings / tray<br/>manage or exit"]:::step
+  N9 --> N10

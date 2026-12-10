@@ -1,0 +1,12 @@
+%% Context data flow | local and cloud
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Windows application<br/>selected text / target"]:::step
+  N2["LOCAL: helper + Electron<br/>validate, route, review"]:::step
+  N3["CLOUD: active writing provider<br/>text request / result"]:::step
+  N4["User microphone<br/>explicit recording"]:::step
+  N5["LOCAL: bounded audio session<br/>memory, cleanup"]:::step
+  N6["CLOUD: OpenAI or Groq<br/>transcription"]:::step
+  N7["LOCAL: popup / voice review<br/>Apply, insert or Copy"]:::step
+  N8["LOCAL: storage<br/>optional history + usage"]:::step
+  N9["Windows application<br/>verified target only"]:::step

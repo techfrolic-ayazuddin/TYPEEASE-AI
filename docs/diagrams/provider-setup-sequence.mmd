@@ -1,0 +1,19 @@
+%% Writing provider configuration
+sequenceDiagram
+  participant A0 as User
+  participant A1 as Settings UI
+  participant A2 as Preload
+  participant A3 as Electron main
+  participant A4 as Encrypted store
+  participant A5 as Provider
+  A0->>A1: Choose provider / model; enter key
+  A1->>A2: Typed settings call
+  A2->>A3: Trusted IPC
+  A3->>A3: Validate provider / model
+  A3->>A4: Encrypt and save key
+  A0->>A1: Test connection
+  A1->>A2: Test request
+  A2->>A3: Trusted IPC
+  A3->>A5: Scoped validation request
+  A5->>A3: Success / error
+  A3->>A1: Display result

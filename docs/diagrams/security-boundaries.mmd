@@ -1,0 +1,13 @@
+%% Security and trust boundaries
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Untrusted editor content<br/>local capture"]:::step
+  N2["Native helper boundary<br/>password / app / target checks"]:::step
+  N3["Electron main boundary<br/>trusted IPC and validation"]:::step
+  N4["Sandboxed renderer<br/>context isolated"]:::step
+  N5["Windows user profile<br/>settings + SQLite"]:::step
+  N6["Windows safeStorage<br/>encrypted credentials"]:::step
+  N7["Cloud boundary<br/>explicit writing or speech"]:::step
+  N8["No automatic send<br/>user reviews result"]:::step
+  N9["Downloaded update boundary<br/>metadata, hash, signature"]:::step
+  N10["Production update disabled<br/>unsigned candidate"]:::step

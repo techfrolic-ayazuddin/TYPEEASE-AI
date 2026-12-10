@@ -1,0 +1,23 @@
+%% Push-to-Talk voice typing
+sequenceDiagram
+  participant A0 as User
+  participant A1 as Native helper
+  participant A2 as Electron main
+  participant A3 as Voice overlay
+  participant A4 as Speech provider
+  participant A5 as Writing provider
+  A0->>A1: Hold approved shortcut
+  A1->>A2: Target / policy event
+  A2->>A3: Start bounded recording
+  A0->>A1: Release shortcut
+  A1->>A2: Release / target state
+  A2->>A3: Stop; collect audio
+  A3->>A2: Audio bytes in memory
+  A2->>A4: Transcribe via OpenAI / Groq
+  A4->>A2: Original transcript
+  A2->>A5: Optional language / style conversion
+  A5->>A2: Converted text
+  A2->>A2: Validate output and target
+  A2->>A1: Insert only if authorized
+  A1->>A3: Inserted or Copy review
+  A3->>A0: Review / Copy; cleanup

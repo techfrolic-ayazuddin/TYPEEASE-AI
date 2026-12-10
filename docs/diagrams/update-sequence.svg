@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1170 550" width="1170" height="550" role="img" aria-label="Secure update | production path disabled">
+<defs><marker id="a" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7" fill="#347c9c"/></marker></defs>
+<rect width="1170" height="550" fill="#f5f9fc"/><text x="28" y="42" font-size="23" font-weight="700" fill="#17344d">Secure update | production path disabled</text>
+<rect x="35" y="56" width="150" height="32" rx="8" fill="#14648b"/><text x="110" y="77" text-anchor="middle" font-size="13" font-weight="700" fill="white">User</text>
+<path d="M110 90 V525" stroke="#abc2d1" stroke-dasharray="4 5"/>
+<rect x="225" y="56" width="150" height="32" rx="8" fill="#14648b"/><text x="300" y="77" text-anchor="middle" font-size="13" font-weight="700" fill="white">Electron main</text>
+<path d="M300 90 V525" stroke="#abc2d1" stroke-dasharray="4 5"/>
+<rect x="415" y="56" width="150" height="32" rx="8" fill="#14648b"/><text x="490" y="77" text-anchor="middle" font-size="13" font-weight="700" fill="white">Update feed</text>
+<path d="M490 90 V525" stroke="#abc2d1" stroke-dasharray="4 5"/>
+<rect x="605" y="56" width="150" height="32" rx="8" fill="#14648b"/><text x="680" y="77" text-anchor="middle" font-size="13" font-weight="700" fill="white">Downloader</text>
+<path d="M680 90 V525" stroke="#abc2d1" stroke-dasharray="4 5"/>
+<rect x="795" y="56" width="150" height="32" rx="8" fill="#14648b"/><text x="870" y="77" text-anchor="middle" font-size="13" font-weight="700" fill="white">Verifier</text>
+<path d="M870 90 V525" stroke="#abc2d1" stroke-dasharray="4 5"/>
+<rect x="985" y="56" width="150" height="32" rx="8" fill="#14648b"/><text x="1060" y="77" text-anchor="middle" font-size="13" font-weight="700" fill="white">Installer</text>
+<path d="M1060 90 V525" stroke="#abc2d1" stroke-dasharray="4 5"/>
+<path d="M110 112 H291" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="124.0" y="95" width="162" height="17" fill="#f5f9fc"/>
+<text x="205.0" y="107" text-anchor="middle" font-size="11" fill="#203b51">Manual check; disabled in</text>
+<path d="M300 150 H481" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="314.0" y="133" width="162" height="17" fill="#f5f9fc"/>
+<text x="395.0" y="145" text-anchor="middle" font-size="11" fill="#203b51">Fetch trusted metadata if</text>
+<path d="M490 188 H309" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="314.0" y="171" width="162" height="17" fill="#f5f9fc"/>
+<text x="395.0" y="183" text-anchor="middle" font-size="11" fill="#203b51">Exact version, name, size,</text>
+<path d="M300 226 H861" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="504.0" y="209" width="162" height="17" fill="#f5f9fc"/>
+<text x="585.0" y="221" text-anchor="middle" font-size="11" fill="#203b51">Validate metadata</text>
+<path d="M300 264 H671" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="409.0" y="247" width="162" height="17" fill="#f5f9fc"/>
+<text x="490.0" y="259" text-anchor="middle" font-size="11" fill="#203b51">Download to controlled path</text>
+<path d="M680 302 H861" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="694.0" y="285" width="162" height="17" fill="#f5f9fc"/>
+<text x="775.0" y="297" text-anchor="middle" font-size="11" fill="#203b51">Verify bytes + Authenticode</text>
+<path d="M870 340 H309" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="504.0" y="323" width="162" height="17" fill="#f5f9fc"/>
+<text x="585.0" y="335" text-anchor="middle" font-size="11" fill="#203b51">Accept / reject</text>
+<path d="M300 378 H119" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="124.0" y="361" width="162" height="17" fill="#f5f9fc"/>
+<text x="205.0" y="373" text-anchor="middle" font-size="11" fill="#203b51">Ask before restart</text>
+<path d="M110 416 H291" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="124.0" y="399" width="162" height="17" fill="#f5f9fc"/>
+<text x="205.0" y="411" text-anchor="middle" font-size="11" fill="#203b51">Approve</text>
+<path d="M300 454 H1051" stroke="#347c9c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="599.0" y="437" width="162" height="17" fill="#f5f9fc"/>
+<text x="680.0" y="449" text-anchor="middle" font-size="11" fill="#203b51">Install on restart</text>
+</svg>

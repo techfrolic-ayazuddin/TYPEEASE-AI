@@ -1,0 +1,33 @@
+%% SQLite schema: FTS4 is synchronized by triggers; no foreign keys.
+erDiagram
+  history_entries {
+    string id PK
+    integer created_at
+    string app_id
+    string app_name
+    string mode
+    string variation_label
+    string input_language
+    string output_language
+    string original_text
+    string result_text
+    string action
+  }
+  history_fts {
+    string original_text
+    string result_text
+  }
+  usage_events {
+    string id PK
+    integer created_at
+    string app_id
+    string mode
+    string input_language
+    string action
+    integer latency_ms
+    integer tokens_in
+    integer tokens_out
+    string model
+    integer word_count
+  }
+  history_entries ||--|| history_fts : "synchronized by triggers"

@@ -1,0 +1,69 @@
+# Media coverage and exact remaining recordings
+
+## Stage 13B.8 coverage
+
+Eight writing clips run the development popup controller with synthetic selections and an offline mock provider. The other eight writing clips show illustrative result states. Settings clips use an isolated profile. These clips demonstrate the interface. Live AI quality, real microphone use and editor insertion require separate tests. The manifest identifies each clip and the silent WebM exports. For the owner’s private Teams check, use only the authorized empty self-chat composer and leave it unsent. Keep that account and conversation off-camera. Use a local disposable editor for a public insertion recording.
+
+## Earlier captures
+
+Stage 13B.1: actual Teams, Word and browser editor recordings remain pending because the desktop connection was unavailable. No owner Teams profile, contact list, draft or history is included. Selected-app and writing-preference GIFs/posters were replaced with fresh isolated packaged captures of the changed picker. Mock popup clips remain presentation previews and establish no external-editor compatibility.
+
+Stage 13B produced 25 animated GIFs with 25 PNG posters from actual packaged Electron windows: nine settings/empty-state clips and 16 deterministic mock popup previews. The popup captures inject presentation states over main-to-renderer IPC. They bypass the capture/controller/provider path and never Apply or Copy. No clip establishes live provider quality, physical editor compatibility or microphone behavior.
+
+The 37 original rows below remain the coverage index. “Delivered” describes the exact visible scope, not completion of the whole workflow. Full writing workflows remain pending even where a result preview exists. There are no fabricated placeholder assets.
+
+## Recording setup
+
+Use a disposable Windows account/VM or a new temporary application profile. Disable automatic selection, microphone and startup until each controlled test requires them. Never copy an owner's profile or open private chats/drafts. Use only the sample text below. A deterministic mocked provider is acceptable for a workflow recording if the real app/controller path is exercised and the clip is visibly labeled. Do not make paid requests without separate authorization. For real speech, use an explicitly authorized test microphone and transcription/writing account.
+
+Record the real app and local fixture at readable scale, 5–20 seconds per focused clip. Keep cursor movement deliberate, show the action and result, and add a caption naming the app/provider/model, mock/live status and compatibility boundary. Keep keys off-camera, use only masked key status and inspect every exported frame for usernames, paths, emails, notifications and private content. Export GIF plus an MP4/WebM where motion makes video useful; provide a PNG poster and update the manifest with dimensions, duration and measured bytes. Decode/play every export and inspect text/script legibility.
+
+For insertion acceptance use a disposable clipboard with test content. Check control/process ownership, the original caret/selection, changed-target rejection, stale-session rejection, Unicode/multiline behavior, clipboard restoration and Undo. Never simulate Enter/Send. The owner authorized a private check in the existing empty self-chat only.
+
+## Coverage by original recording number
+
+| # | Feature | Delivered scope | Exact remaining recording |
+| --- | --- | --- | --- |
+| 01 | Provider and model setup | Settings only: switch unconfigured providers. [GIF](media/ai-providers.gif) | Open the provider drawer, enter a recording-only key off-camera, save, test and select a model. Show masked status and model picker; never show the key. |
+| 02 | Improve | Improve Writing runs on a synthetic selection and displays an offline mock response. The output switches from English to Hindi. [GIF](media/improve-writing.gif) | Select “i has sent teh file to the team.” in a safe local fixture; invoke Improve, switch output language, review, then demonstrate verified Apply or explicit Copy. |
+| 03 | Fix Grammar | Fix Grammar runs on a synthetic selection and displays an offline mock response. [GIF](media/fix-grammar.gif) | Select “She go to the meeting yesterday.”, invoke Fix Grammar, compare and Copy or safely Apply. |
+| 04 | Professional | Professional runs on a synthetic selection and displays an offline mock response. [GIF](media/professional.gif) | Select “Send me that file soon please.”, choose Professional, review and Copy or safely Apply. |
+| 05 | Friendly | Friendly runs on a synthetic selection and displays an offline mock response. [GIF](media/friendly.gif) | Select “Your request has been received today.”, choose Friendly, review and Copy or safely Apply. |
+| 06 | Simplify | Simplify runs on a synthetic selection and displays an offline mock response. [GIF](media/simplify.gif) | Select “Please commence the review process today.”, open More, choose Simplify and review the result. |
+| 07 | Shorten | Shorten runs on a synthetic selection and displays an offline mock response. [GIF](media/shorten.gif) | Select “I am writing to let you know that the draft is ready.”, open More → Shorten, compare and copy. |
+| 08 | Rewrite | Rewrite runs on a synthetic selection and displays an offline mock response. [GIF](media/rewrite.gif) | Select “We will discuss the proposal tomorrow.”, choose Rewrite, compare and copy. |
+| 09 | Expand | Expand runs on a synthetic selection and displays an offline mock response. [GIF](media/expand.gif) | Select “The meeting starts at three today.”, choose Expand and check added details before copying. |
+| 10 | Change Tone | Mock polite-tone result preview. [GIF](media/change-tone.gif) | Select a synthetic request, open the tone menu, choose Polite and review; the current clip does not show menu interaction. |
+| 11 | More Variations | Mock alternative chips and alternate result state. [GIF](media/more-variations.gif) | Generate a synthetic result, click a variation chip, request More and choose an alternative. Show the actual action flow. |
+| 12 | Custom Instructions | Mock result plus actual saved preference in personalization clip. [GIF](media/custom-instructions.gif) | Set “Use short sentences.”, select a synthetic paragraph, invoke the custom-instruction action and compare the generated result. |
+| 13 | Personal Writing Style | Actual enabled Friendly/Concise settings. [GIF](media/personalization.gif) | Keep personalization on, generate the same synthetic passage before/after and review the effect. Label a deterministic provider mock if used. |
+| 14 | Personal Dictionary | Actual saved synthetic term TypeEaseAI. [GIF](media/personalization.gif) | Add TypeEaseAI, generate a passage containing it and inspect spelling/case preservation. Include a protected-vocabulary guard outcome without claiming a guarantee. |
+| 15 | Smart Reply | Mock Professional/Friendly Copy-only results. [GIF](media/smart-reply.gif) | Select “Can we meet on Friday afternoon?”, choose each reply style and explicitly copy a draft into an empty local fixture; never send. |
+| 16 | Summarize | Mock short summary Copy-only result. [GIF](media/summarize.gif) | Select an accessible synthetic read-only paragraph, capture with Ctrl+Alt+Space, choose summary type and Copy. Show the unchanged source. |
+| 17 | Explain | Mock simple explanation Copy-only result. [GIF](media/explain.gif) | Capture a synthetic read-only sentence about p95 latency, choose Explain Simply/Detailed and Copy; show the unchanged source. |
+| 18 | Translation | Mock English-to-Hindi result; Improve clip opens dropdown. [GIF](media/translation.gif) | Capture synthetic Hindi/English passages, use the language dropdown, generate both directions and review script/meaning. Include Roman Hinglish output as a separate run. |
+| 19 | Transliteration | Mock results for both explicit Hindi directions. [GIF](media/transliteration.gif) | Open the transliteration menu for Hindi “कल सुबह बैठक होगी।” and Roman Hindi “kal subah baithak hogi”; invoke each direction, review and Copy. |
+| 20 | Manual Voice Typing | Pending microphone and provider recording. | In a fresh profile configure OpenAI/Groq, open the actual drawer, Record “The meeting starts at noon.”, show microphone activity, Stop & transcribe, review and Copy. |
+| 21 | Push-to-Talk | Pending physical hold/release and floating waveform. | In an empty local editor hold an approved shortcut beyond 300 ms, speak the same sentence, show the real waveform, release either key and review the transcript. |
+| 22 | Voice shortcut configuration | Actual Ctrl+Space selection; no key press/registration proof. [GIF](media/voice-settings.gif) | Choose Ctrl+F9 and show the approved list, hide the main window, test hold/release, then show main-window pause. Capture configuration without recording owner input. |
+| 23 | Spoken/output language | Actual English spoken and Hindi preferred-output settings. [GIF](media/voice-settings.gif) | Record three separate runs: Hindi speech → Roman Hinglish, English speech → Hindi, and Urdu output. Show both settings, real speech result and script review; use authorized transcription/writing accounts. |
+| 24 | Optional voice improvement | Pending speech and writing-provider comparison. | Record a rough synthetic sentence in Original/preserve, then a chosen improvement mode; show original and improved/converted text. Label provider/model and review meaning. |
+| 25 | Guarded voice insertion | Pending physical Edit/Notepad acceptance. | Use a disposable local Edit fixture and modern Notepad draft. Enable auto-insert, dictate multiline/Unicode text at a mid-text caret, verify caret insertion and one Undo. Cancel after changing target/caret and confirm no stale insertion. Use a disposable clipboard, never owner clipboard. |
+| 26 | Voice Copy fallback | Pending real overlay/fallback recording; Teams stays Copy-only. | In a safe local unsupported-editor fixture dictate, show “Cannot verify safe insertion. Use Copy.”, explicitly copy and paste into that fixture. Do not open a private chat or depict Teams direct insertion. |
+| 27 | Per-app writing modes | Actual global Friendly and Notepad Professional preferences. [GIF](media/per-app-modes.gif) | Capture the same synthetic passage in the allowed test app and confirm its Professional default. Compare a second allowed fixture using the global default. |
+| 28 | Selected-app restriction | Actual off → restricted-to-Notepad preferences. [GIF](media/selected-apps.gif) | Use two disposable local apps, allow only one, show allowed capture/PTT and blocked capture/PTT in the other. Verify no cloud call for the denied app. |
+| 29 | Capture policy | Pending capture-policy menu and editor behavior. | Show automatic, clipboard, shortcut-only and Off policies for a synthetic test app. Exercise each in an isolated fixture, including exclusions; use a disposable clipboard. |
+| 30 | History | Actual empty History only. [GIF](media/history-dashboard.gif) | Generate synthetic entries with history on, then show search, app/mode filters, Copy, individual deletion and clear confirmation. Do not import real history. |
+| 31 | Dashboard | Actual zero-count Dashboard only. [GIF](media/history-dashboard.gif) | Generate synthetic usage and show updated counts. Disable text history and distinguish remaining usage metadata from saved text. |
+| 32 | Privacy and retention | Actual history on/Forever → off preferences; 30d saved while hidden. [GIF](media/privacy.gif) | With synthetic rows, choose visible retention, restart to exercise expiry, disable history and confirm new text is absent. Explicitly clear old rows and show the result. |
+| 33 | Themes | Actual Dark, Light and Follow Windows selections. [GIF](media/themes.gif) | Optionally record a Windows theme change under a disposable account to show Follow Windows tracking. No settings-selection gap remains. |
+| 34 | System tray | Pending Windows tray interaction. | Close the isolated app to tray, reopen from its real icon/menu and Exit. Keep unrelated tray notifications and account details out of view. |
+| 35 | Auto-start | Actual startup-off setting only; OS writes blocked. [GIF](media/installation-policy.gif) | In a disposable VM enable launch at sign-in, restart/sign in, verify hidden startup/reopen and disable it. Do not change owner registration. |
+| 36 | Installer and first launch | Pending clean-VM lifecycle and onboarding. | In a disposable Windows x64 VM verify installer hash, install per-user, choose shortcuts, launch with no keys/history, then test upgrade retention and uninstall retention. Record unsigned warning accurately. |
+| 37 | Update policy | Actual About screen with disabled production updates. [GIF](media/installation-policy.gif) | No live update is available to record. Retain the disabled status; only test a real update after a trusted release source and signing publisher are authorized in a later stage. |
+
+## Playback and publication scope
+
+Each GIF loops indefinitely with three seconds per frame. Settings clips are 1100 × 760; popup previews are 430 × 360. Captures contain no mouse cursor, and some preference changes are driven through real settings IPC rather than pointer clicks. They are state walkthroughs. The GIF parser and Windows decoder verify frame counts and delays; contact sheets and full-size exports are inspected separately. The manifest is intended for Stage 13D.2 reuse. No website, deployment or final Stage 13C Evidence Pack is part of this work.
+
+No MP4/WebM was exported in Stage 13B. These short state clips have no recorded audio or continuous cursor motion; the measured GIF sizes are suitable for direct repository previews. Video paths stay null instead of pointing at missing files. Record hardware/live workflows first, then prepare video renditions from those actual recordings.

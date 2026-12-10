@@ -1,0 +1,24 @@
+%% Language processing pipeline
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Selected text<br/>language detection"]:::step
+  N2["Writing mode / direction<br/>translate or transliterate"]:::step
+  N1 --> N2
+  N3["Prompt + preferences<br/>dictionary / style"]:::step
+  N2 --> N3
+  N4["ScriptGuard<br/>validate result"]:::step
+  N3 --> N4
+  N5["Speech hint<br/>Auto + 9 choices"]:::step
+  N4 --> N5
+  N6["Transcription provider<br/>recognition only"]:::step
+  N5 --> N6
+  N7["Original transcript<br/>separate intermediate"]:::step
+  N6 --> N7
+  N8["Output preference<br/>Preserve + 11 choices"]:::step
+  N7 --> N8
+  N9["Optional writing conversion<br/>language / style"]:::step
+  N8 --> N9
+  N10["Validate output<br/>corrective retry when safe"]:::step
+  N9 --> N10
+  N11["Review / Copy / Insert<br/>target policy applies"]:::step
+  N10 --> N11

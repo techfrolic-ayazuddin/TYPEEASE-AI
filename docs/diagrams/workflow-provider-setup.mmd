@@ -1,0 +1,16 @@
+%% Writing provider setup
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Open Settings<br/>writing provider"]:::step
+  N2["Enter key / endpoint<br/>where required"]:::step
+  N1 --> N2
+  N3["Select or enter model<br/>provider dependent"]:::step
+  N2 --> N3
+  N4["Test connection<br/>explicit request"]:::step
+  N3 --> N4
+  N5["If validation fails<br/>show error, keep settings"]:::step
+  N4 -.-> N5
+  N6["Save credential<br/>Windows encrypted storage"]:::step
+  N4 -.-> N6
+  N7["Run writing action<br/>active provider only"]:::step
+  N4 -.-> N7

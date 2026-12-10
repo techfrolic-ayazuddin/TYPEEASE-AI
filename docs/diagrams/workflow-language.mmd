@@ -1,0 +1,16 @@
+%% Translation and transliteration
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Select text<br/>capture and detect"]:::step
+  N2["Choose language action<br/>explicit direction"]:::step
+  N1 --> N2
+  N3["Provider transform<br/>script instructions"]:::step
+  N2 --> N3
+  N4["Validate script<br/>ScriptGuard"]:::step
+  N3 --> N4
+  N5["If wrong script<br/>one corrective retry"]:::step
+  N4 -.-> N5
+  N6["If still invalid<br/>show error / Copy"]:::step
+  N4 -.-> N6
+  N7["Apply only to valid target<br/>otherwise Copy"]:::step
+  N4 -.-> N7

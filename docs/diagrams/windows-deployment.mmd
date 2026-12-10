@@ -1,0 +1,13 @@
+%% Windows deployment architecture
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["TypeScript / React build<br/>Electron assets"]:::step
+  N2["C# publish<br/>self-contained .NET 10 helper"]:::step
+  N3["SQL.js WASM + licenses<br/>packaged resources"]:::step
+  N4["electron-builder<br/>Windows x64 NSIS"]:::step
+  N5["Per-user install<br/>no elevation"]:::step
+  N6["Application start<br/>main window + tray"]:::step
+  N7["%APPDATA%/typeease-ai<br/>settings, secrets, DB"]:::step
+  N8["Uninstall<br/>user data retained"]:::step
+  N9["Update policy<br/>disabled"]:::step
+  N10["Future signed feed<br/>hash + publisher verification"]:::step

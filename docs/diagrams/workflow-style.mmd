@@ -1,0 +1,16 @@
+%% Personal writing style
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Set style preferences<br/>Settings"]:::step
+  N2["Save locally<br/>style profile"]:::step
+  N1 --> N2
+  N3["Select text<br/>choose writing mode"]:::step
+  N2 --> N3
+  N4["Review styled result<br/>popup"]:::step
+  N3 --> N4
+  N5["If style unavailable<br/>edit profile"]:::step
+  N4 -.-> N5
+  N6["If target stale<br/>Copy"]:::step
+  N4 -.-> N6
+  N7["Apply only if verified<br/>guarded replacement"]:::step
+  N4 -.-> N7

@@ -1,0 +1,18 @@
+%% Selected-text writing workflow
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Select text<br/>supported editable target"]:::step
+  N2["Invoke action<br/>button or shortcut"]:::step
+  N1 --> N2
+  N3["Check target / policy<br/>sensitive app exclusion"]:::step
+  N2 --> N3
+  N4["Send to active AI provider<br/>explicit cloud request"]:::step
+  N3 --> N4
+  N5["Stream and validate<br/>cancel / retry if needed"]:::step
+  N4 --> N5
+  N6["Review popup<br/>mode and alternatives"]:::step
+  N5 --> N6
+  N7["Apply<br/>reverify focus and selection"]:::step
+  N6 --> N7
+  N8["If stale / read-only<br/>Copy or retry"]:::step
+  N7 --> N8

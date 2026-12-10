@@ -1,0 +1,16 @@
+%% Voice output language
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Choose spoken hint<br/>recognition setting"]:::step
+  N2["Choose output preference<br/>Preserve or language"]:::step
+  N1 --> N2
+  N3["Record / transcribe<br/>original transcript"]:::step
+  N2 --> N3
+  N4["Convert if needed<br/>writing provider"]:::step
+  N3 --> N4
+  N5["If conversion fails<br/>review original / error"]:::step
+  N4 -.-> N5
+  N6["Validate script<br/>corrective retry"]:::step
+  N4 -.-> N6
+  N7["Insert or Copy<br/>target policy"]:::step
+  N4 -.-> N7

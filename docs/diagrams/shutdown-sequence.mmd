@@ -1,0 +1,17 @@
+%% Application shutdown
+sequenceDiagram
+  participant A0 as User
+  participant A1 as Tray / window
+  participant A2 as Electron main
+  participant A3 as Voice / AI work
+  participant A4 as Storage
+  participant A5 as Native helper
+  A0->>A1: Exit
+  A1->>A2: Quit request
+  A2->>A3: Cancel active sessions
+  A3->>A2: Release audio / requests
+  A2->>A4: Flush pending writes
+  A4->>A2: Persistence complete
+  A2->>A5: Graceful helper shutdown
+  A5->>A2: Exit / process cleanup
+  A2->>A0: Application exits

@@ -1,0 +1,26 @@
+%% Level 1 data flow
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["1. Capture selection<br/>helper / Windows UIA"]:::step
+  N2["2. Validate policy<br/>app, password, target"]:::step
+  N1 --> N2
+  N3["3. Prepare request<br/>mode, language, preferences"]:::step
+  N2 --> N3
+  N4["4. Stream response<br/>active writing provider"]:::step
+  N3 --> N4
+  N5["5. Validate output<br/>ScriptGuard, request state"]:::step
+  N4 --> N5
+  N6["6. Review result<br/>popup / Copy"]:::step
+  N5 --> N6
+  N7["7. Reverify + Apply<br/>helper guarded replacement"]:::step
+  N6 --> N7
+  N8["8. Store event<br/>history opt-in + usage"]:::step
+  N7 --> N8
+  N9["Voice branch: capture audio<br/>memory bounded"]:::step
+  N8 --> N9
+  N10["Transcribe<br/>OpenAI or Groq cloud"]:::step
+  N9 --> N10
+  N11["Optional conversion<br/>writing provider"]:::step
+  N10 --> N11
+  N12["Insert or Copy<br/>fresh target check"]:::step
+  N11 --> N12
