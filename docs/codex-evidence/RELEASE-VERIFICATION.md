@@ -1,6 +1,6 @@
 # Release verification
 
-Stage 13D.1 rehashed the same installer and all 405 payload files in both saved trees. Published source at `440de88` matches the current 341 manifest paths after line-ending normalization; the only build-manifest content change is the documentation allowlist in `.gitignore`. The original manifest and installer remain unchanged. The pack PDF retains its Stage 13C Git snapshot.
+Stage 13D.1 rehashed the same installer and all 405 payload files in both saved trees. The source comparison checked all 341 manifest paths against published source at `440de88` after line-ending normalization. The documentation allowlist in `.gitignore` was the only content difference from the build manifest. The manifest records the original build inputs.
 
 **REL-001.** Canonical local installer verified on 10 December 2026.
 
@@ -21,6 +21,8 @@ Stage 13D.1 rehashed the same installer and all 405 payload files in both saved 
 
 **REL-003.** The packaged fresh-profile check showed 12 provider entries with no configured credential and no actual provider fetch attempts. History and personalization began empty. The artifact scan found no recognized key pattern in the payload and one synthetic fixture in the public candidate source. Actual credentials are managed through the Windows-backed local credential store. A retained profile can still have prior settings.
 
-The build-time source inventory covers 341 files, including then-current working-tree content in addition to Git HEAD. All 341 hashes matched the worktree before Stage 13C allowlist integration. The repeat check after integration found only the changed `.gitignore`. The installer’s manifest stays fixed. There is no current public installer link.
+The build-time source inventory includes the working tree as well as the Git baseline. All 341 hashes matched the worktree before the documentation allowlist was added. The repeat check then identified the `.gitignore` change.
+
+An unauthenticated download on 11 December 2026 matched the size and SHA-256 above. The GitHub API asset metadata, direct download response size and published checksum were also checked on 11 December 2026. [Public v1.0.0 prerelease](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.0.0) · [Installer download](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.0.0/TypeEase-AI-Setup-1.0.0.exe) · [SHA256SUMS.txt](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.0.0/SHA256SUMS.txt).
 
 Physical install, upgrade, uninstall, production microphone acceptance and production update remain pending. The candidate has no Authenticode signature and no configured production update feed. See the [owner checklist](SUBMISSION-CHECKLIST.md) and [known limitations](KNOWN-LIMITATIONS.md).

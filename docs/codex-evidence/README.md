@@ -1,12 +1,12 @@
-# TypeEase AI · Codex Evidence Pack
+# TypeEase AI — Codex Evidence Pack
 
-**GeeksforGeeks × OpenAI Build with Codex** · Stage 13C · 10 December 2026
-
-Publication update: application source is now public at `440de88`. The 23-page PDF and its Markdown preserve the earlier Stage 13C snapshot, including its then-current Git baseline. The [release verification](RELEASE-VERIFICATION.md) records current source consistency, fresh checks and the [published Windows prerelease](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.0.0). The owner authorized publication in Stage 13D.2C. The publication safety review covered these 17 files. Independent sign-off was unavailable.
+**GeeksforGeeks × OpenAI Build with Codex**
 
 TypeEase AI brings writing actions to the Windows editor where the user is already working. Codex helped implement and verify the application and native helper. The owner set requirements, tested real editors and rejected premature acceptance when a Teams hold failed before Listening.
 
-**Start with the [evidence pack PDF](TYPEEASE-CODEX-EVIDENCE-PACK.pdf) or its [editable Markdown](TYPEEASE-CODEX-EVIDENCE-PACK.md).** The published Windows x64 prerelease is unsigned. The latest verified suite passed 1,333 application and native cases. Physical Voice Typing, the clean-VM installer lifecycle and detailed organizer requirements remain open.
+**Start with the [Evidence Pack PDF](TYPEEASE-CODEX-EVIDENCE-PACK.pdf) or the [Markdown version](TYPEEASE-CODEX-EVIDENCE-PACK.md).** The release verification records 1,333 application and native test passes within its stated scope. Real-editor Voice Typing, the clean-VM installer lifecycle and detailed organizer requirements remain open.
+
+The Windows x64 prerelease is unsigned. See the [product website](https://typeeaseai.netlify.app/), [release notes](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.0.0), [installer download](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.0.0/TypeEase-AI-Setup-1.0.0.exe) and [SHA-256 checksums](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.0.0/SHA256SUMS.txt).
 
 | Read next | Contents |
 | --- | --- |

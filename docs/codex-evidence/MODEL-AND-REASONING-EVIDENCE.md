@@ -1,5 +1,9 @@
 # Model and reasoning-effort evidence
 
+Medium was recorded for writing preferences, initial Manual Voice Typing and repeatable final release verification. The packaged credential review and Teams first-hold investigation used High for QA that crossed process or profile boundaries. The credential review used a fresh-profile comparison and a payload scan. The Teams investigation used a state trace and the owner’s physical reproduction, which kept first-hold acceptance open. [Release verification](RELEASE-VERIFICATION.md) · [Human–Codex collaboration](HUMAN-CODEX-COLLABORATION.md).
+
+## Recorded settings appendix
+
 The table uses the recorded Codex `turn_context` model and effort at the matching user instruction. It covers selected turns. Settings can change within a session. Dates below are calendar dates in India for the listed turns. Session codes identify local records through sanitized excerpts in this pack.
 
 | Task | Date | Model | Effort | Work and scope | Evidence |

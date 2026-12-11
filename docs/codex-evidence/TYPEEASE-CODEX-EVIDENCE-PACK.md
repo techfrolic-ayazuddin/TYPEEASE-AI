@@ -1,18 +1,37 @@
-# TypeEase AI
-
-**Write Anywhere. Improve Everywhere.**
-
-## 1. Codex Evidence Pack
+# TypeEase AI — Codex Evidence Pack
 
 GeeksforGeeks × OpenAI Build with Codex
 
 **Windows desktop application · Version 1.0.0**
 
-Prepared 10 December 2026
-
 TypeEase AI brings editing, translation and dictation to the Windows writing workflow. This pack documents the owner’s requirements, the work completed with Codex, and the results available for review.
 
-A working local release candidate and scoped verification are available. Physical acceptance and organizer-specific submission details remain open.
+[Product website](https://typeeaseai.netlify.app/) · [Public source](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI) · [Windows x64 prerelease](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.0.0)
+
+## 1. Contents
+
+- [2. Executive summary](#2-executive-summary)
+- [3. Problem and originality](#3-problem-and-originality)
+- [4. Product overview](#4-product-overview)
+- [5. Development timeline](#5-development-timeline)
+- [6. Official lifecycle evidence](#6-official-lifecycle-evidence)
+- [7. Codex capability and fit](#7-codex-capability-and-fit)
+- [8. Prompt evidence](#8-prompt-evidence)
+- [9. Models and reasoning effort](#9-models-and-reasoning-effort)
+- [10. Human and Codex collaboration](#10-human-and-codex-collaboration)
+- [11. Engineering decisions](#11-engineering-decisions)
+- [12. Selected-text and writing defects](#12-selected-text-and-writing-defects)
+- [13. Voice, launch and shortcut defects](#13-voice-launch-and-shortcut-defects)
+- [14. Testing and performance](#14-testing-and-performance)
+- [15. Automation](#15-automation)
+- [16. Security and privacy](#16-security-and-privacy)
+- [17. Working product evidence](#17-working-product-evidence)
+- [18. Final release verification](#18-final-release-verification)
+- [19. Git and source traceability](#19-git-and-source-traceability)
+- [20. Known limitations](#20-known-limitations)
+- [21. Judging criteria](#21-judging-criteria)
+- [22. Submission checklist](#22-submission-checklist)
+- [23. Evidence index](#23-evidence-index)
 
 ## 2. Executive summary
 
@@ -20,33 +39,9 @@ TypeEase AI reduces the need to move text between a Windows editor and a separat
 
 Codex helped work through the Electron application, a .NET Windows helper, provider integration, language handling, local storage, tests and NSIS distribution. The owner set requirements, supplied real-world editor metadata, and reported when Teams failed before Listening. The hard parts were target ownership, popup focus, preserving writing language, event races and packaged credential isolation.
 
-The current app tests passed 998 cases. The native suite passed 335 selected cases. Three live app cases were skipped and 13 interactive native cases were excluded. Typecheck, strict lint and a production bundle passed. The local Windows x64 candidate is unsigned. This stage independently matched all 405 paths and SHA-256 hashes in both the saved extraction and the unpacked candidate against the build inventory. A fresh profile started with 12 unconfigured providers.
+The release verification recorded 998 application and 335 native passes. Three live-provider cases were skipped and 13 interactive native cases were excluded. Typecheck, strict lint and the production bundle passed. The unsigned Windows x64 installer is published as a prerelease. The saved extraction and unpacked candidate each matched all 405 paths and SHA-256 hashes in the build inventory. A fresh profile started with 12 unconfigured providers.
 
 Some third-party editors cannot be verified for safe automatic insertion. The current evidence does not close Teams first-hold, Word insertion, live microphone or physical installer lifecycle acceptance. The official detailed judging and form requirements are pending.
-
-### Contents
-
-1. [Problem and originality](#3-problem-and-originality)
-2. [Product overview](#4-product-overview)
-3. [Development timeline](#5-development-timeline)
-4. [Official lifecycle evidence](#6-official-lifecycle-evidence)
-5. [Codex capability and fit](#7-codex-capability-and-fit)
-6. [Prompt evidence](#8-prompt-evidence)
-7. [Models and reasoning effort](#9-models-and-reasoning-effort)
-8. [Human and Codex collaboration](#10-human-and-codex-collaboration)
-9. [Engineering decisions](#11-engineering-decisions)
-10. [Selected-text and writing defects](#12-selected-text-and-writing-defects)
-11. [Voice, launch and shortcut defects](#13-voice-launch-and-shortcut-defects)
-12. [Testing and performance](#14-testing-and-performance)
-13. [Automation](#15-automation)
-14. [Security and privacy](#16-security-and-privacy)
-15. [Working product evidence](#17-working-product-evidence)
-16. [Final release verification](#18-final-release-verification)
-17. [Git and source traceability](#19-git-and-source-traceability)
-18. [Known limitations](#20-known-limitations)
-19. [Judging criteria](#21-judging-criteria)
-20. [Submission checklist](#22-submission-checklist)
-21. [Evidence index](#23-evidence-index)
 
 ## 3. Problem and originality
 
@@ -100,7 +95,7 @@ Desktop and native helper
   → Languages, preferences and Voice Typing
   → Installer and technical documentation
   → Owner editor feedback and corrective work
-  → Verified local candidate → physical acceptance open
+  → Published Windows prerelease → physical acceptance open
 ```
 
 Owner feedback changed priorities from additional features to diagnosing actual editor focus, first-hold behavior, credential history, and shortcut conflict handling. The records preserve earlier failures. Stage dates summarize observed sessions and commits, with no claim of an individually dated or committed milestone for every stage.
@@ -109,20 +104,11 @@ PROMPT-001 through PROMPT-017, SESSION-001 through SESSION-003, GIT-001.
 
 ## 6. Official lifecycle evidence
 
-The official organizer page presents an invite-based program, five workshop checkpoints in a 90-minute workshop, and a contest submission workflow. The owner provided a separate eight-stage contest framework with Understand and Automate as endpoints. The full contest brief was unavailable for verification. OFF-001, OFF-002. [GeeksforGeeks organizer page](https://www.geeksforgeeks.org/build-with-codex).
+The organizer’s public overview describes five checkpoints in a 90-minute workshop and a separate contest. OFF-001. [GeeksforGeeks organizer page](https://www.geeksforgeeks.org/build-with-codex).
 
-| Position | Label available | Official coverage status |
-| --- | --- | --- |
-| 1 | Understand, owner-supplied | Partial. Requirements and initial implementation evidence are available. |
-| 2 | Unverified | Missing official name and objective. |
-| 3 | Unverified | Missing official name and objective. |
-| 4 | Unverified | Missing official name and objective. |
-| 5 | Unverified | Missing official name and objective. |
-| 6 | Unverified | Missing official name and objective. |
-| 7 | Unverified | Missing official name and objective. |
-| 8 | Automate, owner-supplied | Partial. Repeatable local automation is demonstrated. |
+The project record starts with the owner’s Windows writing requirements and the design of the desktop trust boundaries. It follows implementation of writing, language and voice workflows, then debugging informed by owner editor tests. Regression suites, packaged smoke tests and payload checks document verification. Scripts cover repeatable startup, diagnostics, packaging and documentation. The lifecycle mapping links each of these project activities to evidence and review limits.
 
-Eight project activities are available for a later crosswalk. They cover initial discovery, trust boundaries, writing and language implementation, Voice Typing and shortcuts, corrective debugging, verification, release documentation, and local automation. Each activity has prompt or requirement evidence, implementation, verification scope, and remaining limits in the appendix. No six missing official labels have been inferred.
+The owner supplied an eight-stage contest outline beginning with Understand and ending with Automate. The six intermediate labels and official objectives could not be verified. OFF-002.
 
 [Development lifecycle mapping](DEVELOPMENT-LIFECYCLE-MAPPING.md) · [Judging criteria mapping](JUDGING-CRITERIA-MAPPING.md).
 
@@ -164,39 +150,17 @@ Early requirements without recoverable original wording are labeled as stage rep
 
 ## 9. Models and reasoning effort
 
-| Session and task | Model recorded | Effort recorded |
-| --- | --- | --- |
-| SESSION-001 · Stage 1 desktop implementation | gpt-6-luna | medium, then high |
-| SESSION-002 · Stage 10 language work | gpt-6.2-astra | high |
-| SESSION-002 · Stage 10.5A and 10.5D | gpt-6.1-sol | medium |
-| SESSION-002 · Stage 10.5E.1, 10.5E.2 and 11 | gpt-6-astra | high |
-| SESSION-002 · Stage 12 | gpt-6.1-sol | medium |
-| SESSION-003 · Stage 13A | gpt-6-sol | high |
-| SESSION-003 · Stage 13B through 13B.2 | gpt-6.1-sol | high |
-| SESSION-003 · Stage 13B.3 and 13B.4 | gpt-6-astra | high |
-| SESSION-003 · Stage 13B.7 and 13B.8 | gpt-6.2-astra | high |
-| SESSION-003 · Stage 13B.15 and Stage 13C | gpt-6.2-sol | medium and xhigh, respectively |
+Medium was recorded for routine feature work such as writing preferences and the initial Manual Voice Typing workflow. The final installer verification also used Medium for repeatable smoke and artifact checks. UI work followed existing components and used targeted validation. Documentation required structured source checks and review, with effort varying by recorded task.
 
-The model and effort columns come from matched development-turn metadata. They establish what ran. They do not establish the reason a setting was chosen, benchmark superiority, or the settings of unreviewed turns.
+Two QA investigations used High. The packaged credential review compared retained and fresh profiles and checked the installer payload. The Teams first-hold investigation traced startup across Electron and the native helper, then used the owner’s reproduction to keep acceptance open. These examples show how task scope, regression tests and human review bounded the work.
 
-Retrospectively, broad early code exploration and cross-layer voice debugging suited careful analysis across several components. Deterministic packaging and verification also benefited from using existing scripts and comparing outputs. Exact effort-selection rationale was unavailable. The earliest automatic model selection and the standalone capture shortcut instruction have unresolved settings.
-
-[Model and reasoning evidence](MODEL-AND-REASONING-EVIDENCE.md).
+The strategy is a retrospective account of task fit. The supporting appendix preserves exact recorded settings, including higher-effort work, and identifies gaps in the historical record. [Model and reasoning evidence](MODEL-AND-REASONING-EVIDENCE.md).
 
 ## 10. Human and Codex collaboration
 
-The owner chose a Windows-first writing experience and introduced writing controls, source-language expectations, Voice Typing preferences and per-app restrictions. The requirements changed in response to regular use. The owner supplied bug screenshots, sample metadata from authorized empty editors, and actual acceptance results.
+The developer set the Windows-first requirements, including language preservation, per-app controls and configurable shortcuts. Codex implemented the workflows and added focused regression tests. The developer’s feedback led to changes in popup behavior, a comparison of retained and fresh credential profiles, and a shortcut editor that can roll back failed registration.
 
-| Owner contribution | Follow-through |
-| --- | --- |
-| Requested Custom Instructions, shorter writing flows and themed provider controls | Codex followed existing UI patterns, tracked popup focus transitions, and reviewed dropdown clipping. |
-| Reported credential visibility after testing an install | Codex compared retained and fresh profiles and audited the installer payload. |
-| Saw a blinking caret in Teams while the diagnostic showed a read-only Document | Codex introduced a targeted wait and scoped evidence checks. Further samples exposed a writable Edit, without automatic acceptance. |
-| Reported a password warning and several attempts before first Listening | Codex separated missing target evidence from confirmed password evidence and traced cancellation. The owner reported the first hold still failed in a later build. |
-| Requested a customizable Capture Selected Text shortcut | Codex implemented recording, conflict feedback, immediate application, persistence and a safe rollback path. |
-| Asked for evidence of the finished product | Codex prepared sourced diagrams, scoped media and verification notes. The owner retains physical acceptance and publication decisions. |
-
-No private Teams conversation, contact list, audio or identity detail is needed to show this collaboration. HUMAN-001 through HUMAN-004.
+For Teams and Word, the developer tested disposable editors and supplied metadata. Codex traced focus and recording startup. The developer confirmed that Teams still failed to enter Listening on the first hold in a later build, so physical acceptance stayed open. Codex prepared the release checks and evidence pack, and the developer authorized publication. HUMAN-001 through HUMAN-004.
 
 [Human–Codex collaboration](HUMAN-CODEX-COLLABORATION.md).
 
@@ -279,7 +243,7 @@ Stage 12 measured about 0.11% idle CPU in a short run, 33.71–34.28 ms p95 for 
 
 Typed configuration and guarded diagnostics make failures easier to reproduce without exposing a draft. QA scripts use isolated profiles and deliberate fixtures. Packaging can be audited with SHA-256 over paths and data. Documentation and media have a separate provenance inventory.
 
-No remote publication, organizer submission or hosted CI run was performed for this pack. [Automation evidence](AUTOMATION-EVIDENCE.md).
+The automation record covers local execution. The GitHub release is a separate publication result. Hosted CI and competition submission are outside the recorded run. [Automation evidence](AUTOMATION-EVIDENCE.md).
 
 ## 16. Security and privacy
 
@@ -311,9 +275,9 @@ The collection contains 25 GIFs, 25 posters, and two silent WebM walkthroughs. T
 
 ## 18. Final release verification
 
-| Field | Local candidate |
+| Field | Published Windows x64 prerelease |
 | --- | --- |
-| Artifact | `release/TypeEase-AI-Setup-1.0.0.exe` |
+| Artifact | [TypeEase-AI-Setup-1.0.0.exe](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.0.0/TypeEase-AI-Setup-1.0.0.exe) |
 | Format | Version 1.0.0, Windows x64, NSIS, per-user |
 | Size | 180,137,013 bytes, 171.792 MiB |
 | Installer SHA-256 | `d956cdb87263b7c85204733c3202a8d56cfeae42ed572c426767d44c2db72fe3` |
@@ -325,13 +289,15 @@ The collection contains 25 GIFs, 25 posters, and two silent WebM walkthroughs. T
 | Fresh profile | 12 unconfigured providers, no provider requests, empty history and personalization |
 | Physical installation acceptance | Pending |
 
-Stage 13C checked the existing artifact. No installer was rebuilt. The release candidate is locally available for owner testing. Public hosting and release links remain pending. REL-001 through REL-003.
+GitHub lists this installer on the public v1.0.0 prerelease. The download response size, GitHub asset digest and published checksum matched the recorded artifact. Physical install, upgrade and uninstall acceptance remain open. REL-001 through REL-003.
+
+[Release notes](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.0.0) · [Published checksum](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.0.0/SHA256SUMS.txt)
 
 [Full release verification](RELEASE-VERIFICATION.md) · [Known limitations](KNOWN-LIMITATIONS.md).
 
 ## 19. Git and source traceability
 
-The public repository was accessible when checked. The local branch is `main`, at `0f83954986f282376122299825e40378ded2b3c3`. The release build includes later working-tree source. Git HEAD does not identify all 341 files present in the build-time source inventory. This stage added documentation and changed the public allowlist after that build.
+The build-time Git baseline was `0f83954`. The installer also included later working-tree source, recorded in a 341-file manifest. Commit `440de88` published the runtime source on `main`. The release verification relates that published source to the original manifest and records the documentation allowlist difference.
 
 | Date | Commit | Observed subject |
 | --- | --- | --- |
@@ -341,7 +307,7 @@ The public repository was accessible when checked. The local branch is `main`, a
 | 5 Dec 2026 | `ca27665` | feat: publish TypeEase AI through stage 7 |
 | 5 Dec 2026 | `c534cc5` | Initial commit |
 
-No commit was created, staged, rewritten or pushed by this evidence stage. A future publication can record the reviewed current work in a new commit and associate the already verified candidate and checksums with that source. GIT-001. [Public repository](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI).
+GIT-001. [Published runtime source](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/commit/440de88) · [Public repository](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI).
 
 ## 20. Known limitations
 
@@ -366,9 +332,9 @@ Weights are owner-provided planning references. The official contest rubric and 
 
 | Criterion | Provisional marks | Traceable evidence | Gap |
 | --- | ---: | --- | --- |
-| Lifecycle Coverage and Depth | 30 | Initial owner request, project activity crosswalk, implementation, QA and automation. PROMPT-001, DEV-001, TEST-005, AUTO-001 through AUTO-005. | Six official labels and objectives unavailable. |
+| Lifecycle Coverage and Depth | 30 | Initial owner request, project activity crosswalk, implementation, QA and automation. PROMPT-001, DEV-001, TEST-005, AUTO-001 through AUTO-005. | Official crosswalk pending. |
 | Codex Capability Use and Fit | 25 | Native debugging, scoped tooling and packaging. BUG-005, BUG-007, DEV-006, HUMAN-002. | Live desktop automation attempt blocked. |
-| Model and Reasoning-Effort Discipline | 20 | Matched turn metadata across three selected sessions. SESSION-001 through SESSION-003. | Historic gaps and decision rationale unresolved. |
+| Model and Reasoning-Effort Discipline | 20 | Medium feature turns, High QA investigations, focused changes, regression tests and owner review. SESSION-001 through SESSION-003, SEC-002, HUMAN-003. | Some settings and the choice rationale are unknown. |
 | Working Result and Engineering Craft | 15 | Repeatable checks, current installer, isolated profile and media. TEST-005, REL-001 through REL-003. | Physical voice and installed lifecycle open. |
 | Problem Worth Solving and Originality | 10 | Native writing workflow, language preservation, app preferences and guarded voice behavior. DEV-001 through DEV-005. | No competitive benchmark or general adoption study. |
 
@@ -381,10 +347,10 @@ The matrix makes no claim about marks or ranking. [Judging criteria mapping](JUD
 | Eligibility, workshop and attendance | Public eligibility description verified. Account eligibility, attendance date and participant slot need owner confirmation. |
 | Detailed criteria and form | Obtain authorized official rubric, prior-work policy, exact form fields, date format and deadline. |
 | Project title | TypeEase AI – Write Anywhere. Improve Everywhere. |
-| Repository | Existing public repository verified. Reviewed release source and evidence pack await 13D.1. |
-| Evidence entry point | Repository evidence README and PDF prepared locally. Public URL awaits publication. |
-| Runnable Windows release | Local installer and SHA-256 verified. Public release URL awaits 13D.1. |
-| Product site | Future optional or form-dependent URL awaits 13D.2. |
+| Repository | [Public source on main](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI). |
+| Evidence entry point | Published [Evidence Pack directory](README.md) with Markdown and PDF. |
+| Runnable Windows release | Public [v1.0.0 prerelease](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.0.0) and [installer download](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.0.0/TypeEase-AI-Setup-1.0.0.exe). Confirm unsigned installer eligibility. |
+| Product site | [Live product website](https://typeeaseai.netlify.app/). Confirm any demonstration or video rules in the form. |
 | Account information | Owner handles private account email and workshop details in the authorized form. |
 | Submission | Pending. No form submitted. |
 

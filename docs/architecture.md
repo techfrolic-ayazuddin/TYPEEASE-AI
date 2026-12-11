@@ -2,7 +2,7 @@
 
 The [Codex Evidence Pack](codex-evidence/README.md) connects these design decisions to the development record, tests and Windows release verification.
 
-The [release verification record](codex-evidence/RELEASE-VERIFICATION.md) relates the published runtime source to the Stage 13B.15 installer.
+The [release verification record](codex-evidence/RELEASE-VERIFICATION.md) relates the published runtime source and the Windows x64 prerelease to the original installer build.
 
 ## Capture selected text shortcut
 

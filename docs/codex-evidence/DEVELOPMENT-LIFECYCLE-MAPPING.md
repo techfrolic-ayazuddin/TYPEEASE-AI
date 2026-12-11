@@ -1,19 +1,8 @@
 # Development lifecycle mapping
 
-The [public organizer page](https://www.geeksforgeeks.org/build-with-codex) establishes the event and describes five workshop checkpoints. The owner supplied an eight-stage contest framing from Understand through Automate. The full contest brief and official objectives were unavailable. OFF-001 and OFF-002 record that distinction.
+The public organizer overview describes five workshop checkpoints and a separate contest. The owner supplied an eight-stage contest outline with Understand and Automate as endpoints. The six intermediate labels and official objectives remain unverified. OFF-001 and OFF-002. [Public organizer overview](https://www.geeksforgeeks.org/build-with-codex).
 
-| Position | Official label available | Coverage of official requirement |
-| --- | --- | --- |
-| 1 | Understand, owner-supplied | Partial. Original discovery work survives. The official objective is unverified. |
-| 2 | Unverified | Missing official label and objective. |
-| 3 | Unverified | Missing official label and objective. |
-| 4 | Unverified | Missing official label and objective. |
-| 5 | Unverified | Missing official label and objective. |
-| 6 | Unverified | Missing official label and objective. |
-| 7 | Unverified | Missing official label and objective. |
-| 8 | Automate, owner-supplied | Partial. Local automation survives. The official objective is unverified. |
-
-The following project activities can be mapped to the official rubric once it is available. Their labels and order are editorial. Coverage here describes TypeEase evidence.
+The headings below describe TypeEase development activities. Each records the input, work performed and evidence available for review against the rubric once it is available.
 
 ## Understand the desktop workflow · Strong
 
@@ -61,6 +50,6 @@ The following project activities can be mapped to the official rubric once it is
 
 **Objective and input.** Make development startup, safe diagnostics, repeatable QA, publication of the native helper into local resources, and release checks script-driven. PROMPT-012 and PROMPT-017 cover recovery and release work. SESSION-003 records relevant gpt-6.1-sol and gpt-6.2-sol turns, at high and medium effort respectively.
 
-**Implementation and review.** Codex executed reproducible local scripts, with owner intervention when the helper held executable locks. AUTO-001 through AUTO-005 link source and reproducible checks. This evidence shows local automation. No successful remote release, submission workflow or live desktop automation test was observed.
+**Implementation and review.** Codex executed reproducible local scripts, with owner intervention when the helper held executable locks. AUTO-001 through AUTO-005 link the source and checks. The public prerelease is recorded separately. Live desktop automation and competition submission remain outside the verified automation scope. [Release verification](RELEASE-VERIFICATION.md).
 
 See the [prompt index](PROMPT-EVIDENCE-INDEX.md), [model evidence](MODEL-AND-REASONING-EVIDENCE.md) and [judging map](JUDGING-CRITERIA-MAPPING.md).

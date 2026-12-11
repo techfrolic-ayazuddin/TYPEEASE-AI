@@ -78,7 +78,7 @@ Electron, React, TypeScript and Vite power the desktop app. A C#/.NET helper han
 
 ## Built with Codex
 
-See the [Codex Evidence Pack](docs/codex-evidence) for development and testing evidence. Confirm editor compatibility before using Apply or automatic voice insertion in a new app. Use Copy when target verification is unavailable.
+See the [Codex Evidence Pack](docs/codex-evidence/README.md) for development, testing and release evidence. See the [product website](https://typeeaseai.netlify.app/) for feature walkthroughs. Confirm editor compatibility before using Apply or automatic voice insertion in a new app. Use Copy when target verification is unavailable.
 
 ## License
 
