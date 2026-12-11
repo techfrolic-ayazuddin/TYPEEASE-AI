@@ -5,11 +5,11 @@ Read this file completely before changing anything. Keep it current when the arc
 
 ## 1. Current stage
 
-Stage 13D.2H refreshes the public [Codex Evidence Pack](docs/codex-evidence/README.md) and records the verified website, Windows release and remaining acceptance checks. Its scope is documentation only. The organizer’s detailed rubric and form requirements still need confirmation.
+Stage 13D.3B updates the public [Codex Evidence Pack](docs/codex-evidence/README.md) with the verified organizer rubric and submission rules. See the [competition compliance report](docs/FINAL-COMPETITION-COMPLIANCE.md) for the eight stages, verification scope and eligibility checks the entrant completes privately.
 
 Stage 13D.2C publishes the reviewed documentation, Evidence Pack and existing Windows x64 installer with owner authorization. See the [public-file inventory](docs/PUBLIC-FILES.json) and [GitHub Releases](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases). The publication safety review passed. Independent Evidence Pack sign-off was unavailable. Older stage instructions below describe their own checkpoints.
 
-Stage 13C records Codex development evidence and verifies the existing unsigned 1.0.0 installer. See [the Evidence Pack](docs/codex-evidence/README.md) and [Stage 13C report](docs/stages/STAGE-13C.md). Physical Voice Typing and installer lifecycle acceptance and the detailed organizer requirements remain open. Stage 13D.2C records the owner publication authorization.
+Stage 13C records Codex development evidence and verifies the existing unsigned 1.0.0 installer. See [the Evidence Pack](docs/codex-evidence/README.md) and [Stage 13C report](docs/stages/STAGE-13C.md). Physical Voice Typing and installer lifecycle acceptance remain open. Stage 13D.2C records the owner publication authorization for that checkpoint.
 
 Stage 13B.14 separates Copy-only recording from optional insertion-adapter setup. See docs/stages/STAGE-13B.14.md for candidate verification and the single Firefox owner check, and docs/stages/STAGE-13B.14-ADR.md for the Windows input decision. Broad compatibility and physical first-hold acceptance remain open. A TSF prototype requires separate approval.
 

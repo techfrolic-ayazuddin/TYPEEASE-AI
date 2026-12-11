@@ -11,6 +11,6 @@
 | Stability and access | No completed eight-hour soak. Short CPU sample, warm render timings and synthetic data-query fixtures have limited scope. Full accessibility, Narrator, keyboard/contrast and mixed-DPI review remain open. |
 | Demos | Mock or synthetic scenes demonstrate UI flows. Voice settings captures have an idle microphone. Media cannot establish real editor insertion or live provider quality. |
 | Codex provenance | Three relevant implementation session records support selected tasks. Some historical instructions, settings, helper/agent or integration attribution, and actual model rationale remain unavailable. |
-| Competition compliance | Organizer public page is verified. Workshop-specific stage names, detailed rubric, entrant deadline/eligibility and form details require further official evidence. |
+| Competition compliance | The organizer’s stage names, weights, deadline rule and form fields are verified. Entrant-specific dates and eligibility require owner confirmation. Individual stage objectives and scoring descriptors remain unverified. |
 
 Current logic keeps the insertion guards when address, caret, ownership or current target proof is incomplete. A future Windows Text Services Framework study would require separate design, signing, cleanup and physical host acceptance. No TSF service was implemented or registered. [Engineering decisions](ENGINEERING-DECISIONS.md) · [Testing and QA](TESTING-AND-QA-EVIDENCE.md)

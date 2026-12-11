@@ -104,11 +104,18 @@ PROMPT-001 through PROMPT-017, SESSION-001 through SESSION-003, GIT-001.
 
 ## 6. Official lifecycle evidence
 
-The organizer’s public overview describes five checkpoints in a 90-minute workshop and a separate contest. OFF-001. [GeeksforGeeks organizer page](https://www.geeksforgeeks.org/build-with-codex).
+The Build Challenge form specifies eight stages in order. **Understand, Plan, Build, Test, Review, Document, Ship, Automate.** Its overall objective is an individual working project developed with Codex across the eight stages. The published rules give stage names and a shared objective. [GeeksforGeeks Build Challenge and submission form entry](https://www.geeksforgeeks.org/build-with-codex-access-code).
 
-The project record starts with the owner’s Windows writing requirements and the design of the desktop trust boundaries. It follows implementation of writing, language and voice workflows, then debugging informed by owner editor tests. Regression suites, packaged smoke tests and payload checks document verification. Scripts cover repeatable startup, diagnostics, packaging and documentation. The lifecycle mapping links each of these project activities to evidence and review limits.
-
-The owner supplied an eight-stage contest outline beginning with Understand and ending with Automate. The six intermediate labels and official objectives could not be verified. OFF-002.
+| Official lifecycle stage | TypeEase evidence |
+| --- | --- |
+| Understand | Windows writing brief and native editor boundary. PROMPT-001, DEV-001. |
+| Plan | Script-preserving defaults and desktop trust boundaries. PROMPT-003, SEC-001. |
+| Build | Writing rules, guarded voice and capture shortcut rollback. DEV-002 through DEV-004. |
+| Test | Isolated smoke, regression and package checks. PROMPT-009, TEST-002, TEST-005. |
+| Review | Credential profile comparison and owner-assisted Teams investigation. PROMPT-011, BUG-006, SEC-002. |
+| Document | Software design, user guide and diagrams. PROMPT-010, DEV-006. |
+| Ship | Public Windows prerelease, payload comparison and checksum. PROMPT-017, REL-001 through REL-003. |
+| Automate | Local startup, diagnostics, test, packaging and document export runs. AUTO-001 through AUTO-005. |
 
 [Development lifecycle mapping](DEVELOPMENT-LIFECYCLE-MAPPING.md) · [Judging criteria mapping](JUDGING-CRITERIA-MAPPING.md).
 
@@ -150,11 +157,11 @@ Early requirements without recoverable original wording are labeled as stage rep
 
 ## 9. Models and reasoning effort
 
-Medium was recorded for routine feature work such as writing preferences and the initial Manual Voice Typing workflow. The final installer verification also used Medium for repeatable smoke and artifact checks. UI work followed existing components and used targeted validation. Documentation required structured source checks and review, with effort varying by recorded task.
+Writing rules and preferences used `gpt-6.1-sol` at `medium` and recorded 532 Vitest passes. Manual Voice Typing used the same settings for explicit recording and guarded insertion. Scripted installer verification used `gpt-6.2-sol` at `medium`. All 405 compared payload files matched.
 
-Two QA investigations used High. The packaged credential review compared retained and fresh profiles and checked the installer payload. The Teams first-hold investigation traced startup across Electron and the native helper, then used the owner’s reproduction to keep acceptance open. These examples show how task scope, regression tests and human review bounded the work.
+QA across process and profile boundaries used higher effort. The credential review used `gpt-6.1-sol` at `high` and found no configured credentials in the fresh profile. The first-hold investigation used `gpt-6.2-astra` at `high` to trace startup across Electron and the native helper. The owner’s physical reproduction kept Teams acceptance open.
 
-The strategy is a retrospective account of task fit. The supporting appendix preserves exact recorded settings, including higher-effort work, and identifies gaps in the historical record. [Model and reasoning evidence](MODEL-AND-REASONING-EVIDENCE.md).
+These are retrospective explanations of task fit. The appendix preserves the exact settings, outcomes and limits of the selected turn records. Contemporary reasons for the model choices and settings for some work remain unverified. [Model and reasoning evidence](MODEL-AND-REASONING-EVIDENCE.md).
 
 ## 10. Human and Codex collaboration
 
@@ -322,17 +329,17 @@ GIT-001. [Published runtime source](https://github.com/techfrolic-ayazuddin/TYPE
 | Distribution | Installer unsigned. Production automatic update feed disabled. |
 | Dependency audit | Current NuGet advisory retrieval unavailable. Earlier scans have their own scope. |
 | Product demonstrations | Classified synthetic, mocked, illustrative or owner-reported. No live interaction inferred. |
-| Competition record | Full official lifecycle, precise rubric and active form unavailable. Some historical model settings and prompt records unverified. |
+| Competition record | Stage names, criterion weights and form verified. Entrant dates and eligibility require owner confirmation. Separate per-stage objectives and some historical model settings remain unverified. |
 
 Automatic insertion stays bounded by target evidence. Copy keeps an eligible result available for the user when the app cannot validate a safe insertion path. [Known limitations](KNOWN-LIMITATIONS.md).
 
 ## 21. Judging criteria
 
-Weights are owner-provided planning references. The official contest rubric and detailed evidence rules remain unverified. OFF-002.
+The organizer publishes five criteria totaling 100 marks. The table links the corresponding TypeEase evidence. [GeeksforGeeks Build Challenge](https://www.geeksforgeeks.org/build-with-codex-access-code).
 
-| Criterion | Provisional marks | Traceable evidence | Gap |
+| Criterion | Marks | Traceable evidence | Gap |
 | --- | ---: | --- | --- |
-| Lifecycle Coverage and Depth | 30 | Initial owner request, project activity crosswalk, implementation, QA and automation. PROMPT-001, DEV-001, TEST-005, AUTO-001 through AUTO-005. | Official crosswalk pending. |
+| Lifecycle Coverage and Depth | 30 | All eight named stages mapped to prompts, source, QA, release and automation. PROMPT-001, DEV-001, TEST-005, AUTO-001 through AUTO-005. | Some early planning records are incomplete. |
 | Codex Capability Use and Fit | 25 | Native debugging, scoped tooling and packaging. BUG-005, BUG-007, DEV-006, HUMAN-002. | Live desktop automation attempt blocked. |
 | Model and Reasoning-Effort Discipline | 20 | Medium feature turns, High QA investigations, focused changes, regression tests and owner review. SESSION-001 through SESSION-003, SEC-002, HUMAN-003. | Some settings and the choice rationale are unknown. |
 | Working Result and Engineering Craft | 15 | Repeatable checks, current installer, isolated profile and media. TEST-005, REL-001 through REL-003. | Physical voice and installed lifecycle open. |
@@ -344,17 +351,17 @@ The matrix makes no claim about marks or ranking. [Judging criteria mapping](JUD
 
 | Item | Status |
 | --- | --- |
-| Eligibility, workshop and attendance | Public eligibility description verified. Account eligibility, attendance date and participant slot need owner confirmation. |
-| Detailed criteria and form | Obtain authorized official rubric, prior-work policy, exact form fields, date format and deadline. |
+| Eligibility, workshop and attendance | Confirm invite and attendance, solo development, a new project started within the challenge window, and rights to publish all submitted material. |
+| Deadline | Start and submit within one month from the workshop date. The owner confirms the applicable date. |
 | Project title | TypeEase AI – Write Anywhere. Improve Everywhere. |
 | Repository | [Public source on main](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI). |
-| Evidence entry point | Published [Evidence Pack directory](README.md) with Markdown and PDF. |
-| Runnable Windows release | Public [v1.0.0 prerelease](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.0.0) and [installer download](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.0.0/TypeEase-AI-Setup-1.0.0.exe). Confirm unsigned installer eligibility. |
-| Product site | [Live product website](https://typeeaseai.netlify.app/). Confirm any demonstration or video rules in the form. |
-| Account information | Owner handles private account email and workshop details in the authorized form. |
+| Evidence entry point | [Evidence Pack directory](README.md) with Markdown and PDF. |
+| Runnable Windows release | Use the public [v1.0.0 prerelease](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.0.0) for the runnable link. The Windows x64 installer is unsigned. |
+| Product site | [Live product website](https://typeeaseai.netlify.app/) with setup information and demonstrations. |
+| Private form fields | The owner enters Email, Name, Codex Account Email matching registration, and Workshop Attendance Date. |
 | Submission | Pending. No form submitted. |
 
-The public organizer overview mentions a short workshop-related submission window. The exact deadline for this participant is unverified. [GeeksforGeeks organizer page](https://www.geeksforgeeks.org/build-with-codex).
+The challenge rules and entry form are linked from the organizer’s challenge page. [GeeksforGeeks Build Challenge](https://www.geeksforgeeks.org/build-with-codex-access-code).
 
 [Submission checklist](SUBMISSION-CHECKLIST.md).
 
@@ -362,7 +369,7 @@ The public organizer overview mentions a short workshop-related submission windo
 
 | Evidence group | Where to review |
 | --- | --- |
-| OFF-001 and OFF-002 | [Organizer overview](https://www.geeksforgeeks.org/build-with-codex), [judging map](JUDGING-CRITERIA-MAPPING.md) |
+| OFF-001 through OFF-003 | [Organizer overview](https://www.geeksforgeeks.org/build-with-codex), [Build Challenge](https://www.geeksforgeeks.org/build-with-codex-access-code), [judging map](JUDGING-CRITERIA-MAPPING.md) |
 | PROMPT-001 through PROMPT-017 | [Historical prompts](PROMPT-EVIDENCE-INDEX.md) |
 | SESSION-001 through SESSION-003 | [Model and effort](MODEL-AND-REASONING-EVIDENCE.md) |
 | DEV-001 through DEV-006, SEC-001 and SEC-002 | [Engineering decisions](ENGINEERING-DECISIONS.md), [release verification](RELEASE-VERIFICATION.md) |

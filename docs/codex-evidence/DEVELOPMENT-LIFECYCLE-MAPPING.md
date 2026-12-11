@@ -1,55 +1,16 @@
 # Development lifecycle mapping
 
-The public organizer overview describes five workshop checkpoints and a separate contest. The owner supplied an eight-stage contest outline with Understand and Automate as endpoints. The six intermediate labels and official objectives remain unverified. OFF-001 and OFF-002. [Public organizer overview](https://www.geeksforgeeks.org/build-with-codex).
+The Build Challenge form names the eight stages below in this order. Its overall goal is to build an individual working project with Codex around a problem the entrant cares about. The stage objectives below describe TypeEase work. The published challenge material gives no separate objectives for the individual stages. [GeeksforGeeks Build Challenge and form entry](https://www.geeksforgeeks.org/build-with-codex-access-code).
 
-The headings below describe TypeEase development activities. Each records the input, work performed and evidence available for review against the rubric once it is available.
+| Official stage | TypeEase objective and Codex instruction | Work, verification and evidence |
+| --- | --- | --- |
+| Understand | Define the Windows writing problem and where selected text should enter the workflow. PROMPT-001 and SESSION-001. | The owner specified a Windows-first shell with a native boundary. Codex explored the workspace and implemented the foundation. DEV-001 links the resulting architecture. The initial planning model remains unverified. |
+| Plan | Set trust boundaries and specify how writing operations preserve language and script. PROMPT-003, SEC-001 and DEV-002. | Electron main owns policy and credentials. The native helper binds actions to the editor. The plan separates recording, transcription and insertion. The architecture and later SDD document this approach. |
+| Build | Implement writing rules, guarded voice insertion and transactional shortcut changes. PROMPT-003 through PROMPT-007 and PROMPT-016. | DEV-002 through DEV-004 link script checks, Push-to-Talk and capture shortcut code. Writing tests recorded 532 passes at Stage 10.5A, and later tests cover shortcut rollback and voice guards. |
+| Test | Run isolated regression and packaged checks with a bounded soak harness. PROMPT-009 and PROMPT-017. | TEST-002 records Stage 12 measurements and TEST-005 records 998 application and 335 native passes with exclusions. Physical mic, editor and clean-VM acceptance remain open. |
+| Review | Compare credential behavior across profiles and inspect editor evidence while keeping safety guards. PROMPT-011, PROMPT-014 and PROMPT-015. | SEC-002 records fresh-profile and payload checks. BUG-005 through BUG-007 and HUMAN-003 trace owner-reported symptoms and code changes. The first-hold failure remains open for physical acceptance. |
+| Document | Record the architecture, setup and known behavior. PROMPT-010. | DEV-006 points to the SDD and diagrams. The user guide and QA evidence explain setup, test scope and outstanding checks. |
+| Ship | Keep the prior installer until the replacement passes verification. PROMPT-017. | REL-001 through REL-003 document 405 matching payload files, packaged smoke, hash and source alignment. The public v1.0.0 Windows x64 prerelease is unsigned. |
+| Automate | Script development startup, safe diagnostics, regression checks and release verification. PROMPT-012 and PROMPT-017. | AUTO-001 through AUTO-005 record local script runs and generated documents. The public workflow source is available. Hosted workflow runs and scheduled Codex tasks are outside the verified evidence. |
 
-## Understand the desktop workflow · Strong
-
-**Objective and input.** Establish where users leave their writing flow and which actions need a native desktop boundary. Stage 1 owner instructions defined a Windows-first shell, selected text, and safe defaults. See PROMPT-001 and SESSION-001 for the original excerpt and turn evidence. The reviewed implementation turns used gpt-6-luna at medium and later high effort.
-
-**Implementation and review.** Codex inventoried the starting project, planned Electron and native helper responsibilities, and built the desktop foundation. The owner chose the product scope and shortcut-driven workflow. The early session shows implementation and command execution. The complete original workshop attendance record and all initial model settings are unavailable. DEV-001 and GIT-001 support the resulting architecture.
-
-## Design desktop trust boundaries · Strong
-
-**Objective and input.** Keep providers, stored credentials, and native input behind the main process. Stage 13A requested the formal design and evidence. PROMPT-010 and SESSION-003 show gpt-6-sol at high effort for that turn.
-
-**Implementation and review.** Codex traced renderer, preload, Electron main and .NET helper contracts and produced the SDD and diagrams. These can be cross-checked against the [architecture guide](../architecture.md) and the [security boundaries diagram](../diagrams/security-boundaries.svg). The owner asked for safer behavior on unsupported editors and explicit per-app policy. SEC-001 and DEV-006 support the design. These documents are engineering records.
-
-## Implement writing and language workflows · Strong
-
-**Objective and input.** Preserve language and user preferences in selected-text improvement. PROMPT-003 and PROMPT-004 link to Stage 10.5A in SESSION-002. The related Stage 10 turn ran gpt-6.2-astra at high effort. Stage 10.5A used gpt-6.1-sol at medium.
-
-**Implementation and review.** Codex added prompt constraints and script checks, per-app settings, local Personal Writing Style and Personal Dictionary. Owner requirements shaped Hindi and Roman Hinglish behavior, including script preservation. The Stage 10.5A run and the latest app suite cover relevant deterministic and fixture paths. DEV-002 and TEST-001 document results. Live model responses can vary by provider and prompt.
-
-## Build Voice Typing and shortcut controls · Strong
-
-**Objective and input.** Support Manual Voice Typing and Push-to-Talk with explicit app and focus policy. PROMPT-005 to PROMPT-007 cover Stages 10.5D, 10.5E.1 and 10.5E.2. SESSION-002 records gpt-6.1-sol at medium and gpt-6-astra at high. PROMPT-016 records the owner’s request for transactional capture shortcut settings. Its model and effort remain unverified.
-
-**Implementation and review.** Codex worked on the recorder lifecycle, helper contracts, language preferences and capture shortcut registration. The owner reported first-hold failures and requested immediate capture shortcut changes. DEV-003 and DEV-004 point to implementation and regression checks. Physical microphone and first-hold acceptance remain open for the final build.
-
-## Diagnose and correct real failures · Strong
-
-**Objective and input.** Explain why a visible caret can coexist with inaccessible editor evidence and why an early hold displayed a password warning. PROMPT-012 to PROMPT-015 record the owner’s real reports and metadata. SESSION-003 has verified high-effort gpt-6.1-sol, gpt-6-astra and gpt-6.2-astra turns.
-
-**Implementation and review.** Codex repaired diagnostic output, bounded Teams sampling, compared range ownership, and added provider-specific guards. The owner supplied focus context and confirmed the first attempt still failed in one unpacked build. BUG-005 through BUG-007 and HUMAN-001 through HUMAN-003 document the findings. Word and Teams acceptance are open.
-
-## Verify behavior and performance · Strong
-
-**Objective and input.** Verify offline regressions, idle behavior and package layout. Stage 12 and 13B.15 requests appear at PROMPT-009 and PROMPT-017. Both reviewed verification turns used medium effort with the respective gpt-6.1-sol and gpt-6.2-sol models.
-
-**Implementation and review.** Codex ran app and native tests, measured specific Stage 12 timings, and checked signatures and installer payload. The owner provided earlier manual app outcomes. TEST-002 through TEST-005 give measured numbers and exclusions. The tests provide scoped coverage. Physical install, upgrade and uninstall acceptance remain open.
-
-## Document and prepare the release · Strong
-
-**Objective and input.** Turn implementation facts, release evidence and limitations into read-through documentation. PROMPT-010 and PROMPT-017 give the SDD and release requests. SESSION-003 records gpt-6-sol at high and gpt-6.2-sol at medium.
-
-**Implementation and review.** Codex assembled architecture, release and acceptance reports, measured payload parity and recorded the installer hash. The owner chose the competition audit direction. REL-001 through REL-003, DEV-006 and MEDIA-001 through MEDIA-004 identify evidence. No publication or organizer acceptance was observed.
-
-## Automate repeatable local work · Strong
-
-**Objective and input.** Make development startup, safe diagnostics, repeatable QA, publication of the native helper into local resources, and release checks script-driven. PROMPT-012 and PROMPT-017 cover recovery and release work. SESSION-003 records relevant gpt-6.1-sol and gpt-6.2-sol turns, at high and medium effort respectively.
-
-**Implementation and review.** Codex executed reproducible local scripts, with owner intervention when the helper held executable locks. AUTO-001 through AUTO-005 link the source and checks. The public prerelease is recorded separately. Live desktop automation and competition submission remain outside the verified automation scope. [Release verification](RELEASE-VERIFICATION.md).
-
-See the [prompt index](PROMPT-EVIDENCE-INDEX.md), [model evidence](MODEL-AND-REASONING-EVIDENCE.md) and [judging map](JUDGING-CRITERIA-MAPPING.md).
+[Prompt evidence](PROMPT-EVIDENCE-INDEX.md) · [Source evidence](SOURCE-EVIDENCE-INDEX.md) · [Model and reasoning effort](MODEL-AND-REASONING-EVIDENCE.md) · [Judging criteria](JUDGING-CRITERIA-MAPPING.md).

@@ -15,6 +15,6 @@ These entries describe observed use in project records. Intended capabilities an
 | Packaging and audit | Build the Stage 13B.15 unsigned candidate and compare extracted payload | Establish release provenance and scope of fresh-profile checks | REL-001 to REL-003, SEC-002. |
 | Human-in-the-loop workflow | Ask the owner to focus approved test editors, close a locked development helper, and report physical outcomes | Keep role boundaries clear where automation could not verify a real editor | HUMAN-001 through HUMAN-004. |
 | Desktop Computer Use attempt | Tried to access the Windows surface for compatibility checks | Physical focus is outside normal code and unit-test coverage | Trusted RPC blocked the attempt. The owner supplied metadata instead. HUMAN-002. |
-| Web source verification | Checked the public organizer and repository pages | Verify current availability and avoid unsupported rubric claims | OFF-001, OFF-002 and GIT-001. Exact contest terms remain unverified. |
+| Web source verification | Checked the organizer overview, challenge page, linked submission form and public repository | Verify requirements and artifact availability | OFF-001 through OFF-003 and GIT-001. Entrant eligibility needs separate confirmation. |
 
 Model names and reasoning effort are based on turn evidence in the [model record](MODEL-AND-REASONING-EVIDENCE.md). The capability mapping makes no claim about organizer scoring or features that never ran.

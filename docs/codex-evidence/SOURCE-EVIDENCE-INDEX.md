@@ -5,7 +5,8 @@ Evidence IDs are stable within this pack. Public references point to reviewed wo
 | IDs | Evidence and public route | Scope |
 | --- | --- | --- |
 | OFF-001 | [GeeksforGeeks organizer page](https://www.geeksforgeeks.org/build-with-codex) | Event, eligibility wording, workshop description and submission-window guidance. |
-| OFF-002 | [Judging criteria mapping](JUDGING-CRITERIA-MAPPING.md) | Owner-provided planning weights and lifecycle endpoints. Official rubric remains unverified. |
+| OFF-002 | [Judging criteria mapping](JUDGING-CRITERIA-MAPPING.md) | Owner-supplied weights and lifecycle endpoints corroborated by the organizer’s challenge page and form. |
+| OFF-003 | [GeeksforGeeks Build Challenge and form entry](https://www.geeksforgeeks.org/build-with-codex-access-code) | Official criterion names and weights, eight stage names, entry rules, deadline and fields. |
 | SESSION-001 through SESSION-003 | [Model and reasoning evidence](MODEL-AND-REASONING-EVIDENCE.md) | Reviewed turn-level metadata from three local development sessions. |
 | PROMPT-001 through PROMPT-017 | [Prompt evidence index](PROMPT-EVIDENCE-INDEX.md) | Faithful short excerpts and a labeled stage report entry. |
 | DEV-001, SEC-001 | [Architecture](../architecture.md), [Apply sequence](../diagrams/selected-text-sequence.svg), [security diagram](../diagrams/security-boundaries.svg) | Native helper, IPC, origin and focus. |
@@ -23,15 +24,15 @@ Evidence IDs are stable within this pack. Public references point to reviewed wo
 | MEDIA-002 | [Provider setup capture](../media/ai-providers.png), [provider walkthrough](../media/ai-providers.webm), [voice settings capture](../media/voice-settings.png) | Real application settings with an isolated profile and synthetic preferences. |
 | MEDIA-003 | [Media manifest](../media-manifest.json), [media inventory](../STAGE-13B-MEDIA-INVENTORY.md) | Asset-by-asset status, capture type and limits. |
 | MEDIA-004 | [System diagram](../diagrams/system-architecture.svg), [recording state diagram](../diagrams/recording-state.svg) | Design diagrams. |
-| GIT-001 | [Public repository](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI), [release verification](RELEASE-VERIFICATION.md) | Public baseline and unpublished release-source boundary. |
+| GIT-001 | [Public repository](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI), [release verification](RELEASE-VERIFICATION.md) | Public history and verified release-source baseline. |
 
 ## Dates, provenance and judging crosswalk
 
-The table below adds provenance and judging context to the source links above. Where dates vary within a group, the linked entry gives the narrowest verified date. Project activity labels are used while the official six middle stages remain unavailable.
+The table below adds provenance and judging context. The lifecycle map links the official stage names to TypeEase work.
 
 | Evidence | When | Verification status and source classification | Project activity and judging use |
 | --- | --- | --- | --- |
-| OFF-001, OFF-002 | Checked 10 Dec 2026 | Official public overview verified. Owner-supplied detailed criteria provisional. | Requirements and submission scope across all criteria |
+| OFF-001 through OFF-003 | Checked 11 Dec 2026 | Official overview, challenge rules and linked form checked against the owner’s brief. | Requirements and submission scope across all criteria |
 | SESSION-001–003, PROMPT-001–017 | 4–10 Dec 2026 for dated entries | Direct Codex turn evidence for selected entries. PROMPT-002 is stage-report backed. Public excerpts reviewed, with raw records private. | Requirements through release. Lifecycle, capability and model discipline |
 | DEV-001–006, SEC-001 | Stage 1 through Stage 13A and corrective work | Current implementation and design documents checked. Individual change dates and original authorship vary. | Architecture, writing, native integration and release. Craft and originality |
 | TEST-001–005 | Historical checkpoints through 10 Dec 2026 | Stage reports record earlier counts. App and native counts were reproduced on 10 Dec 2026. Owner editor outcomes carry separate provenance. | Testing and release. Lifecycle and engineering craft |

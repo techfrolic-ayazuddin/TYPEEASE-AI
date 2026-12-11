@@ -1,6 +1,6 @@
 # Model and reasoning-effort evidence
 
-Medium was recorded for writing preferences, initial Manual Voice Typing and repeatable final release verification. The packaged credential review and Teams first-hold investigation used High for QA that crossed process or profile boundaries. The credential review used a fresh-profile comparison and a payload scan. The Teams investigation used a state trace and the owner’s physical reproduction, which kept first-hold acceptance open. [Release verification](RELEASE-VERIFICATION.md) · [Human–Codex collaboration](HUMAN-CODEX-COLLABORATION.md).
+Writing preferences and initial Manual Voice Typing used `gpt-6.1-sol` at `medium`. The writing checkpoint recorded 532 Vitest passes. Final release verification used `gpt-6.2-sol` at `medium` and matched all 405 compared payload files. Cross-boundary QA used `high`. The credential review used `gpt-6.1-sol` and found no configured credentials in the fresh profile. The Teams first-hold investigation used `gpt-6.2-astra` to trace Electron and native helper startup. The owner confirmed the failure on a later unpacked build, so first-hold acceptance stayed open. [Release verification](RELEASE-VERIFICATION.md) · [Human–Codex collaboration](HUMAN-CODEX-COLLABORATION.md).
 
 ## Recorded settings appendix
 
