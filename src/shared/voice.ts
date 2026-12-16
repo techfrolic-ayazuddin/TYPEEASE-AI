@@ -1,6 +1,6 @@
 /** Voice contracts: bounded audio, independent preferences and review-only output. */
 import { z } from "zod";
-import { DEFAULT_VOICE_SHORTCUT } from "./voice-shortcut";
+import { approvedVoiceShortcut, DEFAULT_VOICE_SHORTCUT } from "./voice-shortcut";
 import { VoiceSpokenSchema, VoiceOutputSchema } from "./voice-languages";
 
 export const MAX_VOICE_BYTES = 8 * 1024 * 1024;
@@ -35,8 +35,9 @@ export const VoiceSettingsSchema = z
       .default("gpt-4o-mini-transcribe"),
     shortcut: z
       .string()
-      .regex(/^$|^Control\+(?:Space|F(?:9|10|11))$|^Control\+Alt\+[A-Z]$/)
+      .refine(key => !key || approvedVoiceShortcut(key) || /^Control\+Alt\+[A-Z]$/.test(key))
       .default(DEFAULT_VOICE_SHORTCUT),
+    handsFreeShortcut: z.string().refine(key => !key || approvedVoiceShortcut(key)).optional(),
   })
   .strict();
 export type VoiceSettings = z.infer<typeof VoiceSettingsSchema>;

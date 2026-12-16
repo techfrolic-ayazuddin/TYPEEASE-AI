@@ -5,6 +5,7 @@
  * Uses FTS4 (via sql.js) for full-text search over original and improved text.
  * All queries use parameterized statements. No text is ever written to logs.
  */
+import type { PopupEnvironment } from "../popup/popup-controller";
 import { randomUUID } from "node:crypto";
 import type { Database } from "sql.js";
 import type {
@@ -22,7 +23,23 @@ export class HistoryRepository {
     return this.store.db;
   }
 
-  /** Insert a new history entry. Returns the generated id. */
+  /** Store only the allowed fields of a successful eligible edit. */
+  recordEdit(params: Parameters<NonNullable<PopupEnvironment["recordAction"]>>[0], enabled: boolean): void {
+    if (!enabled || params.storeText === false) return;
+    this.insert({
+      created_at: Date.now(),
+      app_id: params.appId,
+      app_name: params.appName,
+      mode: params.mode,
+      variation_label: params.variationLabel,
+      input_language: params.inputLanguage,
+      output_language: params.outputLanguage,
+      original_text: params.original,
+      result_text: params.result,
+      action: params.action,
+    });
+  }
+
   insert(entry: Omit<HistoryEntry, "id">): string {
     const id = randomUUID();
     this.db.run(
@@ -198,10 +215,7 @@ export class HistoryRepository {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function rowToEntry(
-  columns: string[],
-  row: (string | number | null | Uint8Array)[],
-): HistoryEntry {
+function rowToEntry(columns: string[], row: (string | number | null | Uint8Array)[]): HistoryEntry {
   const get = (col: string): unknown => row[columns.indexOf(col)];
   return {
     id: String(get("id") ?? ""),

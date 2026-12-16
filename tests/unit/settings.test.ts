@@ -48,7 +48,7 @@ describe("settings defaults", () => {
         knownApps: [],
       },
       ai: { modelTier: "fast", activeProvider: "openai", models: {}, config: {} },
-      privacy: { keepHistory: true, historyRetention: "forever" },
+      privacy: { keepHistory: false, historyRetention: "7d", initialized: true },
     });
   });
 
@@ -79,8 +79,9 @@ describe("normalizeSettings", () => {
   });
 
   it("handles null and non-object input", () => {
-    expect(normalizeSettings(null)).toEqual(DEFAULT_SETTINGS);
-    expect(normalizeSettings("garbage")).toEqual(DEFAULT_SETTINGS);
+    const recovered = { ...DEFAULT_SETTINGS, privacy: { keepHistory: false, historyRetention: "forever" } };
+    expect(normalizeSettings(null)).toEqual(recovered);
+    expect(normalizeSettings("garbage")).toEqual(recovered);
   });
 });
 

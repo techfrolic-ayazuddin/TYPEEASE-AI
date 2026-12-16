@@ -94,6 +94,8 @@ export interface PopupState {
   applyStatus: "idle" | "applying" | "applied" | "blocked" | "failed";
   /** Headline shown for a blocked/failed Apply. */
   applyMessage: string | null;
+  applyAdvice?: string;
+  copyFailed?: boolean;
   appName: string | null;
   /** Placement relative to the selection; the renderer keeps the card edge next to the selection. */
   placement: "below" | "above";

@@ -2,7 +2,7 @@
  * Stage 9 tests: DB initialization, migrations, HistoryRepository, UsageRepository,
  * privacy gating, retention, dashboard stats, and performance.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import initSqlJs, { type Database } from "sql.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -225,6 +225,42 @@ describe("HistoryRepository", () => {
     const result = repo.list({ filterMode: "grammar", limit: 50, offset: 0 });
     expect(result.total).toBe(1);
     expect(result.entries[0].mode).toBe("grammar");
+  });
+
+  it("gates writes without clearing saved edits or storing unrelated fields", async () => {
+    const repo = await getRepo();
+    const action = {
+      action: "copied" as const, original: "first", result: "edited", mode: "grammar",
+      variationLabel: null, inputLanguage: "en", outputLanguage: "same",
+      appId: "test", appName: "Test", wordCount: 1, secret: "UnrelatedCanary",
+    };
+    repo.recordEdit(action, true);
+    repo.recordEdit({ ...action, original: "DisabledCanary" }, false);
+    repo.recordEdit({ ...action, storeText: false, original: "ExcludedCanary" }, true);
+    expect(repo.count()).toBe(1);
+    repo.recordEdit({ ...action, original: "second" }, true);
+    expect(db.exec("SELECT original_text FROM history_entries ORDER BY rowid")[0]?.values).toEqual([["first"], ["second"]]);
+    expect(JSON.stringify(db.exec("SELECT * FROM history_fts"))).not.toContain("Canary");
+    expect(JSON.stringify(db.exec("SELECT * FROM history_entries"))).not.toContain("Canary");
+  });
+
+  it.each([7, 30, 90] as const)("expires only entries strictly older than %i days", async (days) => {
+    const repo = await getRepo();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(2_000_000_000_000);
+    try {
+      for (const delta of [-1, 0, 1]) {
+        repo.insert({
+          created_at: Date.now() - days * 86_400_000 + delta, app_id: "test", app_name: "Test",
+          mode: "grammar", variation_label: null, input_language: "en", output_language: "same",
+          original_text: String(delta), result_text: "edited", action: "copied",
+        });
+      }
+      repo.applyRetention((days + "d") as "7d" | "30d" | "90d");
+      expect(db.exec("SELECT original_text FROM history_entries ORDER BY rowid")[0]?.values).toEqual([["0"], ["1"]]);
+      expect(db.exec("SELECT count(*) FROM history_fts")[0]?.values).toEqual([[2]]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("applyRetention deletes old entries", async () => {

@@ -397,6 +397,24 @@ describe("PopupController", () => {
     ).toBe(true);
   });
 
+  it("clears the streaming preview when the provider reports an incomplete answer", async () => {
+    const failing: AIProvider = {
+      id: "openai-compatible",
+      supportsVariations: false,
+      async *generate() {
+        yield { type: "start", note: null };
+        yield { type: "delta", text: "कल 12 रिपोर्ट भेजें।" };
+        throw new AIError("bad-response", "incomplete");
+      },
+    };
+    const c = new PopupController(view, failing, env);
+    c.open(capture(), null);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(view.states.some((s) => s.output === "कल 12 रिपोर्ट भेजें।")).toBe(true);
+    expect(view.last).toMatchObject({ phase: "error", errorKind: "bad-response", output: "" });
+    expect(view.states.some((s) => s.phase === "result")).toBe(false);
+  });
+
   it("names the active provider in a failed generation (provider-specific error)", async () => {
     // Regression: an auth failure must blame the ACTIVE provider (here OpenRouter), never a hardcoded brand.
     const failing: AIProvider = {
@@ -551,6 +569,31 @@ describe("PopupController", () => {
     expect(view.last.phase).toBe("result");
   }
 
+  it("retains a result after an ambiguous write and blocks repeat Apply", async () => {
+    env.applyResult = { outcome: "failed", reason: "replace-not-applied" };
+    await toResult();
+    controller.handleAction({ type: "apply" });
+    controller.handleAction({ type: "copy" });
+    controller.handleForegroundChange("another-window");
+    await vi.advanceTimersByTimeAsync(APPLY_MIN_VISIBLE_MS + 10);
+    expect(view.last.applyAdvice).toContain("Check the original editor");
+    expect(view.last).toMatchObject({ selectionValid: false, output: IMPROVED });
+    controller.handleAction({ type: "apply" });
+    expect(env.applied).toHaveLength(1);
+    expect(env.copied).toEqual([]);
+  });
+  it("reports Copy failure and accepts a deliberate retry without parallel copies", async () => {
+    await toResult();
+    const copy = vi.spyOn(env, "copyText").mockRejectedValueOnce(new Error("sensitive"));
+    controller.handleAction({ type: "copy" });
+    controller.handleAction({ type: "copy" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(copy).toHaveBeenCalledTimes(1);
+    expect(view.last.copyFailed).toBe(true);
+    controller.handleAction({ type: "copy" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view.last.copied).toBe(true);
+  });
   it("applies the result: sends it to the helper, shows the undo hint, then closes", async () => {
     await toResult();
     controller.handleAction({ type: "apply" });

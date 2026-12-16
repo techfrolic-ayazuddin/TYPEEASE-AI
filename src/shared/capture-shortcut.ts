@@ -9,7 +9,7 @@ const editingShortcuts = new Set(["Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+
 const displayKeys = new Map([["SPACE", "Space"], ["ESCAPE", "Esc"], ["ESC", "Esc"], ["TAB", "Tab"], ["DELETE", "Delete"]]);
 const unsupported = "Use Ctrl or Alt with a letter, number, Space or function key. Shift is optional.";
 
-export function validateCaptureShortcut(value: unknown, voiceShortcut = ""): ShortcutValidation {
+export function validateCaptureShortcut(value: unknown, voiceShortcut = "", handsFree = ""): ShortcutValidation {
   if (typeof value !== "string" || value.length > 64) return { ok: false, message: unsupported };
   const parts = value.split("+").map((part) => part.trim().toUpperCase().replace(/^CONTROL$/, "CTRL"));
   const key = parts.pop() ?? "";
@@ -35,6 +35,9 @@ export function validateCaptureShortcut(value: unknown, voiceShortcut = ""): Sho
   if (captureConflictsWithVoice(accelerator, voiceShortcut)) {
     return { ok: false, message: `${accelerator} is assigned to Push-to-Talk. Choose another shortcut.` };
   }
+  if (captureConflictsWithVoice(accelerator, handsFree)) {
+    return { ok: false, message: `${accelerator} is assigned to Hands-free. Choose another shortcut.` };
+  }
   return { ok: true, accelerator };
 }
 
@@ -50,7 +53,7 @@ export function recordedCaptureShortcut(event: {
   shiftKey: boolean;
   metaKey: boolean;
   getModifierState: (key: "AltGraph") => boolean;
-}, voiceShortcut: string): ShortcutValidation {
+}, voiceShortcut: string, handsFree = ""): ShortcutValidation {
   if (event.getModifierState("AltGraph")) {
     return { ok: false, message: "AltGr is used for typing characters. Choose another shortcut." };
   }
@@ -63,5 +66,5 @@ export function recordedCaptureShortcut(event: {
     ...(event.shiftKey ? ["Shift"] : []),
     ...(event.metaKey ? ["Win"] : []),
     key,
-  ].join("+"), voiceShortcut);
+  ].join("+"), voiceShortcut, handsFree);
 }

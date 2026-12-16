@@ -1,3 +1,8 @@
+import { AIService } from "../../src/main/ai/ai-service";
+import { FileTranscriber } from "../../src/main/voice/transcription";
+import { VoiceSession } from "../../src/main/voice/voice-session";
+import { DEFAULT_SETTINGS } from "../../src/shared/settings/settings";
+import { voiceRoute } from "../../src/renderer/main/voice/processing-route";
 import { describe, expect, it, vi } from "vitest";
 import OpenAI from "openai";
 import { MORE_ACTIONS, ToneSchema, WritingModeSchema } from "../../src/shared/ai/types";
@@ -44,6 +49,7 @@ const silent = { info: () => undefined, warn: () => undefined };
 
 function manager(
   opts: {
+    logger?: typeof silent;
     settings?: ManagerSettings;
     fetchFn?: typeof fetch;
     allowLocalHttp?: boolean;
@@ -55,7 +61,7 @@ function manager(
     secrets,
     settings: opts.settings ?? memorySettings(),
     online: () => true,
-    logger: silent,
+    logger: opts.logger ?? silent,
     fetchFn: (opts.fetchFn ?? (async () => new Response("{}", { status: 200 }))) as never,
     allowLocalHttp: opts.allowLocalHttp ?? false,
     openAiModel: () => MODELS.fast,
@@ -63,6 +69,36 @@ function manager(
   });
   return { manager: m, secrets };
 }
+
+describe("writing access evidence", () => {
+  it("keeps storage, connection, and completed writing distinct", async () => {
+    const fetchFn = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: "gpt-4o-mini" }] })));
+    const { manager: m } = manager({ fetchFn });
+    expect(m.saveKey("openai", "synthetic-test-only-12345678").ok).toBe(true);
+    expect(m.statusOf("openai").connection).toBe("untested");
+    expect(fetchFn).not.toHaveBeenCalled();
+    const tested = await m.testConnection("openai");
+    expect(tested.connection).toBe("connected");
+    expect(tested.verifiedModel).toBeUndefined();
+    m.beginWritingCheck()(true);
+    expect(m.statusOf("openai").verifiedModel).toBe(m.modelId());
+    m.setModel("openai", "gpt-4o");
+    expect(m.statusOf("openai").verifiedModel).toBeUndefined();
+    expect(m.state().practiceCompleted).toBeFalsy();
+    m.completePractice();
+    expect(m.state().practiceCompleted).toBe(true);
+  });
+  it("discards late success and denial after replacing a key", () => {
+    const { manager: m } = manager();
+    m.saveKey("openai", "synthetic-test-only-12345678");
+    const complete = m.beginWritingCheck();
+    m.saveKey("openai", "synthetic-test-only-87654321");
+    complete(true);
+    complete(false);
+    expect(m.statusOf("openai").connection).toBe("untested");
+    expect(m.statusOf("openai").verifiedModel).toBeUndefined();
+  });
+});
 
 describe("AIManager provider resolution", () => {
   it("routes every writing action through the xAI SDK endpoint and consumes SSE without network access", async () => {
@@ -745,4 +781,227 @@ it("routes every additional action and tone through each registered adapter with
       );
     }
   }
+});
+
+describe("privacy at the transport boundary", () => {
+  function setup() {
+    const requests: { url: string; auth: string | null; body: string; form?: FormData }[] = [];
+    const replies: string[] = [];
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const fetchFn: typeof fetch = async (input, init) => {
+      const form = init?.body instanceof FormData ? init.body : undefined;
+      requests.push({
+        url: String(input),
+        auth: new Headers(init?.headers).get("authorization"),
+        body: form ? "" : String(init?.body ?? ""),
+        form,
+      });
+      if (form) return Response.json({ text: "TranscriptCanary from a synthetic recording." });
+      if (String(input).endsWith("/models")) return Response.json({ data: [] });
+      const content = replies.shift() ?? "Here is the improved sentence.";
+      return new Response(
+        "data: " +
+          JSON.stringify({
+            id: "fixture",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: { content }, finish_reason: "stop" }],
+          }) +
+          "\n\ndata: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    };
+    const prefs = structuredClone(DEFAULT_SETTINGS);
+    prefs.ai.activeProvider = "groq";
+    const settings: ManagerSettings = {
+      getActiveProvider: () => prefs.ai.activeProvider,
+      getModel: (id) => prefs.ai.models[id],
+      getConfig: (id) => prefs.ai.config[id] ?? {},
+      setActiveProvider: (id) => void (prefs.ai.activeProvider = id),
+      setModel: (id, model) => void (prefs.ai.models[id] = model),
+      setConfig: (id, config) => void (prefs.ai.config[id] = config),
+    };
+    const { manager: m, secrets } = manager({
+      logger,
+      settings,
+      fetchFn,
+      createOpenAIClient: (apiKey, baseURL) => new OpenAI({ apiKey, baseURL, fetch: fetchFn, maxRetries: 0 }),
+    });
+    const key = "gsk_WritingCanary00001234";
+    expect(m.saveKey("groq", key).ok).toBe(true);
+    expect(m.saveKey("openai", "sk-AudioKeyCanary5678").ok).toBe(true);
+    const service = new AIService({
+      provider: () => m.provider(),
+      modelId: () => m.modelId(),
+      logger,
+      backoffMs: 1,
+    });
+    prefs.writingStyle = {
+      ...prefs.writingStyle,
+      enabled: true,
+      tone: "friendly",
+      length: "detailed",
+      instructions: "StyleCanary",
+      dictionary: ["UnrelatedCanary"],
+    };
+    const req: GenerateRequest = {
+      text: "SelectionCanary for the draft.",
+      mode: "improve",
+      variation: null,
+      inputLanguage: "en",
+      inputScript: "latin",
+      languageConfident: true,
+      outputLanguage: "same",
+      writingStyle: prefs.writingStyle,
+    };
+    const signal = new AbortController().signal;
+    async function generate(change: Partial<GenerateRequest> = {}) {
+      const events: GenerateEvent[] = [];
+      for await (const event of service.generate({ ...req, ...change }, signal)) events.push(event);
+      expect(events.at(-1)?.type).toBe("done");
+    }
+    function checkLogs() {
+      expect(JSON.stringify([logger.info.mock.calls, logger.warn.mock.calls, m.state()])).not.toContain(
+        "Canary",
+      );
+      expect(JSON.stringify(prefs)).not.toMatch(/WritingCanary|AudioKeyCanary|RotationCanary/);
+    }
+    return { prefs, req, m, key, secrets, fetchFn, generate, requests, replies, service, signal, checkLogs };
+  }
+
+  it("separates selection, one-time instructions, preferences, retries, cached answers and provider checks", async () => {
+    const { prefs, req, m, key, secrets, generate, requests, replies, service, signal, checkLogs } = setup();
+    await generate();
+    await generate();
+    expect(requests).toHaveLength(1);
+    const last = () => requests.at(-1)!.body;
+    expect(last()).toContain("StyleCanary");
+    expect(last()).toContain("UnrelatedCanary");
+    await generate({ mode: "custom-instructions", customInstruction: "OneTimeCanary" });
+    expect(last()).toContain("OneTimeCanary");
+    await generate({ writingStyle: { ...prefs.writingStyle, enabled: false } });
+    expect(last()).not.toMatch(/StyleCanary|UnrelatedCanary|OneTimeCanary/);
+    await generate({ mode: "grammar" });
+    expect(last()).toContain("UnrelatedCanary");
+    expect(last()).not.toContain("StyleCanary");
+    replies.push("Please try again in English.", "यह एक उदाहरण वाक्य है।");
+    const before = requests.length;
+    await generate({ outputLanguage: "hi" });
+    expect(requests.length - before).toBe(2);
+    for (const r of requests.slice(before)) expect(r.body).toContain("StyleCanary");
+    replies.push("यह एक उदाहरण वाक्य है।");
+    await generate({
+      mode: "transliterate",
+      transliterationDirection: "hi-latin-to-deva",
+      inputLanguage: "hinglish",
+      outputLanguage: "hi",
+    });
+    expect(last()).toContain("UnrelatedCanary");
+    expect(last()).not.toContain("StyleCanary");
+    for (const action of [
+      { mode: "smart-reply", contentSubtype: "professional" },
+      { mode: "summarize", contentSubtype: "short" },
+      { mode: "explain", contentSubtype: "simple" },
+      { variation: "concise" },
+    ] as const) {
+      await generate(action);
+      expect(last()).toContain("StyleCanary");
+      expect(last()).toContain("UnrelatedCanary");
+    }
+    replies.push(JSON.stringify({ variations: [{ text: "First version." }, { text: "Second version." }] }));
+    expect(await service.generateAlternatives(req, 2, signal)).toHaveLength(2);
+    expect(last()).toContain("UnrelatedCanary");
+    for (const r of requests) {
+      expect(r.url).toBe("https://api.groq.com/openai/v1/chat/completions");
+      expect(r.auth).toBe("Bearer " + key);
+      expect(r.body).toContain("SelectionCanary");
+      expect(r.body).not.toMatch(/AudioKeyCanary|WritingCanary|TranscriptCanary/);
+    }
+    expect(requests.filter((r) => r.body.includes("OneTimeCanary"))).toHaveLength(1);
+    const initial = requests.length;
+    expect(m.saveKey("groq", "gsk_RotationCanary00009876").ok).toBe(true);
+    await m.testConnection("groq");
+    await m.discover("groq", true);
+    expect(requests.length).toBeGreaterThan(initial);
+    for (const r of requests.slice(initial)) {
+      expect(r.url).toBe("https://api.groq.com/openai/v1/models");
+      expect(r.auth).toBe("Bearer gsk_RotationCanary00009876");
+      expect(r.body).toBe("");
+    }
+    checkLogs();
+    m.removeKey("groq");
+    expect(secrets.read("groq")).toBeNull();
+    expect(secrets.read("openai")).toBe("sk-AudioKeyCanary5678");
+    checkLogs();
+  });
+
+  it.each(["openai", "groq"] as const)(
+    "limits %s audio to transcription and routes only requested transcript work to writing",
+    async (provider) => {
+      const { prefs, requests, service, fetchFn, m, secrets, checkLogs } = setup();
+      prefs.voice = {
+        ...prefs.voice,
+        enabled: true,
+        provider,
+        model: provider === "openai" ? "whisper-1" : "whisper-large-v3",
+        language: provider === "groq" ? "en" : "auto",
+        instruction: "VoiceInstructionCanary",
+      };
+      const v = new VoiceSession(
+        () => prefs,
+        new FileTranscriber((id) => secrets.read(id), fetchFn),
+        service,
+        async () => true,
+      );
+      const { session } = v.arm();
+      const audio = new Uint8Array(128);
+      audio.set([0x1a, 0x45, 0xdf, 0xa3]);
+      audio.set(new TextEncoder().encode("AudioBytesCanary"), 4);
+      await v.transcribe({ session, audio, duration: 1000 });
+      const r = requests[0]!;
+      expect(r.url).toBe(
+        (provider === "openai" ? "https://api.openai.com/v1" : "https://api.groq.com/openai/v1") +
+          "/audio/transcriptions",
+      );
+      expect(r.auth).toBe("Bearer " + secrets.read(provider));
+      const form = r.form!;
+      const keys: string[] = [];
+      form.forEach((_, key) => keys.push(key));
+      expect(keys.sort()).toEqual(
+        provider === "groq"
+          ? ["file", "language", "model", "response_format"]
+          : ["file", "model", "response_format"],
+      );
+      expect(form.get("language")).toBe(provider === "groq" ? "en" : null);
+      expect(form.get("model")).toBe(prefs.voice.model);
+      expect(form.get("response_format")).toBe("json");
+      expect(await (form.get("file") as Blob).text()).toContain("AudioBytesCanary");
+      expect(audio.every((b) => b === 0)).toBe(true);
+      const route = () => voiceRoute(prefs.voice, m.state());
+      expect(route()).toContain(prefs.voice.model);
+      expect(route()).toContain("No writing request");
+      await v.improve({ session, mode: "original", output: "preserve", instruction: "" });
+      expect(requests).toHaveLength(1);
+      prefs.voice.output = "en";
+      expect(route()).toContain("language conversion");
+      expect(route()).toContain(m.modelId());
+      await v.improve({ session, mode: "original", output: "en", instruction: "" });
+      expect(requests[1]?.body).not.toContain("StyleCanary");
+      prefs.voice.mode = "improve";
+      prefs.voice.output = "preserve";
+      expect(route()).toContain("enhancement");
+      await v.improve({ session, mode: "improve", output: "preserve", instruction: "" });
+      expect(requests[2]?.body).toContain("StyleCanary");
+      expect(requests).toHaveLength(3);
+      for (const write of requests.slice(1)) {
+        expect(write.url).toBe("https://api.groq.com/openai/v1/chat/completions");
+        expect(write.auth).toBe("Bearer " + secrets.read("groq"));
+        expect(write.body).toContain("TranscriptCanary");
+        expect(write.body).toContain("UnrelatedCanary");
+        expect(write.body).not.toMatch(
+          /AudioBytesCanary|SelectionCanary|AudioKeyCanary|WritingCanary|VoiceInstructionCanary/,
+        );
+      }
+      checkLogs();
+    },
+  );
 });

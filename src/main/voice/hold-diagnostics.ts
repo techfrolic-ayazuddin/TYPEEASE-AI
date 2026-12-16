@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { PttPhase } from "../../shared/voice-ptt";
 
 const steps = [
+  "hold-claimed", "hold-retained", "hold-rearmed", "hold-cleanup", "stream-ready", "recorder-started",
   "native-operation", "overlay-focus", "diagnostic-ready", "diagnostic-pulse", "app-ready", "runtime-ready",
   "helper-readiness", "voice-enabled", "shortcut-registration", "shortcut-callback", "activation-guard",
   "activation-dispatch-failed", "controller-arming", "controller-rejected", "session-created", "shortcut",
@@ -24,13 +25,16 @@ export type VoiceDiagnosticTrace = (
 // Keep the disk format independent of electron-log formatting and rotation. The vocabulary is closed
 // even when diagnostics receive a code from an IPC result.
 const codes = new Set([
+  "hold-retained", "acknowledged", "unconfirmed",
   "primary-released", "modifier-released", "primary-state-unconfirmed", "modifier-state-unconfirmed",
-  "injected-input", "extra-key-down", "foreground-changed", "overlay-focused", "shortcut-check", "editor-validation", "adapter-setup",
+  "injected-input", "extra-key-down", "hands-free-discard", "foreground-changed", "overlay-focused", "shortcut-check", "editor-validation", "adapter-setup",
   "editor-recheck", "editor-verified", "session-timeout",
   "connected", "not-connected", "enabled", "disabled", "paused", "waiting-for-helper",
   "registered", "unavailable", "register-error", "unregistered", "allowed", "stopped", "quitting",
   "window-destroyed", "window-focused", "stale-registration", "helper-not-ready",
   "active-session", "empty-shortcut", "arm-failed", "insertable", "copy-only", "rejected",
+  "stop-before-listening", "unexpected-release", "overlay-hidden", "overlay-unresponsive",
+  "overlay-navigation", "overlay-cancel", "settings-changed", "lock", "sleep", "shutdown",
   "loaded", "load-failed", "process-gone", "closed",
   "busy", "target-unavailable", "target-or-monitor-unavailable", "released-or-target-changed",
   "password-field", "password-status-unverified", "read-only-field", "editable-range-unverified",

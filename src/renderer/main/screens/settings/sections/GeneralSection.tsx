@@ -58,7 +58,7 @@ export function GeneralSection() {
 
       <SettingsGroup
         title="Text selection"
-        description="How you send selected text from other apps to TypeEase AI."
+        description="TypeEase detects selections locally. Generating a result can send selected text to your writing provider."
       >
         <ToggleRow
           title="Selection assistance"
@@ -69,7 +69,7 @@ export function GeneralSection() {
         <PauseRow />
         <ToggleRow
           title="Show the Improve button"
-          description="After you select text with the mouse, a small Improve button appears next to it. Nothing happens until you click it."
+          description="After you select text with the mouse, a small Improve button appears next to it. Click it to request an improvement."
           checked={selection.showButton}
           disabled={!selection.enabled}
           onCheckedChange={(value) => void update({ path: "selection.showButton", value })}

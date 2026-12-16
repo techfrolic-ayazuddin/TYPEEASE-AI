@@ -32,7 +32,7 @@ export function AdvancedSection() {
         ? {
             variant: "success",
             title: "Settings restored",
-            description: "All preferences are back to their defaults.",
+            description: "Writing history and its settings were kept.",
           }
         : { variant: "danger", title: "Reset failed", description: "Your settings were not changed." },
     );
@@ -46,7 +46,7 @@ export function AdvancedSection() {
         <SettingRow
           icon={<FolderOpen />}
           title="Logs folder"
-          description="Share these files if you report a problem. They don't contain your writing."
+          description="Review technical logs for personal information before sharing them."
           control={
             <Button variant="secondary" size="sm" onClick={() => void openLogs()}>
               Open folder
@@ -76,8 +76,8 @@ export function AdvancedSection() {
       <SettingsGroup title="Reset and exit">
         <SettingRow
           icon={<RotateCcw />}
-          title="Reset all settings"
-          description="Restore every preference to its default value."
+          title="Reset preferences"
+          description="Restore defaults except history and retention. Saved keys stay in place."
           control={
             <Button variant={confirming ? "danger" : "secondary"} size="sm" onClick={() => void onReset()}>
               {confirming ? "Click again to confirm" : "Reset settings"}

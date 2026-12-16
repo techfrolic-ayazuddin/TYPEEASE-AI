@@ -8,6 +8,7 @@ import {
 } from "../../src/shared/voice-languages";
 import { VoiceSession } from "../../src/main/voice/voice-session";
 import { FileTranscriber } from "../../src/main/voice/transcription";
+import { AIError } from "../../src/main/ai/errors";
 import { AIService } from "../../src/main/ai/ai-service";
 import { buildMessages, buildPrompt } from "../../src/main/ai/prompts";
 import type { AIProvider, GenerateRequest } from "../../src/main/ai/types";
@@ -19,7 +20,7 @@ const hindi = "मैं कल कार्यालय आऊंगा।";
 const roman = "Main kal office aaunga.";
 const urdu = "میں کل دفتر آؤں گا۔";
 const mixed = "मैं कल office आऊंगा।";
-function fixture(source = hindi, answers = [roman]) {
+function fixture(source = hindi, answers = [roman], offlineReusable = false) {
   const settings = SettingsSchema.parse({ voice: { enabled: true }, writingStyle: { enabled: true } });
   const requests: GenerateRequest[] = [];
   const provider: AIProvider = {
@@ -39,6 +40,8 @@ function fixture(source = hindi, answers = [roman]) {
     modelId: () => model,
     logger,
     backoffMs: 0,
+    // Original cache and correction assertions run against the scripted offline route.
+    ...(offlineReusable ? { voicePolicy: "offline-reusable" as const } : {}),
   });
   const copy = vi.fn(async () => true);
   const transcribe = vi.fn(async () => source);
@@ -109,7 +112,7 @@ describe("voice output boundaries", () => {
     const f = fixture("I will call API 42 tomorrow.", [
       "I will call API tomorrow.",
       "I will call API tomorrow.",
-    ]);
+    ], true);
     await f.recognize();
     expect((await f.process("preserve", "professional")).ok).toBe(false);
     expect(f.requests).toHaveLength(2);
@@ -153,14 +156,14 @@ describe("voice output boundaries", () => {
     }
   });
   it.each([urdu, hindi, english])("corrects wrong Roman output once (%#)", async (bad) => {
-    const f = fixture(hindi, [bad, roman]);
+    const f = fixture(hindi, [bad, roman], true);
     await f.recognize();
     expect(await f.process("hinglish")).toEqual({ ok: true, text: roman });
     expect(f.requests).toHaveLength(2);
     expect(f.requests[1].strictLanguage).toBe(true);
   });
   it("rejects repeated bad output, retains original, clears prior result and never caches failure", async () => {
-    const f = fixture(hindi, [roman, urdu]);
+    const f = fixture(hindi, [roman, urdu], true);
     await f.recognize();
     expect((await f.process("hinglish")).ok).toBe(true);
     // Different style prevents reuse of the previous successful result.
@@ -173,7 +176,7 @@ describe("voice output boundaries", () => {
     expect(f.transcribe).toHaveBeenCalledTimes(1);
   });
   it("isolates cache by output, original/styled intent, style and provider/model", async () => {
-    const f = fixture(english, [english]);
+    const f = fixture(english, [english], true);
     await f.recognize();
     await f.process("en");
     await f.process("en");
@@ -291,4 +294,48 @@ describe("saved catalog and transcription hints", () => {
       }
     },
   );
+});
+
+describe("desktop single-pass voice processing", () => {
+  it("rejects a script mismatch without a corrective provider call and recovers the original", async () => {
+    const f = fixture(hindi, [urdu, roman], false);
+    await f.recognize();
+    expect((await f.process("hinglish")).ok).toBe(false);
+    expect(f.requests).toHaveLength(1);
+    expect(await f.session.copy("result")).toBe(false);
+    expect(f.copy).not.toHaveBeenCalled();
+    await f.session.copy("original");
+    expect(f.copy).toHaveBeenCalledWith(hindi);
+    expect(f.transcribe).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(f.logger.info.mock.calls)).not.toContain(hindi);
+  });
+  it("does not repeat a transient conversion failure or log the transcript", async () => {
+    const f = fixture();
+    await f.recognize();
+    const generate = vi.spyOn(f.provider, "generate").mockImplementation(async function* () {
+      await Promise.reject(new AIError("server", hindi));
+      yield { type: "done", text: roman };
+    });
+    const answer = await f.process("hinglish");
+    expect(answer.ok).toBe(false);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify([answer, f.logger.warn.mock.calls, f.logger.info.mock.calls])).not.toContain(hindi);
+    expect(f.copy).not.toHaveBeenCalled();
+    expect(await f.session.copy("original")).toBe(true);
+  });
+  it("serializes manual clipboard requests even across original and result", async () => {
+    const f = fixture();
+    await f.recognize();
+    const first = f.session.copy("original");
+    expect(await f.session.copy("result")).toBe(false);
+    expect(await first).toBe(true);
+    expect(f.copy).toHaveBeenCalledTimes(1);
+  });
+  it("keeps successful voice results out of reusable writing cache", async () => {
+    const f = fixture(hindi, [roman, roman], false);
+    await f.recognize();
+    expect((await f.process("hinglish")).ok).toBe(true);
+    expect((await f.process("hinglish")).ok).toBe(true);
+    expect(f.requests).toHaveLength(2);
+  });
 });

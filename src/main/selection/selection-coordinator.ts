@@ -1,3 +1,4 @@
+import { captureFeedback } from "../../shared/editor-capability";
 /**
  * TypeEase AI - Selection coordination in the main process (Stage 2 + 3).
  *
@@ -138,7 +139,7 @@ export class SelectionCoordinator {
       if (capture.status === "ok") popup.open(capture, anchor);
       else
         popup.openError(
-          capture.failure?.message ?? "Couldn't read the selection.",
+          captureFeedback(capture.failure?.code).message,
           anchor,
           targetWindow,
           () => void this.retryCapture(anchor, targetWindow),
@@ -148,7 +149,7 @@ export class SelectionCoordinator {
       logger.warn("Selection button capture failed", { error: String(error) });
       button.hide();
       popup.openError(
-        "The TypeEase AI helper is not available. Try again in a moment.",
+        "Capture is unavailable. Try again in a moment.",
         anchor,
         targetWindow,
         () => void this.retryCapture(anchor, targetWindow),
@@ -171,7 +172,7 @@ export class SelectionCoordinator {
       if (capture.status === "ok") this.options.popup.open(capture, anchor);
       else
         this.options.popup.openError(
-          capture.failure?.message ?? "Couldn't read the selection.",
+          captureFeedback(capture.failure?.code).message,
           anchor,
           targetWindow,
           () => void this.retryCapture(anchor, targetWindow),
@@ -179,7 +180,7 @@ export class SelectionCoordinator {
     } catch {
       if (generation !== this.policyGeneration) return;
       this.options.popup.openError(
-        "The TypeEase AI helper is not available.",
+        "Capture is unavailable. Try again in a moment.",
         anchor,
         targetWindow,
         () => void this.retryCapture(anchor, targetWindow),
@@ -310,6 +311,10 @@ export class SelectionCoordinator {
     if (fromHotkey && capture.status === "ok") {
       this.options.button.hide();
       this.options.popup.open(capture, null);
+    } else if (fromHotkey && !this.options.popup.isVisible &&
+        detectionStatus(this.options.getSettings().selection, Date.now()).status === "active") {
+      this.options.button.hide();
+      this.options.popup.openError(captureFeedback(capture.failure?.code).message, null, capture.app?.windowHandle ?? null, null);
     }
 
     // The text only reaches the main renderer in development builds, for the Selection Debug panel.

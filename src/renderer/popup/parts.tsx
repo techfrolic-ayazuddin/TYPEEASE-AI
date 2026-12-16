@@ -102,6 +102,7 @@ export function LanguageSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`Output language: ${current.label}`}
+        title={`Translate or keep the original language. Current choice: ${current.label}`}
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
         className={cn(
@@ -111,8 +112,7 @@ export function LanguageSelect({
           open && "border-line-strong bg-overlay text-fg",
         )}
       >
-        <span className="text-fg-subtle">To:</span>
-        {current.label}
+        {value === "same" ? "Translate" : current.label}
         <ChevronDown
           className={cn("size-3.5 transition-transform duration-150", open && "rotate-180")}
           aria-hidden="true"

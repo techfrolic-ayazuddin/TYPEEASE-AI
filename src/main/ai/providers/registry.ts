@@ -81,7 +81,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   openrouter: {
     id: "openrouter",
     name: "OpenRouter",
-    description: "One key for hundreds of models, including free ones. OpenAI-compatible.",
+    description: "OpenAI-compatible access to multiple model providers.",
     protocol: "openai-chat",
     defaultBaseURL: "https://openrouter.ai/api/v1",
     authStyle: "bearer",
@@ -91,7 +91,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     capabilities: CHAT_CAP,
     fields: [],
     hasFreeOption: true,
-    freeNote: "Models ending in :free are free, gated by daily rate limits.",
+    freeNote: "A :free suffix is a catalog label.",
     docsUrl: "https://openrouter.ai/keys",
     // GET /models is public on OpenRouter (200 even for a bogus key, verified 2026-12-05); GET /key is
     // authenticated (401 for an invalid key) and costs no tokens.
@@ -100,7 +100,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   google: {
     id: "google",
     name: "Google AI Studio",
-    description: "Gemini models via the native Gemini API. Genuine free tier.",
+    description: "Gemini models via the native Gemini API.",
     protocol: "gemini",
     defaultBaseURL: "https://generativelanguage.googleapis.com/v1beta",
     authStyle: "x-goog-api-key",
@@ -111,7 +111,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     fields: [],
     hasFreeOption: true,
     freeNote:
-      "Free tier depends on your account and per-model rate limits; free-tier inputs may be used to improve products.",
+      "Review the data use terms for your plan.",
     docsUrl: "https://aistudio.google.com/apikey",
   },
   anthropic: {
@@ -152,7 +152,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     capabilities: CHAT_JSON_CAP,
     fields: ["region", "baseURL"],
     hasFreeOption: true,
-    freeNote: "New accounts get a time-limited free token quota per model; keys are region-bound.",
+    freeNote: "Check regional key and quota restrictions.",
     docsUrl: "https://www.alibabacloud.com/help/en/model-studio/get-api-key",
     regions: [
       {
@@ -176,7 +176,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     capabilities: CHAT_JSON_CAP,
     fields: ["baseURL"],
     hasFreeOption: false,
-    freeNote: "Free GLM models may exist; check the catalog.",
+    freeNote: "Access varies by model.",
     docsUrl: "https://docs.z.ai/",
   },
   deepseek: {
@@ -200,7 +200,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   groq: {
     id: "groq",
     name: "Groq",
-    description: "Open models at very low latency, OpenAI-compatible. Free dev tier.",
+    description: "OpenAI-compatible writing models. Transcription uses a separate model.",
     protocol: "openai-chat",
     defaultBaseURL: "https://api.groq.com/openai/v1",
     authStyle: "bearer",
@@ -215,7 +215,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     capabilities: CHAT_JSON_CAP,
     fields: [],
     hasFreeOption: true,
-    freeNote: "Free developer tier gated by rate limits.",
+    freeNote: "Developer quotas depend on your plan.",
     docsUrl: "https://console.groq.com/keys",
   },
   xai: {
@@ -236,7 +236,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   cerebras: {
     id: "cerebras",
     name: "Cerebras",
-    description: "Fast inference for open models, OpenAI-compatible. Free tier.",
+    description: "OpenAI-compatible access to open models.",
     protocol: "openai-chat",
     defaultBaseURL: "https://api.cerebras.ai/v1",
     authStyle: "bearer",
@@ -246,13 +246,13 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     capabilities: CHAT_JSON_CAP,
     fields: [],
     hasFreeOption: true,
-    freeNote: "Free tier gated by daily token and rate limits.",
+    freeNote: "Token and rate limits depend on your plan.",
     docsUrl: "https://cloud.cerebras.ai/",
   },
   mistral: {
     id: "mistral",
     name: "Mistral AI",
-    description: "Mistral models, OpenAI-compatible. Free experiment tier.",
+    description: "Mistral models, OpenAI-compatible.",
     protocol: "openai-chat",
     defaultBaseURL: "https://api.mistral.ai/v1",
     authStyle: "bearer",
@@ -266,7 +266,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     capabilities: CHAT_JSON_CAP,
     fields: [],
     hasFreeOption: true,
-    freeNote: "Free Experiment plan gated by rate limits; requires opting into data-sharing terms.",
+    freeNote: "Review your plan’s data sharing terms.",
     docsUrl: "https://console.mistral.ai/api-keys",
   },
   custom: {
@@ -326,3 +326,8 @@ export const TRANSCRIPTION_ROUTES = {
   openai: "https://api.openai.com/v1/audio/transcriptions",
   groq: "https://api.groq.com/openai/v1/audio/transcriptions",
 } as const;
+
+/** Never pass a renderer-supplied URL to the system browser. */
+export function providerSetupLink(url: string): string | undefined {
+  return PROVIDER_LIST.find(p => p.docsUrl.startsWith("https://") && new URL(p.docsUrl).href === url)?.docsUrl;
+}

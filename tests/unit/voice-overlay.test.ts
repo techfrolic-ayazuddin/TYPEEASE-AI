@@ -23,8 +23,10 @@ const fixture = vi.hoisted(() => {
     isDestroyed: vi.fn(() => false),
     setBounds: vi.fn(),
     setFocusable: vi.fn(),
+    isFocusable: vi.fn(() => false),
     showInactive: vi.fn(),
     hide: vi.fn(),
+    destroy: vi.fn(),
     focus: vi.fn(),
     show: vi.fn(),
   };
@@ -50,7 +52,7 @@ beforeEach(() => {
   fixture.win.isVisible.mockReturnValue(true);
 });
 function create() {
-  const controller = { permissionArmed: vi.fn(() => true), cancel: vi.fn(), state: {} };
+  const controller = { permissionArmed: vi.fn(() => true), cancel: vi.fn(), state: { phase: "idle" } as PttState };
   const overlay = new VoiceOverlay();
   overlay.create(controller as unknown as PttController);
   const url = fixture.win.loadURL.mock.calls[0][0];
@@ -79,6 +81,13 @@ describe("nonactivating voice capture window", () => {
     expect(fixture.win.setBounds).toHaveBeenCalledWith({ x: -950, y: 768, width: 300, height: 72 });
     expect(fixture.win.showInactive).toHaveBeenCalledTimes(1);
     expect(fixture.win.show).not.toHaveBeenCalled();
+    expect(fixture.win.focus).not.toHaveBeenCalled();
+  });
+  it("does not deactivate an already non-focusable overlay during capture", () => {
+    const { overlay } = create();
+    overlay.show({ x: 0, y: 0, width: 500, height: 400 });
+    for (const phase of ["preparing", "listening", "stopping"]) overlay.send({ phase } as PttState);
+    expect(fixture.win.setFocusable).not.toHaveBeenCalled();
     expect(fixture.win.focus).not.toHaveBeenCalled();
   });
   it("allows review controls to activate, then removes focus eligibility for the next capture", () => {
@@ -146,6 +155,40 @@ describe("nonactivating voice capture window", () => {
     }
     expect(fixture.win.setBounds).not.toHaveBeenCalled();
     expect(fixture.win.focus).not.toHaveBeenCalled();
+  });
+  it("ends capture on indicator loss without cancelling a visible replacement or hidden processing", () => {
+    const { controller } = create();
+    const hide = new Map(fixture.win.on.mock.calls.map(([name, callback]) => [name, callback] as const)).get("hide");
+    controller.state.phase = "listening";
+    hide?.();
+    fixture.win.isVisible.mockReturnValue(false);
+    controller.state.phase = "transcribing";
+    hide?.();
+    expect(controller.cancel).not.toHaveBeenCalled();
+    for (const phase of ["preparing", "listening", "stopping"] as const) {
+      controller.state.phase = phase;
+      hide?.();
+      expect(controller.cancel).toHaveBeenCalledWith(false, "", "overlay-hidden");
+      controller.cancel.mockClear();
+    }
+  });
+  it("shows both controls without activation and tears down a hung capture window", () => {
+    const { overlay, controller } = create();
+    const rect = { x: 10, y: 20, width: 500, height: 400 };
+    expect(overlay.show(rect)).toBe(true);
+    for (const phase of ["preparing", "listening"] as const) {
+      controller.state.phase = phase;
+      overlay.send({ ...controller.state, handsFree: true });
+    }
+    expect(fixture.win.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ width: 456, height: 130 }));
+    expect(fixture.win.setFocusable).not.toHaveBeenCalled();
+    expect(fixture.win.focus).not.toHaveBeenCalled();
+    const events = new Map(fixture.win.on.mock.calls.map(([name, callback]) => [name, callback] as const));
+    events.get("unresponsive")();
+    expect(controller.cancel).toHaveBeenCalledWith(false, "", "overlay-unresponsive");
+    expect(fixture.win.destroy).toHaveBeenCalledOnce();
+    fixture.win.isDestroyed.mockReturnValueOnce(true);
+    expect(overlay.show(rect)).toBe(false);
   });
   it("cancels on renderer loss, navigation or close", () => {
     const f = create();

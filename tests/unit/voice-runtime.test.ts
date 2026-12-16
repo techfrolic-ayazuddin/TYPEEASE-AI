@@ -62,6 +62,18 @@ function fixture(focused = true, helper?: Parameters<typeof installVoiceRuntime>
   };
 }
 describe("voice microphone permission boundary", () => {
+  it("rejects the old callback after re-registering the identical accelerator", () => {
+    const f = fixture(false);
+    const old = electron.globalShortcut.register.mock.calls[0][1];
+    f.window.isFocused.mockReturnValue(true);
+    f.change();
+    f.window.isFocused.mockReturnValue(false);
+    f.change();
+    old();
+    expect(f.pushToTalk).not.toHaveBeenCalled();
+    electron.globalShortcut.register.mock.calls[1][1]();
+    expect(f.pushToTalk).toHaveBeenCalledTimes(1);
+  });
   it("allows only armed foreground main-window audio", () => {
     const f = fixture();
     const details = { mediaType: "audio", requestingUrl: f.window.webContents.getURL() };
@@ -181,4 +193,21 @@ it("releases the global binding while configuring and restores it on blur", () =
   f.events.get("blur")!();
   expect(electron.globalShortcut.register).toHaveBeenCalledOnce();
   expect(f.status()).toBe("Active");
+});
+
+it("routes independent bindings and ignores a removed hands-free callback", () => {
+  const f = fixture(false);
+  const calls = electron.globalShortcut.register.mock.calls;
+  f.settings.voice.handsFreeShortcut = "Control+Shift+H";
+  f.change();
+  expect(calls.map(([key]) => key)).toEqual(["Control+Space", "Control+Shift+H"]);
+  calls[1][1]();
+  expect(f.pushToTalk).toHaveBeenCalledWith(undefined, true);
+  f.settings.voice.handsFreeShortcut = "";
+  f.change();
+  expect(electron.globalShortcut.unregister).toHaveBeenCalledWith("Control+Shift+H");
+  calls[1][1]();
+  expect(f.pushToTalk).toHaveBeenCalledTimes(1);
+  calls[0][1]();
+  expect(f.pushToTalk).toHaveBeenLastCalledWith(undefined);
 });

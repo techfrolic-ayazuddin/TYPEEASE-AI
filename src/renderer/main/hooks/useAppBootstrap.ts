@@ -44,6 +44,7 @@ export function useAppBootstrap(): void {
   // Window-local keyboard shortcuts.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector('[aria-modal="true"]')) return;
       const action = resolveShortcut(event);
       if (!action) return;
       event.preventDefault();

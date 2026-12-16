@@ -11,7 +11,7 @@ import { SettingRow } from "../SettingsPrimitives";
 
 export function CaptureShortcut({ status }: { status: ReactNode }) {
   const saved = useSettingsStore((s) => s.settings.selection.captureShortcut);
-  const voice = useSettingsStore((s) => s.settings.voice.shortcut);
+  const voice = useSettingsStore((s) => s.settings.voice);
   const [draft, setDraft] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState("");
@@ -33,7 +33,7 @@ export function CaptureShortcut({ status }: { status: ReactNode }) {
   }
 
   async function save() {
-    const shortcut = validateCaptureShortcut(draft, voice);
+    const shortcut = validateCaptureShortcut(draft, voice.shortcut, voice.handsFreeShortcut);
     if (!shortcut.ok) {
       setError(shortcut.message);
       return;
@@ -121,7 +121,7 @@ export function CaptureShortcut({ status }: { status: ReactNode }) {
                 event.preventDefault();
                 event.stopPropagation();
                 if (event.repeat || ["Control", "Alt", "Shift", "Meta", "AltGraph"].includes(event.key)) return;
-                const shortcut = recordedCaptureShortcut(event, voice);
+                const shortcut = recordedCaptureShortcut(event, voice.shortcut, voice.handsFreeShortcut);
                 if (!shortcut.ok) {
                   setError(shortcut.message);
                   return;

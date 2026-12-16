@@ -1,3 +1,4 @@
+import { feedback } from "../../../../../shared/editor-capability";
 /**
  * TypeEase AI - Settings → Apps (Stage 3): per-application detection rules.
  */
@@ -107,7 +108,7 @@ export function AppsSection() {
       <SettingsGroup title="Selected applications">
         <SettingRow
           title="Restrict to selected apps"
-          description="When enabled, external selection capture and Push-to-Talk work only in this list. Existing safety blocks still apply. Manual Voice typing remains available."
+          description="Only listed apps can use selection capture and voice shortcuts when restricted. Each field must pass safety checks. Manual Voice typing opens separately."
           control={
             <Toggle
               aria-label="Restrict to selected apps"
@@ -208,7 +209,7 @@ export function AppsSection() {
         </div>
       </SettingsGroup>
 
-      <SettingsGroup title="Default writing mode">
+      <SettingsGroup title="Default writing mode" description="Preferences choose the initial edit. They cannot allow a blocked app. Recording depends on the focused field. Apply and voice insertion require a fresh target check.">
         <SettingRow
           title="Global default"
           description="Used when an app has no writing preference."
@@ -258,7 +259,7 @@ export function AppsSection() {
       <SettingsGroup title="Detection">
         <SettingRow
           title="Minimum selection length"
-          description="Shorter selections never show the Improve button. Selections over 4,000 characters are ignored."
+          description={`Controls button detection only. ${feedback("short").message} ${feedback("long").message}`}
           control={
             <SegmentedControl<number>
               aria-label="Minimum selection length"

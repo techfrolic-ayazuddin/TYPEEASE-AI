@@ -32,17 +32,26 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
 
   update: async (update) => {
     const previous = get().settings;
-    if (update.path === "voice" && update.value.shortcut !== previous.voice.shortcut &&
-        captureConflictsWithVoice(previous.selection.captureShortcut, update.value.shortcut)) {
-      set({ error: "That shortcut is already assigned to Capture selected text." });
-      return false;
+    if (update.path === "voice") {
+      const { shortcut, handsFreeShortcut } = update.value;
+      if (handsFreeShortcut && handsFreeShortcut === shortcut) {
+        set({ error: "Choose different shortcuts for Push-to-Talk and Hands-free." });
+        return false;
+      }
+      if ([shortcut, handsFreeShortcut].some(key => key && captureConflictsWithVoice(previous.selection.captureShortcut, key))) {
+        set({ error: "That shortcut is already assigned to Capture selected text." });
+        return false;
+      }
     }
     try {
       set({ settings: applySettingsUpdate(previous, update) }); // optimistic
       set({ settings: await window.electronAPI.settings.set(update), error: null });
       return true;
-    } catch {
-      set({ settings: previous, error: "That setting could not be saved." });
+    } catch (error) {
+      const conflict = error instanceof Error && error.message.includes("Voice shortcut unavailable");
+      set({ settings: previous, error: conflict
+        ? "Windows or another app has reserved that shortcut. Choose a different one."
+        : "That setting could not be saved." });
       return false;
     }
   },

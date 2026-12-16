@@ -20,6 +20,9 @@ export class VoiceRecorder {
   private bytes = 0;
   private generation = 0;
   private started = 0;
+  private stopTimeout?: ReturnType<typeof setTimeout>;
+  private startTimeout?: ReturnType<typeof setTimeout>;
+  private abortStart: (() => void) | null = null;
   private heard = false;
   private complete: ((audio: { audio: Uint8Array<ArrayBuffer>; duration: number }) => void) | null = null;
   private fail: ((error: Error) => void) | null = null;
@@ -27,7 +30,7 @@ export class VoiceRecorder {
     private readonly tick: (elapsed: number, level: number) => void,
     private readonly onError: (message: string) => void = () => undefined,
   ) {}
-  async start(deviceId: string): Promise<void> {
+  async start(deviceId: string, authorize?: () => Promise<boolean>): Promise<void> {
     this.cancel();
     const generation = this.generation;
     if (!MediaRecorder.isTypeSupported("audio/webm;codecs=opus"))
@@ -42,6 +45,12 @@ export class VoiceRecorder {
     }
     this.stream = stream;
     try {
+      const live = () => {
+        const tracks = stream.getAudioTracks();
+        return stream.active && tracks.length > 0 &&
+          tracks.every((track) => track.readyState === "live" && track.enabled && !track.muted);
+      };
+      if (!live()) throw new Error("Microphone is not ready.");
       this.context = new AudioContext();
       const analyser = this.context.createAnalyser();
       analyser.fftSize = 256;
@@ -52,7 +61,6 @@ export class VoiceRecorder {
         audioBitsPerSecond: 64000,
       });
       this.recorder = recorder;
-      this.started = Date.now();
       recorder.ondataavailable = (e) => {
         if (generation !== this.generation) return;
         this.bytes += e.data.size;
@@ -65,16 +73,14 @@ export class VoiceRecorder {
       recorder.onerror = () => {
         if (generation === this.generation) this.reject("Microphone recording failed. Record again.");
       };
-      stream
-        .getAudioTracks()
-        .forEach(
-          (track) =>
-            (track.onended = () => {
-              if (generation === this.generation) this.reject("Microphone disconnected. Connect it and record again.");
-            }),
-        );
+      for (const track of stream.getAudioTracks()) {
+        track.onmute = track.onended = () => {
+          if (generation === this.generation) this.reject("Microphone unavailable. Check your microphone and record again.");
+        };
+      }
       recorder.onstop = () => {
         if (generation !== this.generation) return;
+        if (!this.complete) return this.reject("Microphone recording stopped unexpectedly.");
         const chunks = this.chunks;
         const complete = this.complete,
           fail = this.fail;
@@ -97,9 +103,28 @@ export class VoiceRecorder {
           })
           .catch(() => fail?.(new Error("Could not read recorded audio.")));
       };
-      recorder.start(250);
+      // Permission can outlive the hold. Ask again immediately before starting.
+      if (authorize && !(await authorize())) throw new Error("Recording cancelled.");
+      if (generation !== this.generation || !live()) throw new Error("Recording cancelled.");
+      this.started = Date.now();
+      await new Promise<void>((resolve, reject) => {
+        this.abortStart = () => reject(new Error("Recording cancelled."));
+        this.startTimeout = setTimeout(() => reject(new Error("Microphone start timed out.")), 12_000);
+        recorder.onstart = () => {
+          if (generation !== this.generation || recorder.state !== "recording" || !live()) {
+            reject(new Error("Microphone is not ready."));
+          } else resolve();
+        };
+        recorder.start(250);
+      });
+      if (generation !== this.generation || recorder.state !== "recording" || !live())
+        throw new Error("Recording cancelled.");
+      clearTimeout(this.startTimeout);
+      recorder.onstart = null;
+      this.abortStart = null;
       this.timer = setInterval(() => {
-        if (generation !== this.generation) return;
+        if (generation !== this.generation || this.complete) return;
+        if (!live()) return this.reject("Microphone unavailable. Check your microphone and record again.");
         analyser.getFloatTimeDomainData(samples);
         const level = Math.sqrt(samples.reduce((sum, n) => sum + n * n, 0) / samples.length);
         if (level > 0.008) this.heard = true;
@@ -109,19 +134,29 @@ export class VoiceRecorder {
           this.reject("Recording reached the 2-minute limit. Record a shorter clip.");
       }, 100);
     } catch (error) {
-      this.cleanup();
+      if (generation === this.generation) this.cancel();
       throw error;
     }
   }
   stop(): Promise<{ audio: Uint8Array<ArrayBuffer>; duration: number }> {
     return new Promise((resolve, reject) => {
-      if (!this.recorder || this.recorder.state !== "recording") {
+      if (this.complete || !this.recorder || this.recorder.state !== "recording") {
         reject(new Error("Recording is unavailable."));
         return;
       }
       this.complete = resolve;
       this.fail = reject;
-      this.recorder.stop();
+      const generation = this.generation;
+      this.stopTimeout = setTimeout(() => {
+        if (generation === this.generation) this.reject("Recording did not finish. Try again.");
+      }, 2000);
+      try {
+        this.recorder.stop();
+        // The final data event may be queued. Release the microphone immediately.
+        if (generation === this.generation) this.releaseTracks();
+      } catch {
+        if (generation === this.generation) this.reject("Recording could not finish. Try again.");
+      }
     });
   }
   cancel(): void {
@@ -134,21 +169,34 @@ export class VoiceRecorder {
     this.fail?.(new Error(message));
     this.cancel();
   }
-  private cleanup(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-    if (this.recorder) {
-      this.recorder.onstop = null;
-      this.recorder.ondataavailable = null;
-      this.recorder.onerror = null;
-      if (this.recorder.state !== "inactive") this.recorder.stop();
-    }
-    this.recorder = null;
+  private releaseTracks(): void {
     this.stream?.getTracks().forEach((track) => {
+      track.onmute = null;
       track.onended = null;
       track.stop();
     });
     this.stream = null;
+  }
+  private cleanup(): void {
+    clearTimeout(this.stopTimeout);
+    clearTimeout(this.startTimeout);
+    this.abortStart?.();
+    this.abortStart = null;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    if (this.recorder) {
+      this.recorder.onstart = null;
+      this.recorder.onstop = null;
+      this.recorder.ondataavailable = null;
+      this.recorder.onerror = null;
+      try {
+        if (this.recorder.state !== "inactive") this.recorder.stop();
+      } catch {
+        // A failed encoder shutdown must not keep the microphone open.
+      }
+    }
+    this.recorder = null;
+    this.releaseTracks();
     void this.context?.close().catch(() => undefined);
     this.context = null;
     this.chunks = [];

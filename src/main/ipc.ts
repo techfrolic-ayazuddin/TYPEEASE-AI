@@ -4,12 +4,13 @@
  * Every handler checks that the call comes from the main window's top frame and the
  * expected origin, and validates renderer payloads with Zod before acting on them.
  */
-import { app, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { app, globalShortcut, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { SettingsUpdateSchema } from "../shared/settings/settings";
 import { z } from "zod";
 import { DEFAULT_CAPTURE_SHORTCUT, validateCaptureShortcut } from "../shared/capture-shortcut";
 import { VoiceAudioSchema, VoiceImproveSchema } from "../shared/voice";
 import type { VoiceSession } from "./voice/voice-session";
-import { PttEventSchema } from "../shared/voice-ptt";
+import { overlayState, PttEventSchema } from "../shared/voice-ptt";
 import type { PttController } from "./voice/ptt-controller";
 import {
   IpcChannels,
@@ -62,15 +63,22 @@ const CURRENT_STAGE = 11;
 
 /** Overlay has a distinct top-frame allowlist and never shares the manual-window authority. */
 export function setupVoiceOverlayIpc(window: BrowserWindow, url: string, controller: PttController): void {
-  for (const channel of [IpcChannels.PTT_STATE, IpcChannels.PTT_REPORT, IpcChannels.PTT_COPY, IpcChannels.PTT_CANCEL]) {
+  for (const channel of [IpcChannels.PTT_STATE, IpcChannels.PTT_REPORT, IpcChannels.PTT_COPY, IpcChannels.PTT_COPY_ORIGINAL, IpcChannels.PTT_REVEAL, IpcChannels.PTT_STOP, IpcChannels.PTT_CANCEL]) {
     ipcMain.handle(channel, (event, payload: unknown) => {
       if (isAppQuitting() || window.isDestroyed() || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== url)
         throw new Error("Voice IPC rejected");
       if (channel === IpcChannels.PTT_REPORT) return controller.report(PttEventSchema.parse(payload));
-      if (payload !== undefined) throw new Error("Voice IPC rejected");
-      if (channel === IpcChannels.PTT_STATE) return controller.state;
+      if (channel === IpcChannels.PTT_STATE) {
+        if (payload !== undefined) throw new Error("Voice IPC rejected");
+        return overlayState(controller.state);
+      }
+      if (typeof payload !== "string" || !payload || payload !== controller.state.session)
+        throw new Error("Voice IPC rejected");
+      if (channel === IpcChannels.PTT_STOP) return controller.stop(payload);
+      if (channel === IpcChannels.PTT_REVEAL) return controller.reveal();
+      if (channel === IpcChannels.PTT_COPY_ORIGINAL) return controller.copy(true);
       if (channel === IpcChannels.PTT_COPY) return controller.copy();
-      return controller.cancel(false);
+      return controller.cancel(false, "", "overlay-cancel");
     });
   }
 }
@@ -113,7 +121,7 @@ function handle(channel: string, handler: Handler): void {
     try {
       return await handler(event, payload);
     } catch (error) {
-      logger.warn("IPC handler failed", { channel, error: String(error) });
+      logger.warn("IPC handler failed", { channel });
       throw error;
     }
   });
@@ -284,9 +292,26 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
 
   // ---- Settings -----------------------------------------------------------
   handle(IpcChannels.SETTINGS_GET, (): Settings => getSettings());
-  handle(IpcChannels.SETTINGS_SET, (_event, update): Settings => updateSetting(update));
+  handle(IpcChannels.SETTINGS_SET, (_event, update): Settings => {
+    const parsed = SettingsUpdateSchema.safeParse(update);
+    if (parsed.success && parsed.data.path === "voice") {
+      // Global voice bindings are suspended in Settings. Probe availability before persisting.
+      const previous = getSettings().voice;
+      for (const field of ["shortcut", "handsFreeShortcut"] as const) {
+        const key = parsed.data.value[field];
+        if (!key || key === previous[field]) continue;
+        try {
+          if (!globalShortcut.register(key, () => {})) throw new Error();
+          globalShortcut.unregister(key);
+        } catch {
+          throw new Error("Voice shortcut unavailable");
+        }
+      }
+    }
+    return updateSetting(update);
+  });
   handle(IpcChannels.SETTINGS_SET_CAPTURE_SHORTCUT, async (_event, payload): Promise<OperationResult> => {
-    const validate = () => validateCaptureShortcut(payload, getSettings().voice.shortcut);
+    const validate = () => validateCaptureShortcut(payload, getSettings().voice.shortcut, getSettings().voice.handsFreeShortcut);
     const shortcut = validate();
     if (!shortcut.ok) return { ok: false, error: shortcut.message };
     let validationError: string | undefined;

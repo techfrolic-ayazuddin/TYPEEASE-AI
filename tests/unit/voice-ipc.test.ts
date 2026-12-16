@@ -4,12 +4,17 @@ import { IpcChannels as CH } from "../../src/shared/types/channels";
 import { setupIpcHandlers, setupVoiceOverlayIpc, type IpcServices } from "../../src/main/ipc";
 import type { PttController } from "../../src/main/voice/ptt-controller";
 
+import { globalShortcut } from "electron";
+import { getSettings, updateSetting } from "../../src/main/utils/settings";
+import { SettingsSchema } from "../../src/shared/settings/settings";
+
 const { handlers } = vi.hoisted(() => ({
   handlers: new Map<string, (event: IpcMainInvokeEvent, payload?: unknown) => Promise<unknown>>(),
 }));
 vi.mock("electron", () => ({
   app: { isPackaged: true },
   shell: {},
+  globalShortcut: { register: vi.fn(), unregister: vi.fn() },
   ipcMain: {
     removeHandler: vi.fn(),
     handle: (name: string, fn: typeof handlers extends Map<string, infer V> ? V : never) =>
@@ -78,7 +83,7 @@ describe("isolated voice overlay IPC", () => {
   function overlay() {
     const frame = { url: "file:///app/voice/index.html" };
     const wc = { id: 12, mainFrame: frame };
-    const controller = { state: { phase: "idle" }, report: vi.fn(), copy: vi.fn(), cancel: vi.fn() };
+    const controller = { state: { phase: "idle", session: "a601bd09-2bfe-4a7c-8614-f4bcd02b1028" }, report: vi.fn(), stop: vi.fn(), reveal: vi.fn(), copy: vi.fn(), cancel: vi.fn() };
     const win = { webContents: wc, isDestroyed: () => false };
     setupVoiceOverlayIpc(win as unknown as BrowserWindow, frame.url, controller as unknown as PttController);
     const invoke = (
@@ -88,6 +93,25 @@ describe("isolated voice overlay IPC", () => {
     ) => Promise.resolve().then(() => handlers.get(channel)!(event as IpcMainInvokeEvent, payload));
     return { frame, wc, controller, invoke };
   }
+  it("redacts state and binds original Copy and Reveal to the trusted review session", async () => {
+    const f = overlay();
+    Object.assign(f.controller.state, { phase: "review", text: "private" });
+    expect(JSON.stringify(await f.invoke(CH.PTT_STATE))).not.toContain("private");
+    await f.invoke(CH.PTT_REVEAL, f.controller.state.session);
+    expect(f.controller.reveal).toHaveBeenCalledTimes(1);
+    expect(f.controller.copy).not.toHaveBeenCalled();
+    await f.invoke(CH.PTT_COPY_ORIGINAL, f.controller.state.session);
+    expect(f.controller.copy).toHaveBeenCalledWith(true);
+  });
+  it("refuses stale or missing session identity on overlay actions", async () => {
+    const f = overlay();
+    for (const channel of [CH.PTT_COPY, CH.PTT_COPY_ORIGINAL, CH.PTT_REVEAL, CH.PTT_STOP, CH.PTT_CANCEL]) {
+      for (const payload of [undefined, "", "ca771dfa-e1d6-4baa-8ca1-78c6928344d6"])
+        await expect(f.invoke(channel, payload)).rejects.toThrow("rejected");
+    }
+    expect(f.controller.cancel).not.toHaveBeenCalled();
+    expect(f.controller.copy).not.toHaveBeenCalled();
+  });
   it("rejects other windows, same-URL subframes and navigation", async () => {
     const f = overlay();
     for (const event of [
@@ -95,7 +119,7 @@ describe("isolated voice overlay IPC", () => {
       { sender: f.wc, senderFrame: { ...f.frame } },
       { sender: f.wc, senderFrame: null },
     ]) {
-      for (const ch of [CH.PTT_STATE, CH.PTT_COPY, CH.PTT_REPORT, CH.PTT_CANCEL])
+      for (const ch of [CH.PTT_STATE, CH.PTT_COPY, CH.PTT_REVEAL, CH.PTT_COPY_ORIGINAL, CH.PTT_REPORT, CH.PTT_STOP, CH.PTT_CANCEL])
         await expect(f.invoke(ch, undefined, event)).rejects.toThrow("rejected");
     }
     f.frame.url = "https://untrusted.example";
@@ -104,7 +128,7 @@ describe("isolated voice overlay IPC", () => {
   });
   it("accepts only strictly shaped session events, never renderer insertion or Copy text", async () => {
     const f = overlay();
-    for (const ch of [CH.PTT_COPY, CH.PTT_CANCEL, CH.PTT_STATE])
+    for (const ch of [CH.PTT_COPY, CH.PTT_STOP, CH.PTT_CANCEL, CH.PTT_STATE])
       await expect(f.invoke(ch, { text: "injected" })).rejects.toThrow();
     await expect(
       f.invoke(CH.PTT_REPORT, {
@@ -114,11 +138,13 @@ describe("isolated voice overlay IPC", () => {
       }),
     ).rejects.toThrow();
     expect(f.controller.copy).not.toHaveBeenCalled();
-    await f.invoke(CH.PTT_COPY);
+    await f.invoke(CH.PTT_COPY, f.controller.state.session);
     expect(f.controller.copy).toHaveBeenCalledTimes(1);
     expect(f.controller.copy).toHaveBeenCalledWith();
-    await f.invoke(CH.PTT_CANCEL);
-    expect(f.controller.cancel).toHaveBeenCalledWith(false);
+    await f.invoke(CH.PTT_STOP, f.controller.state.session);
+    expect(f.controller.stop).toHaveBeenCalledWith(f.controller.state.session);
+    await f.invoke(CH.PTT_CANCEL, f.controller.state.session);
+    expect(f.controller.cancel).toHaveBeenCalledWith(false, "", "overlay-cancel");
   });
 });
 describe("voice IPC trust boundary", () => {
@@ -171,5 +197,26 @@ describe("voice IPC trust boundary", () => {
     await f.invoke(CH.VOICE_COPY, "original");
     expect(f.voice.copy).toHaveBeenCalledTimes(1);
     expect(f.voice.copy).toHaveBeenCalledWith("original");
+  });
+});
+
+describe("voice shortcut Save", () => {
+  it.each(["shortcut", "handsFreeShortcut"] as const)("preserves %s on Windows registration failures", async field => {
+    const f = fixture();
+    const saved = SettingsSchema.parse({ voice: { enabled: true, handsFreeShortcut: "Control+F9" } });
+    vi.mocked(getSettings).mockReturnValue(saved);
+    vi.mocked(updateSetting).mockClear();
+    const update = { path: "voice", value: { ...saved.voice, [field]: "Control+F10" } };
+    vi.mocked(globalShortcut.register).mockReturnValueOnce(false).mockImplementationOnce(() => { throw Error(); });
+    for (let attempt = 0; attempt < 2; attempt++)
+      await expect(Promise.resolve().then(() => f.invoke(CH.SETTINGS_SET, update))).rejects.toThrow("unavailable");
+    expect(updateSetting).not.toHaveBeenCalled();
+    expect(saved.voice.shortcut).toBe("Control+Space");
+    expect(saved.voice.handsFreeShortcut).toBe("Control+F9");
+    vi.mocked(globalShortcut.register).mockReturnValueOnce(true);
+    await f.invoke(CH.SETTINGS_SET, update);
+    expect(globalShortcut.unregister).toHaveBeenCalledWith("Control+F10");
+    expect(updateSetting).toHaveBeenCalledWith(update);
+    expect(f.voice.arm).not.toHaveBeenCalled();
   });
 });

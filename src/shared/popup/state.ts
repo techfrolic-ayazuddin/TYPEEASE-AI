@@ -78,11 +78,11 @@ export type PopupEvent =
   | { type: "toggle-pin" }
   | { type: "selection-invalid" }
   | { type: "placement"; placement: "below" | "above" }
-  | { type: "copied" }
+  | { type: "copied" | "copy-failed" }
   | { type: "apply-started" }
   | { type: "applied"; warning?: string }
-  | { type: "apply-blocked"; message: string }
-  | { type: "apply-failed"; message: string }
+  | { type: "apply-blocked"; message: string; advice?: string }
+  | { type: "apply-failed"; message: string; advice?: string }
   | { type: "closing" }
   | { type: "hidden" };
 
@@ -220,6 +220,7 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         retryAt: null,
         note: null,
         copied: false,
+        copyFailed: false,
         applyStatus: "idle",
         applyMessage: null,
       };
@@ -257,6 +258,7 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         retryAt: null,
         note: null,
         copied: false,
+        copyFailed: false,
         applyStatus: "idle",
         applyMessage: null,
       };
@@ -271,6 +273,7 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         retryAt: null,
         warning: null,
         copied: false,
+        copyFailed: false,
         applyStatus: "idle",
         applyMessage: null,
         note: event.note,
@@ -305,6 +308,7 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
       return {
         ...state,
         phase: "error",
+        output: "",
         error: event.message,
         errorKind: event.kind,
         providerName: event.providerName ?? null,
@@ -334,8 +338,10 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
       return state.visible ? { ...state, selectionValid: false } : state;
     case "placement":
       return { ...state, placement: event.placement };
+    case "copy-failed":
+      return state.phase === "result" ? { ...state, copyFailed: true } : state;
     case "copied":
-      return state.phase === "result" ? { ...state, copied: true } : state;
+      return state.phase === "result" ? { ...state, copied: true, copyFailed: false } : state;
     case "apply-started":
       return state.phase === "result" ? { ...state, applyStatus: "applying", applyMessage: null } : state;
     case "applied":
@@ -344,11 +350,11 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         : state;
     case "apply-blocked":
       return state.applyStatus === "applying"
-        ? { ...state, applyStatus: "blocked", applyMessage: event.message }
+        ? { ...state, applyStatus: "blocked", selectionValid: false, applyMessage: event.message, applyAdvice: event.advice }
         : state;
     case "apply-failed":
       return state.applyStatus === "applying"
-        ? { ...state, applyStatus: "failed", applyMessage: event.message, copied: false }
+        ? { ...state, applyStatus: "failed", selectionValid: false, applyMessage: event.message, applyAdvice: event.advice, copied: false }
         : state;
     case "closing":
       return state.visible ? { ...state, closing: true } : state;

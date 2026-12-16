@@ -1,6 +1,7 @@
 /**
  * TypeEase AI - Main process entry point.
  */
+import { completedPractice } from "../shared/first-writing";
 import { app, dialog, globalShortcut, Menu, net, nativeTheme, powerMonitor, safeStorage } from "electron";
 import { createMainWindow, applyInterfaceScale } from "./windows/main-window";
 import { SelectionButtonWindow } from "./windows/selection-button-window";
@@ -39,6 +40,7 @@ import { warmUpDetector } from "./language/detector";
 import { IpcChannels } from "../shared/types/channels";
 import type { Settings } from "../shared/settings/settings";
 import { initDb, closeDb } from "./storage/db";
+import { emptyProfile, readHistoryProfile } from "./storage/history-profile";
 import { HistoryRepository } from "./storage/history-repo";
 import { UsageRepository } from "./storage/usage-repo";
 
@@ -49,6 +51,8 @@ const KNOWN_APPS_LIMIT = 40;
 if (!app.isPackaged && process.env.TYPEEASE_USER_DATA_DIR) {
   app.setPath("userData", process.env.TYPEEASE_USER_DATA_DIR);
 }
+
+const wasEmpty = emptyProfile(app.getPath("userData"));
 
 if (!initializeSingleInstance()) {
   // Another instance owns the lock; it receives "second-instance" and focuses itself.
@@ -73,7 +77,8 @@ if (!initializeSingleInstance()) {
     });
     traceVoice?.("app-ready");
     logStartupInfo();
-    const settings = initializeSettings();
+    const profile = readHistoryProfile(app.getPath("userData"), wasEmpty);
+    const settings = initializeSettings(profile.settings);
     const startup = new StartupRegistration(app, app.isPackaged && process.platform === "win32", process.execPath);
 
     // Stage 9: initialize SQLite database asynchronously; app continues if DB fails (graceful degradation).
@@ -82,7 +87,7 @@ if (!initializeSingleInstance()) {
         historyRepo = new HistoryRepository(db);
         usageRepo = new UsageRepository(db);
         // Apply retention on startup.
-        historyRepo.applyRetention(getSettings().privacy.historyRetention);
+        if (profile.expire) historyRepo.applyRetention(settings.privacy.historyRetention);
         logger.info("Database ready");
       })
       .catch((err: unknown) => {
@@ -161,8 +166,7 @@ if (!initializeSingleInstance()) {
       modelId: () => (useMock ? "mock" : aiManager.modelId()),
       logger,
       online: () => net.isOnline(),
-      onAuthFailed: () => aiManager.markAuthFailed(),
-      onSuccess: () => aiManager.markConnected(),
+      beginWritingCheck: () => aiManager.beginWritingCheck(),
     });
     // A key change or a successful connection test lifts the auth block for THAT provider only.
     aiManager.on("key-changed", (id) => aiService.clearAuthBlock(id));
@@ -207,21 +211,8 @@ if (!initializeSingleInstance()) {
       clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
       // Stage 9: record history and usage events on successful Copy/Apply.
       recordAction: (params) => {
-        const keepHistory = getSettings().privacy.keepHistory;
-        if (keepHistory && params.storeText !== false && historyRepo) {
-          historyRepo.insert({
-            created_at: Date.now(),
-            app_id: params.appId,
-            app_name: params.appName,
-            mode: params.mode,
-            variation_label: params.variationLabel,
-            input_language: params.inputLanguage,
-            output_language: params.outputLanguage,
-            original_text: params.original,
-            result_text: params.result,
-            action: params.action,
-          });
-        }
+        if (completedPractice(params)) aiManager.completePractice();
+        historyRepo?.recordEdit(params, getSettings().privacy.keepHistory);
         usageRepo?.record({
           created_at: Date.now(),
           app_id: params.appId,
@@ -255,9 +246,13 @@ if (!initializeSingleInstance()) {
     const selection = coordinator;
     const reconfigureHelper = () => supervisor.configure(helperConfigNow());
 
-    const voice = new VoiceSession(getSettings,
+    const voice: VoiceSession = new VoiceSession(getSettings,
       new FileTranscriber(id => secrets.read(id), (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init)),
-      aiService, text => supervisor.copyText(text).catch(() => false));
+      aiService, text => supervisor.copyText(text).catch(() => false), () => backgroundVoice.isActive);
+    const backgroundVoice = new VoiceSession(getSettings,
+      insertionFixture ??
+        new FileTranscriber(id => secrets.read(id), (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init)),
+      insertionFixture ? mockProvider : aiService, text => supervisor.copyText(text).catch(() => false), () => voice.isActive);
     let voiceShortcutStatus = () => "Starting";
     let updates = new UpdateService(null, app.getVersion(), () => false, async () => undefined, () => undefined);
     setupIpcHandlers(mainWindow, {
@@ -295,17 +290,13 @@ if (!initializeSingleInstance()) {
     button.create();
     popupWindow.create(); // Pre-warmed (hidden) so it appears instantly.
     const voiceOverlay = new VoiceOverlay();
-    const backgroundVoice = new VoiceSession(getSettings,
-      insertionFixture ??
-        new FileTranscriber(id => secrets.read(id), (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init)),
-      insertionFixture ? mockProvider : aiService, text => supervisor.copyText(text).catch(() => false));
     const ptt = new PttController(backgroundVoice, supervisor, getSettings, () => nativeTheme.shouldUseDarkColors, voiceOverlay, reconfigureHelper, traceVoice);
     shutdown = new Shutdown(() => {
       markAppQuitting(true);
       globalShortcut.unregisterAll();
       voice.cancel();
       mainWindow.webContents.send(IpcChannels.VOICE_SUSPEND);
-      ptt.cancel(false);
+      ptt.cancel(false, "", "shutdown");
       backgroundVoice.cancel();
       popup?.close();
       button.hide();
@@ -329,20 +320,25 @@ if (!initializeSingleInstance()) {
     if (isAppQuitting()) return;
     voiceOverlay.create(ptt, traceVoice);
     supervisor.on("voice-phase", event => ptt.nativeEvent(event));
-    powerMonitor.on("lock-screen", () => ptt.cancel(false));
-    powerMonitor.on("suspend", () => ptt.cancel(false));
+    const pauseRecording = (reason: "lock" | "sleep") => {
+      ptt.pause(reason);
+      voice.suspend();
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send(IpcChannels.VOICE_SUSPEND);
+    };
+    powerMonitor.on("lock-screen", () => pauseRecording("lock"));
+    powerMonitor.on("unlock-screen", () => ptt.resume("lock"));
+    powerMonitor.on("suspend", () => pauseRecording("sleep"));
+    powerMonitor.on("resume", () => ptt.resume("sleep"));
     let voicePreferences = JSON.stringify(getSettings().voice);
     const unsubscribeVoice = subscribeToSettings(next => {
       const value = JSON.stringify(next.voice);
-      if (value !== voicePreferences) { voicePreferences = value; ptt.cancel(false); }
+      if (value !== voicePreferences) { voicePreferences = value; ptt.cancel(false, "", "settings-changed"); }
     });
-    app.once("before-quit", () => { ptt.cancel(false); unsubscribeVoice(); });
+    app.once("before-quit", () => { ptt.pause("shutdown"); unsubscribeVoice(); });
     // Install after auxiliary windows' default-deny session handlers.
     traceVoice?.("helper-readiness", supervisor.status.state === "connected" ? "connected" : "not-connected");
-    voiceShortcutStatus = installVoiceRuntime(mainWindow, voice, getSettings, subscribeToSettings, callback => {
-      voice.suspend();
-      mainWindow.webContents.send(IpcChannels.VOICE_SUSPEND);
-      void ptt.begin(callback);
+    voiceShortcutStatus = installVoiceRuntime(mainWindow, voice, getSettings, subscribeToSettings, (callback, handsFree) => {
+      void ptt.begin(callback, handsFree);
     }, isAppQuitting, {
       ready: () => supervisor.status.state === "connected",
       subscribe: refresh => {
@@ -373,7 +369,7 @@ if (!initializeSingleInstance()) {
       }
       detection.refresh();
       if (helperRelevantChange(previous, next)) {
-        ptt.cancel(false);
+        ptt.cancel(false, "", "settings-changed");
         popup?.close();
         selection.invalidatePolicy();
         selection.onStateChanged();

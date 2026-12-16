@@ -146,7 +146,9 @@ export const SettingsSchema = z.object({
   privacy: z
     .object({
       /** Stage 9: whether to store original + improved text in writing history. */
-      keepHistory: z.boolean().catch(true).default(true),
+      keepHistory: z.boolean().catch(false).default(false),
+      initialized: z.literal(true).optional().catch(undefined),
+      reviewRequired: z.literal(true).optional().catch(undefined),
       /** Stage 9: how long to keep history entries before automatic pruning. */
       historyRetention: z.enum(["7d", "30d", "90d", "forever"]).catch("forever").default("forever"),
     })
@@ -155,7 +157,10 @@ export const SettingsSchema = z.object({
 
 export type Settings = z.infer<typeof SettingsSchema>;
 
-export const DEFAULT_SETTINGS: Settings = SettingsSchema.parse({});
+// Only an empty profile gets the seven-day suggestion. Unknown stored durations stay Forever.
+export const DEFAULT_SETTINGS: Settings = SettingsSchema.parse({
+  privacy: { keepHistory: false, historyRetention: "7d", initialized: true },
+});
 
 /** Every renderer-writable setting, with a typed value. Anything else is rejected. */
 export const SettingsUpdateSchema = z.discriminatedUnion("path", [
@@ -176,6 +181,7 @@ export const SettingsUpdateSchema = z.discriminatedUnion("path", [
   z.object({ path: z.literal("appearance.theme"), value: z.enum(["dark", "light", "system"]) }).strict(),
   z.object({ path: z.literal("appearance.interfaceScale"), value: InterfaceScaleSchema }).strict(),
   z.object({ path: z.literal("appearance.reduceMotion"), value: z.boolean() }).strict(),
+  z.object({ path: z.literal("privacy.confirmHistory"), value: z.literal(true) }).strict(),
   z.object({ path: z.literal("privacy.keepHistory"), value: z.boolean() }).strict(),
   z
     .object({
@@ -210,7 +216,16 @@ export function normalizeSettings(input: unknown): Settings {
 
 /** Return a new Settings object with the update applied. Does not mutate `current`. */
 export function applySettingsUpdate(current: Settings, update: SettingsUpdate): Settings {
+  if (update.path === "privacy.confirmHistory") {
+    const next = structuredClone(current);
+    delete next.privacy.reviewRequired;
+    return next;
+  }
   if (update.path === "voice") {
+    const toggle = update.value.handsFreeShortcut;
+    if (toggle && toggle === update.value.shortcut) throw new Error("Choose different shortcuts for each voice mode.");
+    if (toggle && (captureConflictsWithVoice(current.selection.captureShortcut, toggle) || !approvedVoiceShortcut(toggle)))
+      throw new Error("Choose an available hands-free shortcut.");
     if (update.value.shortcut !== current.voice.shortcut &&
         captureConflictsWithVoice(current.selection.captureShortcut, update.value.shortcut)) {
       throw new Error("That shortcut is already assigned to Capture selected text.");
@@ -220,7 +235,7 @@ export function applySettingsUpdate(current: Settings, update: SettingsUpdate): 
       update.value.shortcut &&
       !approvedVoiceShortcut(update.value.shortcut)
     )
-      throw new Error("Choose an approved two-key voice shortcut");
+      throw new Error("Choose a supported two-key or Ctrl+Shift voice shortcut");
     return SettingsSchema.parse({ ...current, voice: update.value });
   }
   if (update.path === "writingStyle") return SettingsSchema.parse({ ...current, writingStyle: update.value });

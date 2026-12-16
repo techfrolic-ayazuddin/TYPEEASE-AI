@@ -43,7 +43,7 @@ export function AboutSection() {
         <BrandMark className="size-14" />
         <div className="min-w-0 flex-1">
           <h2 className="text-title font-semibold text-fg">TypeEase AI</h2>
-          <p className="mt-0.5 text-body text-fg-muted">Write anywhere. Improve everywhere.</p>
+          <p className="mt-0.5 text-body text-fg-muted">Writing and voice tools for Windows.</p>
         </div>
         <div className="flex flex-col items-end gap-1.5">
           {info ? (

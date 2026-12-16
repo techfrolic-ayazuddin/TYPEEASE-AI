@@ -30,12 +30,13 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
 
     private readonly object _gate = new();
     private Session? _session;
-    private sealed class Session(string id, AppIdentity app, int[] keys, bool authorized, VoiceTarget? target, bool diagnostics)
+    private sealed class Session(string id, AppIdentity app, int[] keys, bool authorized, VoiceTarget? target, bool diagnostics, bool handsFree)
     {
         public readonly string Id = id;
         public readonly AppIdentity App = app;
         public readonly int[] Keys = keys;
-        public readonly VoiceKeyState Input = new(keys);
+        public readonly VoiceKeyState Input = new(keys, handsFree);
+        public readonly bool HandsFree = handsFree;
         public VoiceKeyWatch? KeyWatch;
         public readonly bool Authorized = authorized;
         public readonly bool Diagnostics = diagnostics;
@@ -59,6 +60,7 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
         "Control+Space" => [0x11, 0x20],
         "Control+F9" => [0x11, 0x78], "Control+F10" => [0x11, 0x79],
         "Control+F11" => [0x11, 0x7A],
+        _ when Regex.IsMatch(shortcut, @"\AControl\+Shift\+[A-HJ-UW-Y]\z") => [0x11, 0x10, shortcut[^1]],
         _ when Regex.IsMatch(shortcut, "^Control\\+Alt\\+[A-Z]$") => [0x11, 0x12, shortcut[^1]],
         _ => throw new ArgumentException("Unsupported shortcut")
     };
@@ -68,12 +70,56 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
         app.ProcessId != parentPid && app.ProcessId != Environment.ProcessId && app.IsElevated == false &&
         rules.Resolve(app.ProcessName) is { Mode: not AppMode.Disabled, BlockedReason: null };
 
+    // A one-shot sample never installs a hook. Only an active, matching session can
+    // use a held sample to authorize microphone startup.
+    public string Gesture(JsonElement? parameters)
+    {
+        var scoped = parameters is { ValueKind: JsonValueKind.Object } value && value.TryGetProperty("session", out _);
+        var p = scoped ? Read(parameters, "shortcut", "session") : Read(parameters, "shortcut");
+        var keys = ShortcutKeys(p.GetProperty("shortcut").GetString() ?? "");
+        if (!scoped) return SampleGesture(keys, Down, OnInputDesktop);
+        var id = Id(p);
+        lock (_gate)
+        {
+            if (_session is not { } s || s.Id != id || !s.Keys.SequenceEqual(keys)) return "unknown";
+            if (s.Released) return "released";
+            if (HoldVeto(s) is { } veto) return veto;
+            if (s.HandsFree) return OnInputDesktop() ? "latched" : "unknown";
+            return SampleGesture(keys, Down, OnInputDesktop);
+        }
+    }
+
+    internal static string SampleGesture(int[] keys, Func<int, bool> down, Func<bool> interactive)
+    {
+        // An inaccessible desktop can return zeros for every key. Never infer release there.
+        if (!interactive()) return "unknown";
+        var count = keys.Count(down);
+        if (!interactive()) return "unknown";
+        return count == keys.Length ? "held" : count == 0 ? "released" : "partial";
+    }
+
+    private static bool OnInputDesktop()
+    {
+        const int UoiIo = 6;
+        var desktop = GetThreadDesktop(GetCurrentThreadId());
+        return desktop != 0 && GetUserObjectInformationW(desktop, UoiIo, out var active, sizeof(int), out _)
+            && active != 0 && (nint)PInvoke.GetForegroundWindow() != 0;
+    }
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] private static extern nint GetThreadDesktop(uint thread);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool GetUserObjectInformationW(nint handle, int index, out int value, int size, out int needed);
+
     public object Begin(JsonElement? parameters)
     {
         var diagnostics = parameters is { ValueKind: JsonValueKind.Object } value &&
             value.TryGetProperty("diagnostics", out var flag) && flag.ValueKind == JsonValueKind.True;
-        var p = diagnostics ? Read(parameters, "session", "shortcut", "autoInsert", "diagnostics") :
-            Read(parameters, "session", "shortcut", "autoInsert");
+        var handsFree = parameters is { ValueKind: JsonValueKind.Object } data &&
+            data.TryGetProperty("handsFree", out var mode) && mode.ValueKind == JsonValueKind.True;
+        List<string> fields = ["session", "shortcut", "autoInsert"];
+        if (diagnostics) fields.Add("diagnostics");
+        if (handsFree) fields.Add("handsFree");
+        var p = Read(parameters, fields.ToArray());
         string? host = null;
         var clock = Stopwatch.StartNew();
         var stage = "shortcut-check";
@@ -83,6 +129,7 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
         var shortcut = p.GetProperty("shortcut").GetString() ?? "";
         var keys = ShortcutKeys(shortcut);
         var authorized = p.GetProperty("autoInsert").GetBoolean();
+        if (handsFree && (authorized || !OnInputDesktop())) return Reject("target-unavailable", "app-policy");
         lock (_gate)
         {
             if (_session is not null) return Reject("busy", "busy");
@@ -93,7 +140,7 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
             if (app is null) return Reject("target-unavailable", "no-foreground");
             if (!Allowed(app, rules(), parentPid)) return Reject("target-unavailable", "app-policy");
             // Install vetoes before the potentially slow UIA read. No gap during target validation.
-            var current = new Session(id, app, keys, authorized, null, diagnostics);
+            var current = new Session(id, app, keys, authorized, null, diagnostics, handsFree);
             _session = current;
             stage = "focus-monitor-init";
             var readyDiagnostic = "monitor-ready";
@@ -103,7 +150,7 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
                 current.KeyWatch = new VoiceKeyWatch(window, current.Input);
                 stage = "editor-validation";
                 bool StillHeld() => ReferenceEquals(Volatile.Read(ref _session), current) && !current.Invalidated &&
-                    !current.Input.Invalidated && !current.Input.Released && Keys(keys) && !ExtraModifier(keys) && Foreground(current);
+                    !current.Input.Invalidated && (handsFree ? OnInputDesktop() : !current.Input.Released && Keys(keys)) && !ExtraModifier(keys) && Foreground(current);
                 var read = uia.Read(app, TimeSpan.FromMilliseconds(700), forVoice: true, holdStillActive: StillHeld);
                 var word = WordCandidate(app, read);
                 var earlyVeto = HoldVeto(current);
@@ -217,6 +264,7 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
             if (_session != s) return;
             var veto = s.Invalidation ?? s.Input.Veto ?? ForegroundVeto(s);
             if (s.Clock.ElapsedMilliseconds > (s.Released ? 240_000 : 120_000)) veto ??= "lifetime-expired";
+            if (s.HandsFree && (!OnInputDesktop() || ExtraModifier(s.Keys))) veto ??= "target-unavailable";
             var release = s.Released ? null : s.Input.Check(Down);
             if (release is not (null or "primary-released" or "modifier-released")) veto ??= release;
             if (veto is not null)

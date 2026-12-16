@@ -83,6 +83,21 @@ export function buildChatBody(
   };
 }
 
+/** A final chunk can report failure without any delta, even after apparently usable text. */
+function textDelta(chunk: ChatCompletionChunk): string {
+  const choice = chunk.choices?.[0];
+  if (!choice) return ""; // Usage-only frame.
+  const content = choice.delta?.content;
+  if (
+    ("error" in choice && choice.error != null) ||
+    ["length", "content_filter", "error", "tool_calls", "function_call"].includes(choice.finish_reason ?? "") ||
+    (content != null && typeof content !== "string")
+  ) {
+    throw new AIError("bad-response", "The model did not return a complete text answer");
+  }
+  return content ?? "";
+}
+
 export class OpenAICompatibleProvider implements AIProvider {
   readonly id = "openai-compatible";
   readonly supportsVariations = true;
@@ -99,13 +114,10 @@ export class OpenAICompatibleProvider implements AIProvider {
     let raw = ""; // Everything the model has produced so far.
     let emitted = ""; // What we have already streamed to the popup (cleaned).
     let held = false; // Whether we are still holding back the lead to strip a fence/quote.
-    let finish: string | null = null;
 
     for await (const chunk of stream) {
       if (signal.aborted) throw new GenerationCancelledError();
-      const choice = chunk.choices?.[0];
-      const delta = choice?.delta?.content;
-      finish = choice?.finish_reason ?? finish;
+      const delta = textDelta(chunk);
       if (!delta) continue;
       raw += delta;
 
@@ -124,9 +136,6 @@ export class OpenAICompatibleProvider implements AIProvider {
     }
 
     if (signal.aborted) throw new GenerationCancelledError();
-    if (finish === "length") {
-      // Ran into the token cap: still usable, but surfaced by the service as a normal result.
-    }
     const text = extractPlainText(raw, request.text);
     if (text.trim() === "") throw new AIError("bad-response", "The model returned an empty answer");
     yield { type: "done", text };
@@ -164,7 +173,7 @@ async function collectText(
   let raw = "";
   for await (const chunk of stream) {
     if (signal.aborted) throw new GenerationCancelledError();
-    raw += chunk.choices?.[0]?.delta?.content ?? "";
+    raw += textDelta(chunk);
   }
   if (raw.trim() === "") throw new AIError("bad-response", "The model returned no alternatives");
   return raw;

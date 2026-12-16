@@ -149,7 +149,7 @@ describe("AnthropicProvider.generateAlternatives (forced tool call)", () => {
 });
 
 /** A Chat Completions client that streams `text` in two chunks, or throws `error` for the first `failures` calls. */
-function chatClient(text: string, options: { error?: unknown; failures?: number } = {}) {
+function chatClient(text: string, options: { error?: unknown; failures?: number; finish?: string } = {}) {
   const bodies: Array<Record<string, unknown>> = [];
   const client: ChatClient = {
     chat: {
@@ -160,7 +160,7 @@ function chatClient(text: string, options: { error?: unknown; failures?: number 
           const half = Math.ceil(text.length / 2);
           return (async function* () {
             yield { choices: [{ delta: { content: text.slice(0, half) }, finish_reason: null }] } as never;
-            yield { choices: [{ delta: { content: text.slice(half) }, finish_reason: "stop" }] } as never;
+            yield { choices: [{ delta: { content: text.slice(half) }, finish_reason: options.finish ?? "stop" }] } as never;
           })();
         },
       },
@@ -172,6 +172,14 @@ function chatClient(text: string, options: { error?: unknown; failures?: number 
 const chatModel = { ...MODELS.fast, id: "vendor/model:free", maxOutputTokensCap: 4096 };
 
 describe("OpenAICompatibleProvider.generateAlternatives", () => {
+  it("rejects a length-limited stream even when its JSON parses and does not retry", async () => {
+    const { client, bodies } = chatClient(JSON.stringify(ANSWER), { finish: "length" });
+    const provider = new OpenAICompatibleProvider(async () => ({ client, model: chatModel, jsonMode: true }));
+    await expect(provider.generateAlternatives(request(), 2, new AbortController().signal)).rejects.toMatchObject({
+      kind: "bad-response",
+    });
+    expect(bodies).toHaveLength(1);
+  });
   it("parses a streamed JSON answer; JSON mode only when the provider supports it", async () => {
     const { client, bodies } = chatClient(JSON.stringify(ANSWER));
     const provider = new OpenAICompatibleProvider(async () => ({

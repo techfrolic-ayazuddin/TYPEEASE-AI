@@ -4,9 +4,10 @@
  * Frameless (titleBarStyle "hidden") with the native Windows caption buttons drawn by
  * titleBarOverlay. The renderer reserves the overlay area and provides drag regions.
  */
-import { app, BrowserWindow, nativeTheme } from "electron";
+import { app, BrowserWindow, nativeTheme, shell } from "electron";
 import { join } from "path";
 import appIconPath from "../../../resources/icon.png?asset";
+import { providerSetupLink } from "../ai/providers/registry";
 import { MIN_WINDOW_SIZE } from "../app/bounds";
 import { getInitialWindowState, trackWindowState } from "../app/window-state";
 import { getSettings, subscribeToSettings } from "../utils/settings";
@@ -110,8 +111,13 @@ function hardenWebContents(window: BrowserWindow): void {
   const target = getRendererTarget();
   const allowedOrigin = target.kind === "url" ? new URL(target.value).origin : "file://";
 
-  contents.setWindowOpenHandler(({ url }) => {
-    logger.warn("Blocked window.open", { origin: safeOrigin(url) });
+  contents.setWindowOpenHandler(({ url, postBody }) => {
+    const setup = !postBody && providerSetupLink(url);
+    if (setup) {
+      void shell.openExternal(setup).catch(() => logger.warn("Could not open provider setup page"));
+    } else {
+      logger.warn("Blocked window.open", { origin: safeOrigin(url) });
+    }
     return { action: "deny" };
   });
 

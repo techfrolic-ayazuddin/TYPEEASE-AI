@@ -98,7 +98,10 @@ export const IpcChannels = {
   // Development only
   PTT_STATE: "voice-ptt:state",
   PTT_REPORT: "voice-ptt:report",
+  PTT_REVEAL: "voice-ptt:reveal",
+  PTT_COPY_ORIGINAL: "voice-ptt:copy-original",
   PTT_COPY: "voice-ptt:copy",
+  PTT_STOP: "voice-ptt:stop",
   PTT_CANCEL: "voice-ptt:cancel",
   DEV_TOGGLE_DEVTOOLS: "dev:toggle-devtools",
 } as const;

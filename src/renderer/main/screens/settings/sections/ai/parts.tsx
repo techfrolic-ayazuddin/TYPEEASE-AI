@@ -5,6 +5,7 @@
  * Layout adapts to the Settings column width with container queries (the column is ~376 px wide at the
  * minimum window and ~810 px at most), not to the window width.
  */
+import { accessSummary } from "./access";
 import type { ReactNode } from "react";
 import { Check, Cpu, Plug, Search, ServerCog, Sparkles } from "lucide-react";
 import { Badge } from "../../../../../../shared/ui/Badge";
@@ -105,6 +106,9 @@ export function DefaultProviderCard({
             <ConnectionBadge connection={status.connection} />
           </div>
           <p className="mt-1 text-small text-fg-muted">{view.provider.description}</p>
+          {status.configured && (
+            <p role="status" className="mt-2 text-small text-fg">{accessSummary(status)}</p>
+          )}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-line-subtle bg-surface-2/40 px-5 py-3">
@@ -166,7 +170,7 @@ export function ConnectedProviders({
           <Plug className="size-4" aria-hidden="true" />
         </span>
         <div className="min-w-0">
-          <p className="text-small font-medium text-fg">No providers connected yet</p>
+          <p className="text-small font-medium text-fg">No provider keys saved yet</p>
           <p className="text-caption text-fg-subtle">
             Configure a provider below with your own API key. Keys are encrypted with Windows.
           </p>
@@ -228,7 +232,7 @@ export function AvailableProviders({
   if (groups.length === 0) {
     return (
       <p className="text-small text-fg-muted" data-testid="available-empty">
-        Every provider is connected.
+        Every provider has a saved key.
       </p>
     );
   }
@@ -276,7 +280,7 @@ export function AvailableProviderCard({
             </Badge>
             {provider.hasFreeOption && (
               <Badge variant="success" size="sm">
-                Free tier
+                Check plan
               </Badge>
             )}
           </div>
@@ -415,7 +419,7 @@ export function ModelRow({
             {context && <span>· {context} context</span>}
             {priceLine && <span>· {priceLine}</span>}
             <span>
-              · {model.source === "discovery" ? "Available to your key" : "Suggested (not verified)"}
+              · {model.source === "discovery" ? "Listed by provider" : "Suggested (not verified)"}
             </span>
           </span>
         </span>

@@ -1,6 +1,7 @@
 /**
  * TypeEase AI - Persistent settings (electron-store) owned by the main process.
  */
+import { resetExceptHistory } from "../storage/history-profile";
 import Store from "electron-store";
 import {
   DEFAULT_SETTINGS,
@@ -8,7 +9,6 @@ import {
   SettingsSchema,
   SettingsUpdateSchema,
   applySettingsUpdate,
-  normalizeSettings,
   type Settings,
   type SettingsUpdate,
 } from "../../shared/settings/settings";
@@ -37,22 +37,16 @@ function notify(settings: Settings): void {
   for (const callback of subscribers) {
     try {
       callback(settings);
-    } catch (error) {
-      logger.error("Settings subscriber failed", { error: String(error) });
+    } catch {
+      logger.error("Settings subscriber failed");
     }
   }
 }
 
-/** Load, validate and migrate stored settings. Unknown or invalid values fall back to defaults. */
-export function initializeSettings(): Settings {
-  const stored: unknown = store().store;
-  const storedVersion = (stored as { version?: unknown } | null)?.version;
-  const normalized = normalizeSettings(stored);
-  persist(normalized);
-  logger.info("Settings loaded", {
-    storedVersion: String(storedVersion),
-    migrated: storedVersion !== SETTINGS_VERSION,
-  });
+/** The profile has already been validated before opening electron-store. */
+export function initializeSettings(settings: Settings): Settings {
+  persist(settings);
+  logger.info("Settings loaded", { version: SETTINGS_VERSION });
   return current;
 }
 
@@ -87,10 +81,10 @@ export function updateInternal(mutate: (draft: Settings) => Settings | void, rea
 }
 
 export function resetSettings(): Settings {
-  persist(DEFAULT_SETTINGS);
+  persist(resetExceptHistory(current));
   logger.info("Settings reset to defaults");
-  notify(DEFAULT_SETTINGS);
-  return DEFAULT_SETTINGS;
+  notify(current);
+  return current;
 }
 
 export function subscribeToSettings(callback: (settings: Settings) => void): () => void {

@@ -11,7 +11,7 @@ import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { app } from "electron";
 import { z } from "zod";
-import { NativeVoiceBeginSchema, NativeVoiceEventSchema, NativeVoiceInsertSchema, type NativeVoiceEvent } from "../../shared/voice-ptt";
+import { VoiceGestureSchema, NativeVoiceBeginSchema, NativeVoiceEventSchema, NativeVoiceInsertSchema, type NativeVoiceEvent } from "../../shared/voice-ptt";
 import {
   type AutoDetectStatus,
   type HelperStatus,
@@ -267,11 +267,14 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
     return result.copied;
   }
 
-  /** Stage 6: replace the captured selection with the result. Main builds the request from the stored capture. */
-  async beginVoice(session: string, shortcut: string, autoInsert: boolean, diagnostics?: boolean) {
+  async voiceGesture(shortcut: string, session?: string) {
+    if (this.stopping || !this.rpc || this.current.state !== "connected") return "unknown" as const;
+    return this.rpc.request("voice.gesture", { shortcut, ...(session && { session }) }, VoiceGestureSchema, 800);
+  }
+  async beginVoice(session: string, shortcut: string, autoInsert: boolean, diagnostics?: boolean, handsFree?: boolean) {
     if (this.stopping || !this.rpc || this.current.state !== "connected") throw new Error("Native helper unavailable");
     return this.rpc.request("voice.begin", {
-      session, shortcut, autoInsert, ...(diagnostics && { diagnostics: true }),
+      session, shortcut, autoInsert, ...(handsFree && { handsFree: true }), ...(diagnostics && { diagnostics: true }),
     }, NativeVoiceBeginSchema, 3000);
   }
   async cancelVoice(session: string): Promise<void> {

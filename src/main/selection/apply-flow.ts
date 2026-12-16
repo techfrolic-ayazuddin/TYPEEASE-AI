@@ -43,7 +43,8 @@ export class ApplyFlow {
     const request = buildReplaceRequest(capture, replacement);
     if (!request) return { outcome: "failed", reason: "invalid-session" };
 
-    const result = await this.helper.replaceText(request);
+    // Older helpers can try typing after an unconfirmed paste. Never request a second write.
+    const result = await this.helper.replaceText({ ...request, allowTyping: false });
     this.usage[result.outcome] += 1;
     // Lengths and outcomes only; never the selected or generated text.
     this.logger.info("Apply", {
@@ -80,7 +81,7 @@ export function buildReplaceRequest(
   const targetWindow = capture.app?.windowHandle;
   const expected = capture.text;
   if (!capture.app?.processId || !targetWindow || !expected || replacement.trim().length === 0) return null;
-  // The helper caps at 4,000 characters; the Unicode-typing fallback is bounded there too.
+  // The helper caps replacements at 4,000 characters.
   if (replacement.length > 4000) return null;
   return {
     targetWindow,

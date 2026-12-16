@@ -1,3 +1,4 @@
+import { SetupGuide } from "./SetupGuide";
 import { isContentAction, contentLabel } from "../../../../shared/ai/content-actions";
 /**
  * TypeEase AI - Dashboard (Stage 9).
@@ -61,7 +62,7 @@ export function DashboardScreen() {
   const openSettings = useStore((s) => s.openSettings);
   const setActiveScreen = useStore((s) => s.setActiveScreen);
   const status = useAppStore((s) => s.status);
-  const keepHistory = useSettingsStore((s) => s.settings.privacy.keepHistory);
+  const { keepHistory, reviewRequired } = useSettingsStore((s) => s.settings.privacy);
 
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [recentItems, setRecentItems] = useState<RecentActivityItem[]>([]);
@@ -93,12 +94,14 @@ export function DashboardScreen() {
     return () => { generation.current++; };
   }, [loadStats, keepHistory]);
 
+  const activity = stats ? stats.totalImprovements > 0 || recentItems.length > 0 : error ? true : null;
   return (
+    <SetupGuide activity={activity}>
     <div className="space-y-8">
       <PageHeader
         eyebrow={greetingFor(new Date())}
         title="Welcome to TypeEase AI"
-        description="A calm writing assistant for every Windows app. Select text and click Improve: TypeEase AI rewrites it with your chosen AI provider in the same language and script."
+        description="Improve sends selected text and applicable preferences to your writing provider. Check Privacy for history and data use."
         actions={
           <Button variant="secondary" onClick={() => openSettings("general")}>
             <Settings2 />
@@ -107,11 +110,24 @@ export function DashboardScreen() {
         }
       />
 
+      {reviewRequired && (
+        <Card padding="md">
+          <div role="status" className="flex flex-wrap items-center justify-between gap-3 text-small">
+            <span>
+              Some history settings could not be recovered. Saving is {keepHistory ? "on" : "off"}.
+              Automatic deletion is paused.
+            </span>
+            <Button variant="secondary" size="sm" onClick={() => openSettings("privacy")}>
+              Review history choices
+            </Button>
+          </div>
+        </Card>
+      )}
       <StatusPanel status={status} />
 
       {error && <Card><div role="alert" className="flex items-center justify-between"><span>{error}</span>
         <Button onClick={() => void loadStats()}>Retry</Button></div></Card>}
-      {!error && <section aria-labelledby="overview-heading">
+      {activity && !error && <section aria-labelledby="overview-heading">
         <SectionTitle action={<span className="text-label text-fg-subtle">All time</span>}>
           <span id="overview-heading">Overview</span>
         </SectionTitle>
@@ -140,8 +156,8 @@ export function DashboardScreen() {
         </div>
       </section>}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <section aria-labelledby="activity-heading">
+      <div className={activity ? "grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]" : ""}>
+        {activity && <section aria-labelledby="activity-heading">
           <SectionTitle
             action={
               <Button variant="ghost" size="sm" onClick={() => setActiveScreen("history")}>
@@ -158,7 +174,7 @@ export function DashboardScreen() {
                 compact
                 icon={<History />}
                 title="No activity yet"
-                description="When you improve text with TypeEase AI, your latest edits will appear here."
+                description="Local activity can include app, time and action even when writing history is off."
               />
             ) : (
               <ul role="list" aria-label="Recent activity">
@@ -172,7 +188,7 @@ export function DashboardScreen() {
               </ul>
             )}
           </Card>
-        </section>
+        </section>}
 
         <div className="space-y-6">
           {stats && stats.languageBreakdown.length > 0 && (
@@ -220,6 +236,7 @@ export function DashboardScreen() {
 
       <HowItWorks />
     </div>
+    </SetupGuide>
   );
 }
 
@@ -243,7 +260,7 @@ function RecentRow({ item, historyEnabled }: { item: RecentActivityItem; history
         <p className="line-clamp-2 text-small text-fg-muted">{item.result_preview}</p>
       ) : (
         <p className="text-small text-fg-subtle italic">
-          {historyEnabled ? item.app_name : "Text not saved — history is off"}
+          {historyEnabled ? item.app_name : "History off · activity only"}
         </p>
       )}
     </li>
@@ -315,7 +332,7 @@ function StatusPanel({ status }: { status: AppStatus }) {
           </h2>
           <p className="text-small text-fg-muted">
             {active
-              ? "Select text in any supported app and an Improve button appears next to it."
+              ? "Select text in a supported field to see the Improve button. Apply requires a separate check."
               : status.status === "paused"
                 ? `${statusDetail(status)}. You can still use the capture shortcut.`
                 : "Turn it back on from the tray or Settings → General."}
@@ -386,7 +403,7 @@ function AssistantStatusItem() {
   const [value, tone]: [string, "success" | "accent" | "warning" | "danger"] = !status
     ? ["…", "accent"]
     : status.connection === "connected"
-      ? ["Ready", "success"]
+      ? status.verifiedModel ? ["Model verified", "success"] : ["Checked", "accent"]
       : status.connection === "not-configured"
         ? ["Add API key", "warning"]
         : status.connection === "invalid"
@@ -486,7 +503,7 @@ const STEPS: Array<{ icon: LucideIcon; title: string; body: string }> = [
   {
     icon: MousePointerClick,
     title: "Select text",
-    body: "Highlight a sentence in any app: email, chat, docs or the browser.",
+    body: "Select at least 3 words and 12 characters in a supported field.",
   },
   {
     icon: PanelBottom,
@@ -495,8 +512,8 @@ const STEPS: Array<{ icon: LucideIcon; title: string; body: string }> = [
   },
   {
     icon: Replace,
-    title: "Replace in place",
-    body: "Click Apply and TypeEase AI swaps the suggestion into the app. Ctrl+Z there undoes it.",
+    title: "Review and use",
+    body: "Apply checks the original selection again. If unavailable, copy the result.",
   },
 ];
 

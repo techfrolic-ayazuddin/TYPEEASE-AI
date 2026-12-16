@@ -1,3 +1,5 @@
+import { refusalFeedback } from "../../shared/editor-capability";
+import { validateLength } from "../../shared/popup/types";
 import { TRANSLITERATION, TransliterationDirectionSchema } from "../../shared/ai/transliteration";
 import { isContentAction, validContentSubtype, contentLabel } from "../../shared/ai/content-actions";
 /**
@@ -111,7 +113,7 @@ export interface PopupEnvironment {
   /**
    * Stage 9: record a user action (copy or apply) for history and analytics.
    * Called only on explicit, successful user actions. Never called on errors or cancellations.
-   * Never called with text if historyEnabled is false (the recorder decides based on its own state).
+   * The recorder checks the current history setting before saving eligible text.
    */
   recordAction?: (params: {
     storeText?: boolean;
@@ -154,6 +156,7 @@ interface Session {
   /** The successful capture (Stage 6: Apply replaces this exact selection). Null for the error state. */
   capture: SelectionDetected | null;
   applying: boolean;
+  copying?: boolean;
   /** Stage 8: results generated in this session (memory only; dropped with the session). */
   cache: Map<string, SessionEntry>;
 }
@@ -256,6 +259,8 @@ export class PopupController {
   }
 
   private handle(action: PopupAction): void {
+    if ((this.session?.applying || this.session?.copying || ["too-short", "too-long"].includes(this.state.phase)) &&
+        !["close", "resize", "drag", "toggle-pin"].includes(action.type)) return;
     if (
       this.state.editingInstructions &&
       ![
@@ -418,6 +423,11 @@ export class PopupController {
   handleForegroundChange(windowHandle: string): void {
     if (!this.state.selectionValid && this.view.ownsWindow?.(windowHandle)) return;
     const decision = onForegroundChange(this.state, this.session?.targetWindow ?? null, windowHandle);
+    if (decision === "close" && this.state.phase === "result" &&
+        ["applying", "failed", "blocked"].includes(this.state.applyStatus)) {
+      this.dispatch({ type: "selection-invalid" });
+      return;
+    }
     if (decision === "close") this.close();
     else if (decision === "invalidate") this.dispatch({ type: "selection-invalid" });
   }
@@ -537,8 +547,19 @@ export class PopupController {
   private async copy(): Promise<void> {
     if (this.state.phase !== "result" || !this.state.output || this.state.copied) return;
     const copiedState = this.state;
-    const ok = await this.env.copyText(copiedState.output);
-    if (!ok || this.state !== copiedState) return;
+    const session = this.session;
+    if (!session || session.copying || session.applying) return;
+    session.copying = true;
+    let ok = false;
+    try {
+      ok = await this.env.copyText(copiedState.output);
+    } catch {
+      // The clipboard can be busy or the helper may have disconnected.
+    } finally {
+      session.copying = false;
+    }
+    if (this.session !== session || this.state.output !== copiedState.output || this.state.closing) return;
+    if (!ok) return this.dispatch({ type: "copy-failed" });
     // Stage 9: record history/usage event (lengths/metadata only logged; text goes to recorder only).
     this.emitAction("copied");
     const sessionId = this.state.sessionId;
@@ -554,7 +575,7 @@ export class PopupController {
    * Apply: replace the captured selection with the result through the native helper (all safety checks run
    * there). The popup never calls Windows APIs. Duplicate clicks while applying are ignored. On a safety
    * block (selection/target changed, elevated) the result stays with a Copy option; on an outright failure
-   * the result is copied instead. A successful Apply shows the undo hint and closes.
+   * Copy remains a deliberate user action. A successful Apply shows the undo hint and closes.
    */
   private async apply(): Promise<void> {
     const session = this.session;
@@ -567,7 +588,7 @@ export class PopupController {
       !this.state.output
     )
       return;
-    if (session.applying || this.state.applyStatus === "applied") return;
+    if (session.applying || session.copying || this.state.copied || ["applying", "failed", "blocked", "applied"].includes(this.state.applyStatus)) return;
     session.applying = true;
     const sessionId = this.state.sessionId;
     this.dispatch({ type: "apply-started" });
@@ -604,13 +625,16 @@ export class PopupController {
     const restoreNote =
       result.clipboardRestore === "failed" ? " Your previous clipboard could not be restored." : "";
     if (result.outcome === "failed" || result.outcome === "unsupported") {
-      this.dispatch({ type: "apply-failed", message: APPLY_MESSAGE.failed + restoreNote });
+      const reason = result.outcome === "unsupported" ? "unsupported" : result.reason;
+      this.dispatch({ type: "apply-failed", message: APPLY_MESSAGE.failed + restoreNote,
+        advice: refusalFeedback(reason ?? undefined).message + restoreNote });
       return;
     }
 
     // Safety block: leave the result on screen with a Copy option.
     this.dispatch({
       type: "apply-blocked",
+      advice: refusalFeedback(result.outcome).message + restoreNote,
       message: (APPLY_MESSAGE[result.outcome] ?? APPLY_MESSAGE.cancelled) + restoreNote,
     });
   }
@@ -699,6 +723,7 @@ export class PopupController {
   }
 
   private generate(delayMs = 0): void {
+    if (validateLength(this.state.original) !== "ok") return;
     if (
       this.state.phase === "choose-action" ||
       (this.state.readOnly && this.state.mode !== "transliterate" && !isContentAction(this.state.mode))
@@ -781,6 +806,7 @@ export class PopupController {
    * request, shown as extra chips. Cached per session; asking again for the same combination is free.
    */
   private moreVariations(): void {
+    if (validateLength(this.state.original) !== "ok") return;
     const session = this.session;
     const generateAlternatives = this.provider.generateAlternatives?.bind(this.provider);
     if (!session || !generateAlternatives || !this.state.original) return;

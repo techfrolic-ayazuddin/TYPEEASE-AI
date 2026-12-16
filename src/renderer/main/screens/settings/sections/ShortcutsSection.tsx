@@ -1,5 +1,6 @@
+import { ProcessingRoute } from "../../../voice/ProcessingRoute";
 import { VoiceLanguageFields } from "../../../voice/VoiceLanguageFields";
-/** Shortcut preferences and approved two-key capture; configuration never arms dictation. */
+/** Shortcut preferences and voice key capture; configuration never arms dictation. */
 import { Button } from "../../../../../shared/ui/Button";
 import {
   DEFAULT_VOICE_SHORTCUT,
@@ -37,7 +38,7 @@ export function ShortcutsSection() {
 
       <SettingsGroup
         title="Global shortcuts"
-        description="Work in any application while TypeEase AI is running."
+        description="Shortcut availability depends on app permissions and the focused field."
       >
         <CaptureShortcut status={<GlobalHotkeyStatus />} />
         <VoiceShortcut />
@@ -51,112 +52,86 @@ function VoiceShortcut() {
   const update = useSettingsStore((s) => s.update);
   const error = useSettingsStore((s) => s.error);
   const [status, setStatus] = useState("");
-  const [capturing, setCapturing] = useState(false);
-  const [captureError, setCaptureError] = useState("");
+  const [editing, setEditing] = useState<"shortcut" | "handsFreeShortcut">();
+  const [draft, setDraft] = useState("");
+  const [invalid, setInvalid] = useState("");
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
-    void window.electronAPI.voice
-      .shortcutStatus()
-      .then(setStatus)
-      .catch(() => setStatus("Unavailable"));
-  }, [voice.enabled, voice.shortcut]);
+    void window.electronAPI.voice.shortcutStatus().then(setStatus).catch(() => setStatus("Unavailable"));
+  }, [voice.enabled, voice.shortcut, voice.handsFreeShortcut]);
+  const save = async () => {
+    if (!editing || saving || invalid) return;
+    setSaving(true);
+    if (await update({ path: "voice", value: { ...voice, [editing]: draft } })) setEditing(undefined);
+    setSaving(false);
+  };
   return (
     <>
-      <SettingRow
-        title="Push-to-Talk Voice Typing"
-        description={
-          error ||
-          `${status}. Hold and speak; release to transcribe. Saved shortcuts are retained. Choose a two-key preset to migrate.`
-        }
-        control={
-          <div className="flex flex-wrap items-center gap-3">
-            <Toggle
-              aria-label="Enable voice typing shortcut"
-              checked={voice.enabled && !!voice.shortcut}
-              onCheckedChange={(enabled) =>
-                void update({
-                  path: "voice",
-                  value: {
-                    ...voice,
-                    enabled,
-                    shortcut: voice.shortcut || DEFAULT_VOICE_SHORTCUT,
-                  },
-                })
+      <div className="px-5 py-3"><ProcessingRoute voice={voice} /></div>
+      <SettingRow title="Voice typing shortcuts"
+        description={status}
+        control={<Toggle aria-label="Enable voice typing shortcuts" checked={voice.enabled}
+          onCheckedChange={(enabled) => void update({ path: "voice", value: { ...voice, enabled } })} />}
+      />
+      {(["shortcut", "handsFreeShortcut"] as const).map((field) => {
+        const toggle = field === "handsFreeShortcut";
+        const title = toggle ? "Hands-free mode" : "Push-to-Talk";
+        const active = editing === field;
+        const key = active ? draft : voice[field];
+        return (
+          <div key={field}>
+            <SettingRow
+              title={title}
+              description={toggle
+                ? "Press once to start. Press again while Listening to transcribe, or during preparation to cancel. Copy the result manually."
+                : "Hold to record. Release to send the audio for transcription."}
+              control={
+                <Button variant="secondary" disabled={saving} aria-label={active ? "Record " + title : "Edit " + title + " shortcut " + (key || "off")}
+                  onClick={() => {
+                    setEditing(field);
+                    setDraft(voice[field] || "");
+                    setInvalid("");
+                  }}
+                  onKeyDown={(event) => {
+                    if (!active || event.key === "Tab") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (event.key === "Escape") return setEditing(undefined);
+                    if (event.repeat || ["Control", "Alt", "Shift", "Meta"].includes(event.key)) return;
+                    const next = recordedVoiceShortcut(event);
+                    setInvalid(next ? "" : "Unsupported combination. Choose a shortcut from the list or try another.");
+                    if (next) setDraft(next);
+                  }}>
+                  {key ? <KeyCombo keys={key.replace("Control", "Ctrl").split("+")} /> : "Set shortcut"}
+                </Button>
               }
             />
-            <select
-              aria-label="Voice typing shortcut"
-              value={voice.shortcut}
-              onChange={(e) => void update({ path: "voice", value: { ...voice, shortcut: e.target.value } })}
-              className="rounded-md border border-line bg-surface-2 px-2 py-1.5 text-small text-fg focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              <option value="">Disabled</option>
-              {voice.shortcut && !VOICE_SHORTCUTS.some((key) => key === voice.shortcut) && (
-                <option value={voice.shortcut}>Saved: {voice.shortcut.replaceAll("Control", "Ctrl")}</option>
-              )}
-              {VOICE_SHORTCUTS.map((key) => (
-                <option key={key} value={key}>
-                  {key.replace("Control", "Ctrl").replace("+", " + ")}
-                </option>
-              ))}
-            </select>
-          </div>
-        }
-      />
-      <SettingRow
-        className="flex-col items-stretch"
-        title="Configure shortcut"
-        description={
-          captureError ||
-          "Ctrl+Win and modifier pairs are unavailable: system/menu/layout conflicts cannot be safely excluded. Alt+Space, Shift+Caps Lock and long-press Tab are unsupported. Ctrl+Space may conflict with IME; choose a function-key preset if needed."
-        }
-        control={
-          <div className="flex flex-wrap items-center gap-2">
-            {voice.shortcut ? (
-              <KeyCombo keys={voice.shortcut.replace("Control", "Ctrl").split("+")} />
-            ) : (
-              <span className="text-small text-muted">No shortcut selected</span>
+            {active && (
+              <div className="space-y-2 px-5 pb-4 text-small text-muted">
+                <p>With the shortcut button focused, press Ctrl + Space, Ctrl + F9–F11 or Ctrl + Shift + a letter except I, V or Z.</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select aria-label={title + " preset"} value={draft}
+                    className="rounded-md border border-line bg-surface-2 px-2 py-1.5 text-fg"
+                    onChange={(e) => { setDraft(e.target.value); setInvalid(""); }}>
+                    <option value="">Disabled</option>
+                    {[...new Set([...VOICE_SHORTCUTS, draft])].filter(Boolean).map((value) => (
+                      <option value={value} key={value}>{value.replace("Control", "Ctrl").replaceAll("+", " + ")}</option>
+                    ))}
+                  </select>
+                  <Button size="sm" disabled={saving || !!invalid} onClick={() => void save()}>Save</Button>
+                  <Button size="sm" variant="secondary" disabled={saving} onClick={() => setEditing(undefined)}>Cancel</Button>
+                  <Button size="sm" variant="ghost" disabled={saving}
+                    onClick={() => { setDraft(toggle ? "" : DEFAULT_VOICE_SHORTCUT); setInvalid(""); }}>
+                    Reset to default
+                  </Button>
+                </div>
+                {invalid && <p role="alert">{invalid}</p>}
+              </div>
             )}
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setCapturing(!capturing);
-                setCaptureError("");
-              }}
-              onBlur={() => setCapturing(false)}
-              onKeyDown={(event) => {
-                if (!capturing) return;
-                event.preventDefault();
-                event.stopPropagation();
-                if (event.key === "Escape") {
-                  setCapturing(false);
-                  return;
-                }
-                if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) return;
-                const shortcut = recordedVoiceShortcut(event);
-                if (!shortcut) {
-                  setCaptureError("Use Ctrl+Space or Ctrl+F9 through Ctrl+F11. At most two keys.");
-                  return;
-                }
-                setCapturing(false);
-                setCaptureError("");
-                void update({ path: "voice", value: { ...voice, shortcut } });
-              }}
-            >
-              {capturing ? "Press shortcut (Esc cancels)" : "Record shortcut"}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                void update({ path: "voice", value: { ...voice, shortcut: DEFAULT_VOICE_SHORTCUT } })
-              }
-            >
-              Reset
-            </Button>
           </div>
-        }
-      />
+        );
+      })}
+      {error && <p role="alert" className="px-5 pb-3 text-small text-fg">{error}</p>}
       <div className="border-t border-line p-4">
         <VoiceLanguageFields
           settings={voice}
@@ -164,7 +139,7 @@ function VoiceShortcut() {
         />
       </div>
       <SettingRow
-        title="Hold before recording"
+        title="Push-to-Talk hold time"
         description="Short taps cancel without uploading. Extra keys cancel the active hold. Global application conflicts cannot all be detected."
         control={
           <select
@@ -184,8 +159,8 @@ function VoiceShortcut() {
         }
       />
       <SettingRow
-        title="Insert automatically when I release the shortcut"
-        description="Enabling this authorizes insertion into the original verified text field. Unsupported or changed targets offer Copy. Nothing is sent."
+        title="Push-to-Talk automatic insertion"
+        description="Insert in the original verified field without pressing Send. If the target changes or is unsupported, use Copy."
         control={
           <Toggle
             aria-label="Insert automatically when I release the shortcut"
@@ -238,7 +213,7 @@ function GlobalHotkeyStatus() {
       <Badge variant="success" size="sm" dot>
         Active
       </Badge>
-      Select text in any app, then press the shortcut.
+      Select text in a supported field, then press the shortcut.
     </span>
   );
 }

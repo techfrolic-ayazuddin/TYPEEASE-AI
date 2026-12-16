@@ -259,6 +259,21 @@ describe("main-owned voice session", () => {
     expect((await first).ok).toBe(false);
     expect(await f.session.copy("result")).toBe(false);
   });
+  it("rejects a first audio delivery that arrives after suspension and refocus", async () => {
+    const f = fixture(), clip = f.clip();
+    f.session.suspend();
+    expect(f.session.permissionArmed()).toBe(false);
+    expect((await f.session.transcribe(clip)).ok).toBe(false);
+    expect(f.transcribe).not.toHaveBeenCalled();
+    expect(clip.audio.every(byte => !byte)).toBe(true);
+  });
+  it("closes microphone authority when a clip enters transcription or review", async () => {
+    const f = fixture();
+    const request = f.session.transcribe(f.clip());
+    expect(f.session.permissionArmed()).toBe(false);
+    expect((await request).ok).toBe(true);
+    expect(f.session.permissionArmed()).toBe(false);
+  });
   it("does not let an old suspended request unlock a newer request", async () => {
     const f = fixture(),
       old = deferred<string>(),
@@ -292,4 +307,23 @@ describe("main-owned voice session", () => {
     expect(() => f.session.arm()).toThrow("Enable");
     expect(await f.session.copy("original")).toBe(false);
   });
+});
+
+it("mutually excludes manual and shortcut recording and drops a suspended clip", async () => {
+  const { prefs, transcribe, ai, copy } = fixture();
+  const manual: VoiceSession = new VoiceSession(() => prefs, { transcribe }, ai, copy, () => shortcut.isActive);
+  const shortcut: VoiceSession = new VoiceSession(() => prefs, { transcribe }, ai, copy, () => manual.isActive);
+  const { session } = manual.arm();
+  expect(() => shortcut.arm()).toThrow("active recording");
+  expect(manual.permissionArmed()).toBe(true);
+  manual.suspend();
+  shortcut.arm();
+  expect(() => manual.arm()).toThrow("active recording");
+  const data = audio();
+  expect((await manual.transcribe({ session, audio: data, duration: 500 })).ok).toBe(false);
+  expect(data.every(byte => !byte)).toBe(true);
+  expect(transcribe).not.toHaveBeenCalled();
+  expect(shortcut.permissionArmed()).toBe(true);
+  shortcut.cancel();
+  expect(manual.arm().session).not.toBe(session);
 });

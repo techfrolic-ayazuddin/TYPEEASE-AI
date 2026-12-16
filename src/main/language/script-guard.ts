@@ -63,6 +63,24 @@ function termsIn(text: string): string[] {
   return TECHNICAL_TERMS.filter((term) => new RegExp(`(^|[^a-z])${term}([^a-z]|$)`).test(lower));
 }
 
+// A copied URL can outweigh an entire Hindi sentence. Exclude only exact source
+// occurrences from the prose ratio. New, changed and extra URLs still count.
+function hasHindiProse(input: GuardInput): boolean {
+  if (!input.explicitTarget || input.target !== "hi") return false;
+  const url = /https?:\/\/[^\s<>"।]+/gi;
+  const copies = new Map<string, number>();
+  for (const token of input.input.match(url) ?? []) copies.set(token, (copies.get(token) ?? 0) + 1);
+  if (!copies.size) return false;
+  const prose = input.output.replace(url, (token) => {
+    const count = copies.get(token);
+    if (!count) return token;
+    copies.set(token, count - 1);
+    return " ";
+  });
+  const counts = countScripts(prose);
+  return counts.devanagari >= 3 && scriptShare(counts, "devanagari") >= MIN_DEVANAGARI_FOR_HINDI;
+}
+
 export function checkScript(input: GuardInput): GuardResult {
   const counts = countScripts(input.output);
   const outputDetection = detectLanguage(input.output);
@@ -170,7 +188,8 @@ export function checkScript(input: GuardInput): GuardResult {
   if (expected === "latin") {
     if (1 - scriptShare(counts, "latin") > MAX_FOREIGN_IN_LATIN) return fail("script-changed", expected);
   } else if (expected === "devanagari") {
-    if (scriptShare(counts, "devanagari") < MIN_DEVANAGARI_FOR_HINDI) return fail("script-changed", expected);
+    if (scriptShare(counts, "devanagari") < MIN_DEVANAGARI_FOR_HINDI && !hasHindiProse(input))
+      return fail("script-changed", expected);
   } else if (expected === "mixed") {
     if (scriptShare(counts, "devanagari") < MIN_DEVANAGARI_FOR_MIXED) return fail("script-changed", expected);
   } else if (scriptShare(counts, expected) < MIN_SHARE_OTHER_SCRIPT) {

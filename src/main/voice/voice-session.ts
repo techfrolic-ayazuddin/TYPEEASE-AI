@@ -13,6 +13,7 @@ export class VoiceSession {
   private original = "";
   private result = "";
   private busy = false;
+  private copying = false;
   private started = 0;
   get isActive(): boolean { return this.busy || (!!this.id && this.started > 0 && !this.original); }
   constructor(
@@ -20,8 +21,10 @@ export class VoiceSession {
     private readonly transcriber: Transcriber,
     private readonly ai: AIProvider,
     private readonly copyText: (text: string) => Promise<boolean>,
+    private readonly otherActive: () => boolean = () => false,
   ) {}
   arm(): { session: string } {
+    if (this.otherActive()) throw new Error("Finish the active recording first.");
     this.cancel();
     if (!this.settings().voice.enabled) throw new Error("Enable voice typing first.");
     this.id = randomUUID();
@@ -37,9 +40,11 @@ export class VoiceSession {
     this.busy = false;
   }
   permissionArmed(): boolean {
-    return !!this.id && Date.now() - this.started < 15_000;
+    return !this.otherActive() && !!this.id && this.started > 0 && Date.now() - this.started < 15_000;
   }
   suspend(): void {
+    // Revoke an undelivered clip even if its IPC arrives after focus returns.
+    if (this.started && !this.busy && !this.original) this.id = "";
     this.abort.abort();
     this.abort = new AbortController();
     this.started = 0;
@@ -52,6 +57,8 @@ export class VoiceSession {
         async (signal) => {
           if (this.original)
             throw new Error("This clip has already been transcribed. Record again to start a new clip.");
+          // A delivered clip no longer grants permission to open the microphone.
+          this.started = 0;
           return this.transcriber.transcribe(p.audio, this.settings().voice, signal);
         },
         true,
@@ -103,7 +110,7 @@ export class VoiceSession {
           ...(p.mode === "custom" ? { customInstruction: p.instruction } : {}),
         };
         let text = "";
-        // AIService owns the single corrective retry and rejects unsafe cache entries.
+        // A validation warning ends this conversion. Keep the original available.
         for await (const event of this.ai.generate(request, signal)) {
           if (event.type !== "done") continue;
           if (event.warning) throw new Error("Voice output validation failed.");
@@ -130,14 +137,20 @@ export class VoiceSession {
   }
   async copy(which: "original" | "result"): Promise<boolean> {
     const text = which === "original" ? this.original : this.result;
-    return text ? this.copyText(text) : false;
+    if (!text || this.copying) return false;
+    this.copying = true;
+    try {
+      return await this.copyText(text);
+    } finally {
+      this.copying = false;
+    }
   }
   private async run(
     id: string,
     work: (signal: AbortSignal) => Promise<string>,
     original: boolean,
   ): Promise<VoiceResult> {
-    if (!id || id !== this.id || this.busy || !this.settings().voice.enabled)
+    if (!id || id !== this.id || this.busy || this.otherActive() || !this.settings().voice.enabled)
       return { ok: false, error: "Voice session is unavailable. Record again." };
     this.busy = true;
     if (!original) this.result = "";

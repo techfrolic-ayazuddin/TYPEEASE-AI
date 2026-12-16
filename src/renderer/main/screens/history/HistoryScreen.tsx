@@ -4,6 +4,7 @@
  * Full-text search with debounce, language/mode/app filters, paginated rows,
  * expandable entry details, copy and delete per entry. History off = placeholder.
  */
+import { HistoryConfirmation } from "./HistoryConfirmation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
@@ -116,6 +117,7 @@ export function HistoryScreen() {
     try {
       if (!await window.electronAPI.history.delete(id)) throw new Error("Entry missing");
       await fetchEntries();
+      searchRef.current?.focus();
       if (expandedId === id) setExpandedId(null);
       toast({ title: "Entry deleted.", variant: "success" });
     } catch {
@@ -148,7 +150,7 @@ export function HistoryScreen() {
     <div className="space-y-6">
       <PageHeader
         title="History"
-        description="Every improvement you make with TypeEase AI, searchable and ready to reuse."
+        description="Search eligible edits saved after Copy or Apply in the writing popup."
         actions={
           <Button variant="secondary" disabled title="Export coming soon">
             <Download />
@@ -225,7 +227,7 @@ export function HistoryScreen() {
           <EmptyState
             icon={<ShieldCheck />}
             title="History is turned off"
-            description="Turn on writing history in Privacy settings to keep a record of your improvements on this device."
+            description="New edits are not saved here. Earlier entries stay hidden until you re-enable history and still follow retention. You can clear them in Privacy."
             action={
               <Button variant="secondary" size="sm" onClick={() => openSettings("privacy")}>
                 <ShieldCheck />
@@ -254,7 +256,7 @@ export function HistoryScreen() {
             <EmptyState
               icon={<HistoryIcon />}
               title="No writing history yet"
-              description="Each text you improve will be saved here on this device."
+              description="When you copy or apply an eligible edit, its original and result will appear here."
             />
           )
         ) : (
@@ -289,17 +291,17 @@ export function HistoryScreen() {
           <InfoCard
             icon={HardDrive}
             title="Stored on this device"
-            body="Entries stay on your PC. Nothing is uploaded."
+            body="History is unencrypted on this PC. Generating text sends it to your writing provider."
           />
           <InfoCard
             icon={Copy}
             title="Search and reuse"
-            body="Find a past edit by its words or action and copy the original or improved version."
+            body="Copy puts text on the Windows clipboard. Clipboard history and other apps may keep it."
           />
           <InfoCard
             icon={ShieldCheck}
             title="You stay in control"
-            body="Turn history off at any time, delete single entries, or clear everything."
+            body="Delete individual entries here. Change retention or clear writing history in Privacy."
           />
         </div>
       </section>
@@ -316,6 +318,7 @@ interface HistoryRowProps {
 }
 
 function HistoryRow({ entry, expanded, onToggle, onCopy, onDelete }: HistoryRowProps) {
+  const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   async function handleDelete() {
@@ -405,12 +408,13 @@ function HistoryRow({ entry, expanded, onToggle, onCopy, onDelete }: HistoryRowP
             <Button
               variant="danger"
               size="sm"
-              onClick={() => void handleDelete()}
+              onClick={() => setConfirming(true)}
               loading={deleting}
             >
               <Trash2 />
               Delete
             </Button>
+            {confirming && <HistoryConfirmation title="Delete this entry?" detail="This removes the original and result from local history. You cannot undo this." confirm="Confirm delete" close={ok => {setConfirming(false); if(ok) void handleDelete();}}/>}
           </div>
         </div>
       )}

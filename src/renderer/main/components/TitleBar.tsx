@@ -4,6 +4,7 @@
  * The whole bar is a drag region. Native caption buttons (minimize / maximize / close)
  * are drawn by Windows via titleBarOverlay on the right; that area is reserved.
  */
+import { VoiceTyping } from "../voice/VoiceTyping";
 import { ChevronRight, PanelLeft } from "lucide-react";
 import { IconButton } from "../../../shared/ui/Button";
 import { NAV_ITEMS, SETTINGS_SECTIONS } from "../navigation";
@@ -42,6 +43,7 @@ export function TitleBar() {
           </>
         )}
       </nav>
+      <VoiceTyping />
     </header>
   );
 }

@@ -1,3 +1,4 @@
+import { useAIState } from "../../../voice/useAIState";
 import { MenuPopover } from "../../../../../shared/ui/MenuPopover";
 /**
  * TypeEase AI - Settings → AI (Stage 8 redesign of the Stage 7 multi-provider page).
@@ -10,6 +11,7 @@ import { MenuPopover } from "../../../../../shared/ui/MenuPopover";
  * Security is unchanged: keys go to main once (saveKey) and never come back — this screen only ever shows
  * a masked key. All provider traffic (tests, model lists, writing) happens in the main process.
  */
+import { accessSummary } from "./ai/access";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ArrowDownUp,
@@ -36,7 +38,6 @@ import { Input } from "../../../../../shared/ui/Input";
 import { useToast } from "../../../../../shared/ui/Toast";
 import { cn } from "../../../../../shared/ui/cn";
 import type {
-  AIState,
   ModelCatalog,
   ProviderDescriptor,
   ProviderField,
@@ -45,7 +46,7 @@ import type {
 import { SectionIntro } from "../SettingsPrimitives";
 import {
   countByPricing,
-  displayNameOf,
+  viewFor,
   filterModels,
   formatRefreshed,
   organizeProviders,
@@ -64,19 +65,6 @@ import {
   SectionHeading,
 } from "./ai/parts";
 
-function useAIState(): AIState | null {
-  const [state, setState] = useState<AIState | null>(null);
-  useEffect(() => {
-    let active = true;
-    void window.electronAPI.ai.getState().then((s) => active && setState(s));
-    const unsubscribe = window.electronAPI.ai.onState(setState);
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, []);
-  return state;
-}
 
 type DrawerTarget = { id: string; focus: "connection" | "model" };
 
@@ -106,8 +94,9 @@ export function AiSection() {
         <p className="-mt-3 flex items-start gap-2 text-small text-fg-subtle">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent-fg" aria-hidden="true" />
           <span>
-            Keys are encrypted with Windows and stay in the app's background process; this page only shows a
-            masked key. Your text is sent to the default provider when you explicitly generate a result.
+            Writing and translation send your selection, instructions and applicable preferences to your default provider.
+            More Variations and corrective retries can add charges. Reusing a cached result makes no new request.
+            Check your account for model access, quotas and prices. Set transcription separately in Voice typing.
           </span>
         </p>
       </div>
@@ -148,7 +137,7 @@ export function AiSection() {
       {/* B: connected providers */}
       <section aria-labelledby="ai-connected-heading">
         <SectionHeading
-          title="Connected providers"
+          title="Saved providers"
           description={
             organized.connected.length > 0
               ? "Providers with a saved key. The default one is used for writing."
@@ -156,7 +145,7 @@ export function AiSection() {
           }
         />
         <span id="ai-connected-heading" className="sr-only">
-          Connected providers
+          Saved providers
         </span>
         <ConnectedProviders
           views={organized.connected}
@@ -189,20 +178,6 @@ export function AiSection() {
       )}
     </div>
   );
-}
-
-function viewFor(state: AIState, id: string): ProviderView | null {
-  const provider = state.providers.find((p) => p.id === id);
-  const status = state.statuses.find((s) => s.id === id);
-  if (!provider || !status) return null;
-  return {
-    provider,
-    status,
-    name: displayNameOf(provider, status),
-    isDefault: id === state.activeProvider,
-    category:
-      provider.id === "custom" ? "custom" : provider.protocol === "openai-chat" ? "compatible" : "native",
-  };
 }
 
 // ---- Change provider menu ------------------------------------------------------------------------------
@@ -245,7 +220,7 @@ function ChangeProviderMenu({
       {open && (
         <MenuPopover anchor={button} onClose={close} label="Default AI provider">
           {connected.length === 0 ? (
-            <p className="px-2.5 py-2 text-small text-fg-muted">No provider is connected yet.</p>
+            <p className="px-2.5 py-2 text-small text-fg-muted">No provider keys saved yet.</p>
           ) : (
             connected.map((view) => (
               <button
@@ -293,7 +268,7 @@ function ChangeProviderMenu({
 
 // ---- D: configuration drawer ---------------------------------------------------------------------------
 
-function ProviderDrawer({
+export function ProviderDrawer({
   view,
   focus,
   encryptionAvailable,
@@ -336,7 +311,7 @@ function ProviderDrawer({
           rel="noreferrer"
           className="mt-1 flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-label text-fg-muted hover:bg-overlay hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
-          Get a key <ExternalLink className="size-3" aria-hidden="true" />
+          {provider.id === "custom" ? "API format" : "Get a key"} <ExternalLink className="size-3" aria-hidden="true" />
         </a>
       }
       footer={
@@ -371,6 +346,11 @@ function ProviderDrawer({
           {fields.map((field) => (
             <ConfigField key={field} provider={provider} field={field} status={status} />
           ))}
+          <p className="text-small text-fg-muted">
+            Save stores the key on this PC. Test connection and Refresh models send credentials
+            and configured headers to the provider, without writing text. Check the endpoint and
+            account terms first. Usage may cost money.
+          </p>
           <KeyManager
             provider={provider}
             status={status}
@@ -383,7 +363,7 @@ function ProviderDrawer({
           <h3 id="drawer-model" className="text-small font-semibold text-fg">
             Model
           </h3>
-          <ModelPicker provider={provider} status={status} name={view.name} searchRef={modelSearch} />
+          <ModelPicker key={status.configurationVersion} provider={provider} status={status} name={view.name} searchRef={modelSearch} />
         </section>
       </div>
     </Drawer>
@@ -644,14 +624,14 @@ function KeyManager({
             </p>
           ) : (
             <p className="text-caption text-fg-subtle">
-              Encrypted before it is stored. It is never shown again.
+              Windows encrypts saved keys. Only the last four characters are shown. Connection tests and model lookups may contact this provider.
             </p>
           )}
         </form>
       ) : confirmRemove ? (
         <div role="alertdialog" aria-label="Remove API key" className="mt-3 space-y-2">
           <p className="text-small text-fg-muted">
-            Remove the saved key? TypeEase AI can't use {name} until you add a key again.
+            Remove this key from TypeEase? This can also stop transcription. Revoke it separately with {name}.
           </p>
           <div className="flex gap-2">
             <Button variant="danger" size="sm" onClick={() => void remove()} disabled={busy !== null}>
@@ -691,7 +671,7 @@ function KeyManager({
               Remove
             </Button>
           </div>
-          {(status.message || status.checkedAt) && (
+          {status.configured && (
             <p
               role="status"
               className={cn(
@@ -704,7 +684,7 @@ function KeyManager({
               )}
               data-testid={`message-${provider.id}`}
             >
-              {status.message ?? (status.connection === "connected" ? "Connected — the key works." : "")}
+              {accessSummary(status)}
               {status.checkedAt && (
                 <span className="text-fg-subtle">
                   {" "}
@@ -750,8 +730,6 @@ function ModelPicker({
     },
     [provider.id],
   );
-  // Reload when the key changes (a new key can see different models).
-  useEffect(() => load(false), [load, status.configured]);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
@@ -794,13 +772,12 @@ function ModelPicker({
         <p className="flex items-start gap-1.5 text-caption text-fg-subtle">
           <Info className="mt-px size-3.5 shrink-0" aria-hidden="true" />
           <span>
-            {provider.freeNote} Free models can still fail with a rate-limit error; TypeEase AI never switches
-            you to a paid model.
+            {provider.freeNote} Check your account before use. Catalog labels do not guarantee a price.
           </span>
         </p>
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
+      {models.length > 0 && <div className="flex flex-wrap items-center gap-2">
         <Input
           ref={searchRef}
           icon={<Search />}
@@ -811,7 +788,7 @@ function ModelPicker({
           containerClassName="h-8 min-w-[12rem] flex-1"
         />
         <ModelFilters filter={filter} counts={counts} onChange={setFilter} />
-      </div>
+      </div>}
 
       {catalog?.error && (
         <p role="status" className="flex items-center gap-1.5 text-caption text-warning">
@@ -820,6 +797,10 @@ function ModelPicker({
         </p>
       )}
 
+      {models.length > 0 && <p className="text-caption text-fg-muted">
+        {catalog?.refreshedAt ? "Listed by provider" : "Suggested models"} · Check access and price in your account.
+        Only a successful writing request verifies the selected model.
+      </p>}
       <div className="max-h-80 overflow-y-auto pr-1">
         <ModelList
           models={visible}
@@ -829,6 +810,7 @@ function ModelPicker({
           emptyMessage={
             !status.configured
               ? "Save an API key to list this provider's models, or enter a model ID below."
+              : !catalog ? "Choose Refresh models to see available IDs, or enter one below."
               : query || filter !== "all"
                 ? "No model matches this search or filter."
                 : "This provider listed no models. Refresh, or enter a model ID below."
@@ -860,7 +842,7 @@ function ModelPicker({
         </Button>
         {models.length > 0 && filter === "free" && (
           <Badge variant="neutral" size="sm">
-            Free = reported free by {name}
+            Free reflects catalog labels or reported rates from {name}
           </Badge>
         )}
       </form>

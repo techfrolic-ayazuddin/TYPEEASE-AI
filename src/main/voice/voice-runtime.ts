@@ -10,13 +10,13 @@ export function installVoiceRuntime(
   voice: VoiceSession,
   getSettings: () => Settings,
   subscribe: (cb: (s: Settings) => void) => () => void,
-  pushToTalk: (callback?: number) => void,
+  pushToTalk: (callback?: number, handsFree?: boolean) => void,
   isQuitting: () => boolean = () => false,
   helper?: { ready: () => boolean; subscribe: (cb: () => void) => () => void },
   trace?: VoiceDiagnosticTrace,
 ): () => string {
   let stopped = false;
-  let accelerator = "";
+  const registered = new Map<string, { handsFree: boolean }>();
   let status = "Disabled";
   let callbacks = 0;
   let lastEnabled: boolean | undefined;
@@ -50,44 +50,50 @@ export function installVoiceRuntime(
     const paused = next.enabled && window.isFocused();
     const waiting = next.enabled && helper && !helper.ready();
     const inactiveStatus = waiting ? "Waiting for native helper" : paused ? "Paused while this window is focused" : "Disabled";
-    const desired = next.enabled && !paused && !waiting ? next.shortcut : "";
+    const desired = new Map<string, boolean>();
+    if (next.enabled && !paused && !waiting) {
+      if (next.shortcut) desired.set(next.shortcut, false);
+      if (next.handsFreeShortcut && next.handsFreeShortcut !== next.shortcut) desired.set(next.handsFreeShortcut, true);
+    }
     if (trace && lastEnabled !== next.enabled) {
       trace("voice-enabled", next.enabled ? "enabled" : "disabled");
       lastEnabled = next.enabled;
     }
-    const inactive = desired ? undefined : waiting ? "waiting-for-helper" : paused ? "paused" : "disabled";
+    const inactive = desired.size ? undefined : waiting ? "waiting-for-helper" : paused ? "paused" : "disabled";
     if (inactive && lastInactive !== inactive) trace?.("shortcut-registration", inactive);
     lastInactive = inactive;
-    if (desired === accelerator && (desired === "" || globalShortcut.isRegistered(desired))) {
-      if (!desired) status = inactiveStatus;
-      return;
-    }
     status = inactiveStatus;
-    if (accelerator) {
-      globalShortcut.unregister(accelerator);
+    for (const [key, binding] of registered) {
+      if (desired.get(key) === binding.handsFree && globalShortcut.isRegistered(key)) continue;
+      registered.delete(key);
+      globalShortcut.unregister(key);
       trace?.("shortcut-registration", "unregistered");
     }
-    accelerator = desired;
-    if (desired) {
+    if (desired.size) status = "Active";
+    for (const [key, handsFree] of desired) {
+      if (registered.has(key)) continue;
+      const binding = { handsFree };
       try {
-        const registered = globalShortcut.register(desired, () => {
+        const ok = globalShortcut.register(key, () => {
           const callback = trace ? ++callbacks : undefined;
           const context = { callback };
           trace?.("shortcut-callback", undefined, context);
           const blocked = stopped ? "stopped" : isQuitting() ? "quitting" : window.isDestroyed() ? "window-destroyed" :
-            window.isFocused() ? "window-focused" : accelerator !== desired ? "stale-registration" :
+            window.isFocused() ? "window-focused" : registered.get(key) !== binding ? "stale-registration" :
               helper && !helper.ready() ? "helper-not-ready" : null;
           trace?.("activation-guard", blocked ?? "allowed", context);
           if (blocked) return;
           try {
-            pushToTalk(callback);
+            if (handsFree) pushToTalk(callback, true);
+            else pushToTalk(callback);
           } catch (error) {
             trace?.("activation-dispatch-failed", undefined, context);
             throw error;
           }
         });
-        status = registered ? "Active" : "Shortcut is already in use. Choose another.";
-        trace?.("shortcut-registration", registered ? "registered" : "unavailable");
+        if (ok) registered.set(key, binding);
+        else status = (handsFree ? "Hands-free: " : "") + "Shortcut is already in use. Choose another.";
+        trace?.("shortcut-registration", ok ? "registered" : "unavailable");
       } catch {
         status = "Could not register this shortcut. Choose another.";
         trace?.("shortcut-registration", "register-error");
@@ -113,7 +119,8 @@ export function installVoiceRuntime(
   app.once("before-quit", () => {
     stopped = true;
     voice.cancel();
-    if (accelerator) globalShortcut.unregister(accelerator);
+    for (const key of registered.keys()) globalShortcut.unregister(key);
+    registered.clear();
     unsubscribe();
     unsubscribeHelper?.();
   });

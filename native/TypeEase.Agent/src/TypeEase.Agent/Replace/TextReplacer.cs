@@ -227,14 +227,7 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
         if (pasted && VerifyApplied(request, app))
             return Result(ReplaceOutcome.Applied, method: ReplaceMethod.Paste);
 
-        if (request.AllowTyping && request.Method == SelectionMethod.Uia &&
-            InputSimulator.SafeToType(request.Replacement) && InputSimulator.ReleaseModifiers() &&
-            Verify(request, app) is null && TargetMatches(request) && InputSimulator.Type(request.Replacement))
-        {
-            InputSimulator.Wait(TimeSpan.FromMilliseconds(120));
-            if (VerifyApplied(request, app))
-                return Result(ReplaceOutcome.Applied, method: ReplaceMethod.Typing);
-        }
+        // A delayed paste can still land. Never follow it with a second write.
         return Result(ReplaceOutcome.Failed, reason: pasted ? FailureCodes.ReplaceNotApplied : FailureCodes.InputBlocked);
     }
 

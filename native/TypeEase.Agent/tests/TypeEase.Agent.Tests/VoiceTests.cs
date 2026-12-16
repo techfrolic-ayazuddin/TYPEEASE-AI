@@ -8,6 +8,28 @@ namespace TypeEase.Agent.Tests;
 public class VoiceTests
 {
     [Theory]
+    [InlineData(0, "released")]
+    [InlineData(1, "partial")]
+    [InlineData(2, "partial")]
+    [InlineData(3, "partial")]
+    [InlineData(4, "partial")]
+    [InlineData(6, "partial")]
+    [InlineData(7, "held")]
+    public void FullChordRequiredForActivationAndFullReleaseForRearm(int mask, string expected)
+    {
+        var keys = VoiceHold.ShortcutKeys("Control+Alt+T");
+        Assert.Equal(expected, VoiceHold.SampleGesture(keys, key => (mask & (1 << Array.IndexOf(keys, key))) != 0, () => true));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void NoReleaseOnInaccessibleOrChangingDesktop(int goodSamples)
+    {
+        Assert.Equal("unknown", VoiceHold.SampleGesture(VoiceHold.ShortcutKeys("Control+Space"), _ => false, () => goodSamples-- > 0));
+    }
+
+    [Theory]
     [InlineData(null, false, true, false)]
     [InlineData(false, false, true, false)]
     [InlineData(true, false, true, true)]
@@ -118,6 +140,37 @@ public class VoiceTests
     [InlineData("Control+F11", 0x7A)]
     public void ApprovedTwoKeyBindings(string shortcut, int key) => Assert.Equal(new[] { 0x11, key }, VoiceHold.ShortcutKeys(shortcut));
     [Theory]
+    [InlineData(true, 0, "hands-free-discard")]
+    [InlineData(false, 0, "extra-key-down")]
+    [InlineData(true, 0x10, "injected-input")]
+    public void EscapeAlwaysVetoesRecording(bool handsFree, int flags, string reason)
+    {
+        var state = new VoiceKeyState([0x11, 0x78], handsFree);
+        state.Observe(0x100, 0x1B, flags);
+        state.Observe(0x101, 0x1B, flags);
+        Assert.Equal(reason, state.Check(_ => true));
+    }
+
+    [Fact]
+    public void HandsFreeAcceptsReleaseButKeepsVetoes()
+    {
+        var keys = VoiceHold.ShortcutKeys("Control+Shift+H");
+        Assert.Equal(new[] { 0x11, 0x10, 0x48 }, keys);
+        var state = new VoiceKeyState(keys, true);
+        state.Observe(0x100, 0xA0, 0);
+        state.Observe(0x101, 0x48, 0);
+        Assert.Null(state.Check(_ => false));
+        state.Observe(0x100, 0x41, 0);
+        Assert.Equal("extra-key-down", state.Check(_ => true));
+        var injected = new VoiceKeyState(keys, true);
+        injected.Observe(0x100, 0x48, 0x10);
+        Assert.Equal("injected-input", injected.Check(_ => true));
+    }
+
+    [Theory]
+    [InlineData("Control+Shift+V")]
+    [InlineData("Control+Shift+Z")]
+    [InlineData("Control+Shift+I")]
     [InlineData("Control+F12")]
     [InlineData("Control+Win")]
     [InlineData("Control+Alt")]

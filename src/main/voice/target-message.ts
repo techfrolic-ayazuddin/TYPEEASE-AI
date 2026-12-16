@@ -1,6 +1,7 @@
 /** Explain the native veto without exposing target text or offering an unsafe retry. */
 export function voiceTargetMessage(reason: string): string {
   switch (reason) {
+    case "keys-not-held":
     case "primary-state-unconfirmed":
     case "modifier-state-unconfirmed":
       return "Windows could not confirm the shortcut. Release both keys and try again.";
@@ -11,7 +12,7 @@ export function voiceTargetMessage(reason: string): string {
       return "The focused control changed. Click your text field and try again.";
     case "editor-focus-unverified":
     case "foreground-check-failed":
-      return "Windows could not verify the focused editor.";
+      return "Windows could not verify the focused editor. Click inside the text box.";
     case "injected-input":
     case "extra-key-down":
     case "extra-modifier":
@@ -29,7 +30,9 @@ export function voiceTargetMessage(reason: string): string {
     case "adapter-timeout":
       return "The editor timed out while verifying its document. Check that the document is responsive.";
     case "busy":
-      return "The native helper is completing another operation. Release the shortcut before starting another hold.";
+      return "Another operation is active. Finish or cancel it before starting a recording.";
+    case "app-policy":
+      return "Recording is restricted here. Check your app settings or choose another editor.";
     case "target-or-monitor-unavailable":
       return "TypeEase could not monitor the shortcut and editor safely. Release the shortcut and check the focused editor.";
     case "word-protected-read-only-or-inactive":

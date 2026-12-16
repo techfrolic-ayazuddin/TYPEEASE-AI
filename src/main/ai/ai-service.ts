@@ -54,11 +54,14 @@ export interface AIServiceOptions {
   now?: () => number;
   timeoutMs?: number;
   backoffMs?: number;
+  /** Offline language evaluation only. Desktop voice requests always use single-pass processing. */
+  voicePolicy?: "single-pass" | "offline-reusable";
   cache?: LruCache<CachedResult>;
   /** A request failed with 401: Settings shows "Invalid API key". */
   onAuthFailed?: () => void;
   /** A request succeeded: the connection works. */
   onSuccess?: () => void;
+  beginWritingCheck?: () => (success: boolean) => void;
 }
 
 type DoneEvent = Extract<GenerateEvent, { type: "done" }>;
@@ -132,6 +135,7 @@ export class AIService implements AIProvider {
     )
       throw new AIError("bad-request", "Invalid transliteration direction or variation");
     const provider = this.options.provider();
+    const report = this.options.beginWritingCheck?.();
     const activeId = this.options.activeProviderId?.() ?? provider.id;
     const now = this.options.now ?? Date.now;
     const started = now();
@@ -179,7 +183,9 @@ export class AIService implements AIProvider {
       writingStyle: request.writingStyle,
       voiceTransform: request.voiceTransform,
     });
-    const hit = this.cache.get(key);
+    // Voice conversions are session-only. Each requires a deliberate request.
+    const singlePass = !!request.voiceTransform && this.options.voicePolicy !== "offline-reusable";
+    const hit = singlePass ? undefined : this.cache.get(key);
     if (hit) {
       yield { type: "start", note: null };
       yield { type: "language", language: hit.language, script: hit.script };
@@ -222,7 +228,7 @@ export class AIService implements AIProvider {
           throw new GenerationCancelledError();
         }
         const mapped = mapError(error, { online: this.options.online?.() ?? true });
-        if (mapped.transient && transientRetries < MAX_TRANSIENT_RETRIES) {
+        if (!singlePass && mapped.transient && transientRetries < MAX_TRANSIENT_RETRIES) {
           transientRetries++;
           this.options.logger.warn("AI request retrying", { ...meta, error: mapped.kind, attempt: attempts });
           if (streamed) yield { type: "restart", reason: "transient" };
@@ -231,6 +237,7 @@ export class AIService implements AIProvider {
         }
         if (mapped.kind === "auth") {
           this.authBlocked.add(activeId);
+          report?.(false);
           this.options.onAuthFailed?.();
         }
         this.options.logger.warn("AI request failed", {
@@ -259,7 +266,7 @@ export class AIService implements AIProvider {
         explicitTarget: request.outputLanguage !== "same",
         output: result.text,
       });
-      if (!guard.ok && !strict) {
+      if (!singlePass && !guard.ok && !strict) {
         strict = true;
         this.options.logger.warn("Script guard: retrying with stronger language instructions", {
           ...meta,
@@ -272,7 +279,7 @@ export class AIService implements AIProvider {
       }
 
       const warning = guard.ok ? null : LANGUAGE_WARNING;
-      if (!warning) {
+      if (!singlePass && !warning) {
         this.cache.set(key, {
           text: result.text,
           language: result.language ?? request.inputLanguage,
@@ -280,6 +287,7 @@ export class AIService implements AIProvider {
         });
       }
       this.authBlocked.delete(activeId); // A successful request lifts any stale block for this provider.
+      report?.(true);
       this.options.onSuccess?.();
       this.options.logger.info("AI request", {
         ...meta,
@@ -318,6 +326,7 @@ export class AIService implements AIProvider {
     if (request.mode === "transliterate")
       throw new AIError("bad-request", "Transliteration does not support rewrite variations");
     const provider = this.options.provider();
+    const report = this.options.beginWritingCheck?.();
     const activeId = this.options.activeProviderId?.() ?? provider.id;
     const now = this.options.now ?? Date.now;
     const started = now();
@@ -367,6 +376,7 @@ export class AIService implements AIProvider {
         }
         if (mapped.kind === "auth") {
           this.authBlocked.add(activeId);
+          report?.(false);
           this.options.onAuthFailed?.();
         }
         this.options.logger.warn("AI alternatives failed", {
@@ -404,6 +414,7 @@ export class AIService implements AIProvider {
       }
 
       this.authBlocked.delete(activeId);
+      report?.(true);
       this.options.onSuccess?.();
       const warned = guards.filter((guard) => !guard.ok).length;
       this.options.logger.info("AI alternatives", {

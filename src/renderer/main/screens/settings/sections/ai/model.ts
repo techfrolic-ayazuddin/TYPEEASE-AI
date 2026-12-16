@@ -68,6 +68,19 @@ export const PROTOCOL_LABEL: Record<ProviderProtocol, string> = {
   mock: "Mock",
 };
 
+export function viewFor(state: AIState, id: string): ProviderView | null {
+  const provider = state.providers.find((p) => p.id === id);
+  const status = state.statuses.find((s) => s.id === id);
+  if (!provider || !status) return null;
+  return {
+    provider,
+    status,
+    name: displayNameOf(provider, status),
+    isDefault: id === state.activeProvider,
+    category: categoryOf(provider),
+  };
+}
+
 export function categoryOf(provider: ProviderDescriptor): ProviderCategory {
   if (provider.id === "custom") return "custom";
   return provider.protocol === "openai-chat" ? "compatible" : "native";
@@ -120,7 +133,7 @@ export const CONNECTION_BADGE: Record<ConnectionState, { label: string; variant:
   "not-configured": { label: "Not configured", variant: "neutral" },
   untested: { label: "Key saved", variant: "accent" },
   testing: { label: "Testing…", variant: "accent" },
-  connected: { label: "Connected", variant: "success" },
+  connected: { label: "Checked", variant: "success" },
   invalid: { label: "Invalid key", variant: "danger" },
   failed: { label: "Connection failed", variant: "warning" },
   offline: { label: "Offline", variant: "warning" },
@@ -130,7 +143,7 @@ export const PRICING_BADGE: Record<
   PricingTier,
   { label: string; variant: "success" | "warning" | "neutral" }
 > = {
-  free: { label: "FREE", variant: "success" },
+  free: { label: "Listed free", variant: "success" },
   paid: { label: "PAID", variant: "warning" },
   unknown: { label: "UNKNOWN", variant: "neutral" },
 };
@@ -186,7 +199,7 @@ const usd = (value: number) =>
  * or null (unknown — never guessed).
  */
 export function formatPrice(model: ModelMeta): string | null {
-  if (model.pricing === "free") return "Free";
+  if (model.pricing === "free") return "Listed as free";
   if (model.pricing !== "paid") return null;
   const input = model.inputPer1M;
   const output = model.outputPer1M;

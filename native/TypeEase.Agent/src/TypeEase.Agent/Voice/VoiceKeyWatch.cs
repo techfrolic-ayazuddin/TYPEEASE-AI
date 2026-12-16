@@ -4,7 +4,7 @@ using TypeEase.Agent.Windowing;
 namespace TypeEase.Agent.Voice;
 
 /// <summary>Monotonic session flags only; never retains a key history or text.</summary>
-internal sealed class VoiceKeyState(int[] keys)
+internal sealed class VoiceKeyState(int[] keys, bool handsFree = false)
 {
     private string? _release;
     private string? _veto;
@@ -17,6 +17,8 @@ internal sealed class VoiceKeyState(int[] keys)
     internal string? Check(Func<int, bool> down)
     {
         if (Veto is { } veto) return veto;
+        // Begin checks the full physical chord before installing this latch. Vetoes stay live.
+        if (handsFree) return null;
         if (Release is { } release) return release;
         foreach (var key in keys)
             if (!down(key)) return Release ?? (key == keys[^1] ? "primary-state-unconfirmed" : "modifier-state-unconfirmed");
@@ -30,7 +32,7 @@ internal sealed class VoiceKeyState(int[] keys)
         if ((flags & 0x10) != 0)
             Interlocked.CompareExchange(ref _veto, "injected-input", null);
         else if (message is 0x100 or 0x104 && !related)
-            Interlocked.CompareExchange(ref _veto, "extra-key-down", null);
+            Interlocked.CompareExchange(ref _veto, handsFree && key == 0x1B ? "hands-free-discard" : "extra-key-down", null);
         else if (message is 0x101 or 0x105 && related)
             Interlocked.CompareExchange(ref _release, key == keys[^1] ? "primary-released" : "modifier-released", null);
     }
@@ -45,6 +47,7 @@ internal sealed class VoiceKeyWatch : IDisposable
     private int _disposed;
     private delegate nint Callback(int code, nuint message, nint data);
     internal static bool Related(int key, int[] keys) => keys.Contains(key) ||
+        (keys.Contains(0x10) && key is 0xA0 or 0xA1) ||
         (keys.Contains(0x11) && key is 0xA2 or 0xA3) || (keys.Contains(0x12) && key is 0xA4 or 0xA5);
     internal VoiceKeyWatch(MessageWindow window, VoiceKeyState state)
     {

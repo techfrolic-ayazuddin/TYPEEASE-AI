@@ -14,17 +14,14 @@ window.addEventListener("error", (event) => {
     level: "error",
     message: "Unhandled renderer error",
     meta: {
-      error: String(event.message).slice(0, 300),
-      source: event.filename?.split("/").pop() ?? null,
       line: event.lineno,
     },
   });
 });
-window.addEventListener("unhandledrejection", (event) => {
+window.addEventListener("unhandledrejection", () => {
   void window.electronAPI?.log.write({
     level: "error",
     message: "Unhandled renderer promise rejection",
-    meta: { reason: String(event.reason).slice(0, 300) },
   });
 });
 

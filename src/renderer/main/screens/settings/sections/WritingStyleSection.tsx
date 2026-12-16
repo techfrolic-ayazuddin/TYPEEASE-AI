@@ -88,7 +88,7 @@ export function WritingStyleSection() {
       )}
       <SettingsGroup
         title="Personalization"
-        description="Stored locally in settings. Enabled preferences are sent to your chosen AI provider only when you generate. Avoid putting secrets here."
+        description="Saved locally without encryption. When enabled, writing requests can include style instructions and your full dictionary, including for voice edits. Keep secrets out."
       >
         <ToggleRow
           title="Use my writing preferences"
@@ -166,7 +166,7 @@ export function WritingStyleSection() {
       </SettingsGroup>
       <SettingsGroup
         title="Personal instructions"
-        description="Current actions and output language take priority. Grammar stays minimal; Shorten never expands."
+        description="Saved instructions can accompany translations, replies, summaries and explanations. Grammar omits these instructions, tone and length."
       >
         <div className="space-y-2 p-5">
           <label htmlFor="personal-instructions" className="text-small text-fg-muted">
@@ -196,7 +196,7 @@ export function WritingStyleSection() {
       </SettingsGroup>
       <SettingsGroup
         title="Personal dictionary"
-        description="Protect up to 100 words or phrases, 80 characters each. Matches ignore case; source spelling and case stay unchanged."
+        description="Up to 100 terms, 80 characters each. When enabled, even terms absent from your text go to the writing provider. Transliteration and Original voice conversion use only the dictionary from your style."
       >
         <div className="space-y-3 p-5">
           <label htmlFor="dictionary-term" className="text-small text-fg-muted">

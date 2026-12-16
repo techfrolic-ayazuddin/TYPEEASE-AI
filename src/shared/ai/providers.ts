@@ -90,6 +90,9 @@ export type ConnectionState =
   "not-configured" | "untested" | "testing" | "connected" | "invalid" | "failed" | "offline";
 
 export interface ProviderStatus {
+  /** Session-only evidence. A catalogue response never sets verifiedModel. */
+  verifiedModel?: string;
+  configurationVersion?: number;
   id: ProviderId;
   configured: boolean;
   maskedKey: string | null;
@@ -103,6 +106,7 @@ export interface ProviderStatus {
 }
 
 export interface AIState {
+  practiceCompleted?: boolean;
   /** Development/E2E only. */
   providerMode: "normal" | "mock" | "compatible";
   encryptionAvailable: boolean;

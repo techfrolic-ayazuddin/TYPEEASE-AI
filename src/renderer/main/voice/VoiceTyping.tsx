@@ -1,3 +1,4 @@
+import { ProcessingRoute } from "./ProcessingRoute";
 import { VoiceLanguageFields } from "./VoiceLanguageFields";
 /** Voice workspace: explicit consent and recording, separate original and optional writing review. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -37,7 +38,7 @@ export function VoiceTyping() {
         variant="secondary"
         size="sm"
         onClick={() => setOpen(true)}
-        className="fixed bottom-5 right-6 z-20"
+        className="no-drag ml-auto shrink-0"
       >
         <Mic aria-hidden="true" />
         Voice typing
@@ -98,7 +99,7 @@ function VoiceWorkspace() {
       .shortcutStatus()
       .then(setShortcut)
       .catch(() => setShortcut("Unavailable"));
-  }, [settings.shortcut, settings.enabled]);
+  }, [settings.shortcut, settings.handsFreeShortcut, settings.enabled]);
   useEffect(() => {
     const generation = epoch;
     const suspend = () => {
@@ -144,7 +145,7 @@ function VoiceWorkspace() {
     });
     if (generation !== epoch.current) return;
     if (answer.ok) setResult(answer.text);
-    else setError(answer.error);
+    else setError(settings.output === "preserve" ? "Writing improvement failed. You can copy the original." : "Conversion failed. You can copy the original.");
     setPhase("idle");
   };
   const start = async () => {
@@ -170,7 +171,9 @@ function VoiceWorkspace() {
     } catch (e) {
       if (generation === epoch.current) {
         recorder.current?.cancel();
-        setError(microphoneError(e));
+        setError(e instanceof Error && e.message.includes("Finish the active recording first.")
+          ? "Finish the active recording first."
+          : microphoneError(e));
         setPhase("idle");
         await window.electronAPI.voice.cancel();
       }
@@ -199,11 +202,15 @@ function VoiceWorkspace() {
       setOriginal(answer.text);
       setResult(answer.text);
       if (settings.mode !== "original" || settings.output !== "preserve")
-        await improve(id.current, generation);
+        await improve(id.current, generation).catch(() => {
+          if (generation !== epoch.current) return;
+          setError("Processing failed. You can copy the original.");
+          setPhase("idle");
+        });
       else setPhase("idle");
-    } catch (e) {
+    } catch {
       if (generation === epoch.current) {
-        setError(e instanceof Error ? e.message : "Voice request failed. Record again.");
+        setError("Voice request failed. Check your connection before recording again.");
         setPhase("idle");
       }
     } finally {
@@ -222,24 +229,18 @@ function VoiceWorkspace() {
     setNotice("Voice session cancelled. Audio discarded.");
   };
   const copy = async (which: "original" | "result") => {
-    try {
-      setNotice(
-        (await window.electronAPI.voice.copy(which))
-          ? "Copied."
-          : "Copy failed. Check that the native helper is connected.",
-      );
-    } catch {
-      setError("Copy failed. Check that the native helper is connected.");
-    }
+    const generation = epoch.current;
+    const ok = await window.electronAPI.voice.copy(which).catch(() => false);
+    if (generation !== epoch.current) return;
+    setNotice(ok ? "Copied." : "Copy failed. Check the clipboard before trying again.");
   };
   return (
     <div className="space-y-5 pb-8">
       <p className="text-small text-fg-subtle">
-        Microphone access starts only with Record. Stop sends this clip to{" "}
-        {settings.provider === "openai" ? "OpenAI" : "Groq"} for transcription. Optional writing uses your
-        active writing provider. Provider charges may apply. Audio and transcripts are never saved to history
-        or disk by TypeEase AI.
+        Stop sends your recording for transcription. Voice clips and transcripts stay out of writing history.
+        Copy puts text on the Windows clipboard.
       </p>
+      <ProcessingRoute voice={settings} />
       <div className="flex items-center justify-between gap-3">
         <span className="text-body text-fg">Enable voice typing</span>
         <Toggle
@@ -322,6 +323,7 @@ function VoiceWorkspace() {
               onChange={(e) => save({ instruction: e.target.value })}
               placeholder="Describe how to improve this transcript"
             />
+            <span className="text-small text-fg-muted">Saved in local settings. Sent with the transcript for custom writing. Keep secrets out.</span>
           </Field>
         )}
       </fieldset>
@@ -421,12 +423,11 @@ function VoiceWorkspace() {
         </Button>
       )}
       <p className="text-caption text-fg-subtle">
-        Copy-only: TypeEase AI cannot verify an insertion caret after recording. Paste into your chosen app
-        yourself. Nothing is inserted or sent automatically.
+        In this window, use Copy and paste the result into your chosen app yourself.
       </p>
       <p className="text-caption text-fg-subtle">
-        Global shortcut: {settings.shortcut || "Disabled"} · {shortcut}. Change it in Settings → Shortcuts.
-        Hold the shortcut in a supported text field to record in the background, then release to finish.
+        Push-to-Talk {settings.shortcut || "off"} · Hands-free {settings.handsFreeShortcut || "off"} · {shortcut}.
+        Change either in Settings → Shortcuts. Hold and release for Push-to-Talk. Press Hands-free once to record and again to transcribe.
       </p>
     </div>
   );

@@ -73,8 +73,7 @@ export function InstructionEditor({ state }: { state: PopupState }) {
         </select>
       </label>
       <p className="text-caption text-fg-subtle">
-        Sent with your selection to the selected AI provider when you generate. Not saved in history. For
-        translation, choose the language above.
+        One request only. For defaults, see Writing Style or Apps in Settings. Your provider gets the selection and instruction. History may keep instructions repeated in results.
       </p>
       <div className="flex justify-end gap-2">
         <Button

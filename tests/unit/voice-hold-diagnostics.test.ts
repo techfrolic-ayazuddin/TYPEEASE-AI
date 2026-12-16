@@ -21,6 +21,14 @@ afterEach(() => {
 });
 
 describe("opt-in voice hold trace", () => {
+  it("records hold and media milestones without exposing the configured combination", () => {
+    const trace = createVoiceDiagnostics(optIn, build, directory);
+    const events = ["hold-claimed", "hold-retained", "hold-cleanup", "hold-rearmed", "stream-ready", "recorder-started"] as const;
+    for (const step of events) trace?.(step, "Control+Space", { callback: 1 });
+    const text = readFileSync(path, "utf8");
+    expect(text).not.toContain("Control");
+    expect(text.trim().split("\n").slice(1).map(line => JSON.parse(line).step)).toEqual(events);
+  });
   it("creates no capture when disabled or given an invalid run identifier", () => {
     expect(createVoiceDiagnostics({}, build, directory)).toBeUndefined();
     expect(createVoiceDiagnostics({ ...optIn, TYPEEASE_VOICE_DIAGNOSTIC_RUN: "../private" }, build, directory)).toBeUndefined();

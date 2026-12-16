@@ -1,3 +1,4 @@
+import { validateCaptureShortcut } from "../../src/shared/capture-shortcut";
 import { describe, expect, it } from "vitest";
 import {
   approvedVoiceShortcut,
@@ -59,4 +60,30 @@ describe("two-key voice preferences", () => {
   it.each([199, 351, 250.5, NaN])("rejects invalid hold threshold %s", (holdMs) =>
     expect(VoiceSettingsSchema.safeParse({ holdMs }).success).toBe(false),
   );
+});
+
+it("persists distinct shortcuts and rejects conflicts in both directions", () => {
+  const settings = SettingsSchema.parse({});
+  expect(settings.voice.handsFreeShortcut).toBeFalsy();
+  const key = recordedVoiceShortcut({ code: "KeyH", ctrlKey: true, shiftKey: true, altKey: false, metaKey: false });
+  expect(key).toBe("Control+Shift+H");
+  const value = { ...settings.voice, handsFreeShortcut: key! };
+  const saved = applySettingsUpdate(settings, { path: "voice", value });
+  expect(normalizeSettings(JSON.parse(JSON.stringify(saved))).voice.handsFreeShortcut).toBe(key);
+  expect(() => applySettingsUpdate(saved, { path: "voice", value: { ...value, shortcut: key! } })).toThrow();
+  expect(validateCaptureShortcut("Ctrl+Shift+H", value.shortcut, key!).ok).toBe(false);
+  settings.selection.captureShortcut = "Ctrl+Shift+H";
+  expect(() => applySettingsUpdate(settings, { path: "voice", value })).toThrow();
+});
+
+it("keeps legacy users opted out and preserves push-to-talk after clearing hands-free", () => {
+  const old = normalizeSettings({ version: 5, voice: { enabled: true, shortcut: "Control+F10" } });
+  expect(old.voice.handsFreeShortcut).toBeFalsy();
+  const saved = applySettingsUpdate(old, { path: "voice", value: { ...old.voice, handsFreeShortcut: "Control+F9" } });
+  const cleared = applySettingsUpdate(saved, { path: "voice", value: { ...saved.voice, handsFreeShortcut: "" } });
+  const next = normalizeSettings(JSON.parse(JSON.stringify(cleared)));
+  expect(next.voice.handsFreeShortcut).toBeFalsy();
+  expect(next.voice.shortcut).toBe("Control+F10");
+  expect(next.voice.enabled).toBe(true);
+  expect(VoiceSettingsSchema.safeParse({ handsFreeShortcut: "Control+Alt+V" }).success).toBe(false);
 });

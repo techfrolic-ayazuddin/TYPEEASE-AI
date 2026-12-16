@@ -161,7 +161,7 @@ describe("model selector logic", () => {
   });
 
   it("never invents prices: unknown and price-less paid models show no price", () => {
-    expect(formatPrice(models[0])).toBe("Free");
+    expect(formatPrice(models[0])).toBe("Listed as free");
     expect(formatPrice(models[1])).toBe("$0.1 in · $0.4 out per 1M tokens");
     expect(formatPrice(models[2])).toBeNull();
     expect(formatPrice(model("p", "paid"))).toBeNull();
@@ -196,7 +196,8 @@ describe("Settings → AI parts (static render)", () => {
     );
     expect(html).toContain("Default AI provider");
     expect(html).toContain("OpenRouter");
-    expect(html).toContain("Connected");
+    expect(html).toContain("Checked");
+    expect(html).toContain("Model access unverified");
     expect(html).toContain("particle-ai/particle-1:free");
     expect(html).toContain("Change model");
     expect(html).not.toContain("Set up OpenRouter");
@@ -240,7 +241,7 @@ describe("Settings → AI parts (static render)", () => {
         onSetDefault: () => undefined,
       }),
     );
-    expect(html).toContain("No providers connected yet");
+    expect(html).toContain("No provider keys saved yet");
   });
 
   it("available providers: grouped, responsive (container queries), full descriptions, protocol badges", () => {
@@ -253,7 +254,7 @@ describe("Settings → AI parts (static render)", () => {
     expect(html).toContain("@container");
     expect(html).toContain("@lg:grid-cols-2");
     expect(html).toContain("Messages API");
-    expect(html).toContain("Free tier");
+    expect(html).toContain("Check plan");
     expect(html).not.toMatch(/line-clamp|truncate[^"]*">[^<]*description/);
     expect(html).toContain("must never be truncated in the card layout.");
   });
@@ -274,14 +275,15 @@ describe("Settings → AI parts (static render)", () => {
         onSelect: () => undefined,
       }),
     );
-    expect(html).toContain(">FREE<");
+    expect(html).toContain(">Listed free<");
+    expect(html).not.toContain(">FREE<");
     expect(html).toContain(">PAID<");
     expect(html).toContain(">UNKNOWN<");
     expect(html).toContain('aria-selected="true"');
     expect(html).toContain("Selected");
     expect(html).toContain("33K context");
     expect(html).toContain("Suggested (not verified)");
-    expect(html).toContain("Available to your key");
+    expect(html).toContain("Listed by provider");
 
     const empty = renderToStaticMarkup(
       createElement(ModelList, {

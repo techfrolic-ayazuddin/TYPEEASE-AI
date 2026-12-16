@@ -73,6 +73,40 @@ interface ConnState {
 }
 
 export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [ProviderId] }> {
+  private readonly versions = new Map<ProviderId, number>();
+  private readonly verified = new Map<ProviderId, string>();
+  private routeVersion = 0;
+  private practiceCompleted = false;
+
+  private resetEvidence(id: ProviderId): void {
+    this.versions.set(id, (this.versions.get(id) ?? 0) + 1);
+    this.verified.delete(id);
+    this.conn.delete(id);
+    this.catalogs.delete(id);
+  }
+
+  // Capture the route before I/O. Never credit an old response to a replacement key or model.
+  beginWritingCheck(): (success: boolean) => void {
+    const id = this.activeId;
+    const model = this.modelId();
+    const version = this.versions.get(id);
+    const route = this.routeVersion;
+    return (success) => {
+      if (route !== this.routeVersion || version !== this.versions.get(id) ||
+          id !== this.activeId || model !== this.modelId() || !this.options.secrets.hasKey(id) ||
+          (this.options.providerMode ?? "normal") !== "normal") return;
+      if (!success) return this.markAuthFailed();
+      if (model) this.verified.set(id, model);
+      this.setConn(id, "connected", null);
+    };
+  }
+
+  completePractice(): void {
+    if (this.practiceCompleted || (this.options.providerMode ?? "normal") !== "normal") return;
+    this.practiceCompleted = true;
+    this.emitState();
+  }
+
   private readonly conn = new Map<ProviderId, ConnState>();
   private readonly catalogs = new Map<ProviderId, ModelCatalog>();
   private readonly openAiProvider: OpenAIProvider;
@@ -147,6 +181,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
       });
       return { ok: false, error: message, status: this.status(def) };
     }
+    this.resetEvidence(def.id);
     this.setConn(def.id, "untested", null);
     this.options.logger.info("Provider key saved", { provider: def.id, encrypted: true });
     this.emit("key-changed", def.id);
@@ -158,8 +193,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
     const def = getProvider(providerId);
     if (!def) return this.fallbackStatus(providerId);
     this.options.secrets.remove(def.id);
-    this.conn.delete(def.id);
-    this.catalogs.delete(def.id);
+    this.resetEvidence(def.id);
     this.options.logger.info("Provider key removed", { provider: def.id });
     this.emit("key-changed", def.id);
     this.emitState();
@@ -171,6 +205,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
   setActive(providerId: string): ProviderStatus {
     const def = getProvider(providerId);
     if (!def) return this.fallbackStatus(providerId);
+    this.routeVersion++;
     this.options.settings.setActiveProvider(def.id);
     this.options.logger.info("Active provider set", { provider: def.id });
     this.emitState();
@@ -180,6 +215,8 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
   setModel(providerId: string, modelId: string): ProviderStatus {
     const def = getProvider(providerId);
     if (!def) return this.fallbackStatus(providerId);
+    this.routeVersion++;
+    this.verified.delete(def.id);
     this.options.settings.setModel(def.id, String(modelId).slice(0, 200));
     this.emitState();
     return this.status(def);
@@ -221,7 +258,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
         baseURL: region.baseURL,
       };
       this.options.settings.setConfig(def.id, config);
-      this.catalogs.delete(def.id);
+      this.resetEvidence(def.id);
       this.emitState();
       return { ok: true, status: this.status(def) };
     }
@@ -239,7 +276,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
     const config = { ...this.options.settings.getConfig(def.id), [field]: clean };
     if (!clean) delete config[field];
     this.options.settings.setConfig(def.id, config);
-    this.catalogs.delete(def.id); // base URL / region may change the catalog
+    this.resetEvidence(def.id); // base URL / region may change the catalog
     this.emitState();
     return { ok: true, status: this.status(def) };
   }
@@ -250,6 +287,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
   async testConnection(providerId: string): Promise<ProviderStatus> {
     const def = getProvider(providerId);
     if (!def) return this.fallbackStatus(providerId);
+    const version = this.versions.get(def.id);
     const apiKey = this.readKey(def);
     if (!apiKey) {
       this.setConn(def.id, "not-configured", null);
@@ -265,6 +303,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
     try {
       // A public model list proves nothing about the key: check it on an authenticated endpoint first.
       if (def.keyCheckPath) await withTimeout(this.checkKey(def, baseURL ?? "", apiKey), TEST_TIMEOUT_MS);
+      if (version !== this.versions.get(def.id)) return this.status(def);
       const models = await withTimeout(
         discoverModels(def, {
           baseURL: baseURL ?? "",
@@ -275,6 +314,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
         }),
         TEST_TIMEOUT_MS,
       );
+      if (version !== this.versions.get(def.id)) return this.status(def);
       this.cacheCatalog(def.id, models, null);
       this.setConn(def.id, "connected", null);
       this.emit("key-changed", def.id); // lets the AI service lift an auth block
@@ -286,6 +326,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
       });
     } catch (error) {
       const mapped = error instanceof AIError ? error : mapError(error, { online: this.options.online() });
+      if (version !== this.versions.get(def.id)) return this.status(def);
       const [state, message] = describeFailure(mapped);
       this.setConn(def.id, state, message);
       this.options.logger.warn("Provider connection test", {
@@ -303,6 +344,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
   async discover(providerId: string, force = false): Promise<ModelCatalog> {
     const def = getProvider(providerId);
     if (!def) return emptyCatalog(providerId as ProviderId);
+    const version = this.versions.get(def.id);
     const cached = this.catalogs.get(def.id);
     if (!force && cached && cached.refreshedAt && Date.now() - cached.refreshedAt < CATALOG_TTL_MS) {
       return cached;
@@ -330,10 +372,12 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
         }),
         TEST_TIMEOUT_MS,
       );
+      if (version !== this.versions.get(def.id)) return this.catalog(def.id);
       const merged = models.length > 0 ? models : curatedModels(def);
       return this.cacheCatalog(def.id, merged, models.length > 0 ? Date.now() : null, null);
     } catch (error) {
       const mapped = error instanceof AIError ? error : mapError(error, { online: this.options.online() });
+      if (version !== this.versions.get(def.id)) return this.catalog(def.id);
       this.options.logger.warn("Model discovery failed", { provider: def.id, error: mapped.kind });
       return this.cacheCatalog(
         def.id,
@@ -364,6 +408,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
 
   state(): AIState {
     return {
+      practiceCompleted: this.practiceCompleted,
       providerMode: this.options.providerMode ?? "normal",
       encryptionAvailable: this.options.secrets.encryptionAvailable,
       activeProvider: this.activeId,
@@ -384,6 +429,8 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
     return {
       id: def.id,
       configured,
+      configurationVersion: this.versions.get(def.id) ?? 0,
+      verifiedModel: configured ? this.verified.get(def.id) : undefined,
       maskedKey: this.options.secrets.masked(def.id),
       connection: configured ? (c?.connection ?? "untested") : "not-configured",
       message: configured ? (c?.message ?? null) : null,
@@ -506,6 +553,8 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
   }
 
   private setConn(id: ProviderId, connection: ConnectionState, message: string | null): void {
+    if (connection === "invalid" || connection === "failed" || connection === "offline")
+      this.verified.delete(id);
     this.conn.set(id, {
       connection,
       message,

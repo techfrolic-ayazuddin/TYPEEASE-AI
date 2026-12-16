@@ -95,6 +95,7 @@ internal sealed class AgentHost : IDisposable
 
     private void RegisterMethods()
     {
+        _server.Register("voice.gesture", (p, _) => Task.FromResult<object?>(_voice.Gesture(p)));
         _server.Register("voice.begin", (p, _) => _worker.RunCapture<object?>(() => _voice.Begin(p), () => throw new InvalidOperationException("Busy")));
         _server.Register("voice.insert", (p, _) => _worker.RunCapture<object?>(() => _voice.Insert(p), () => throw new InvalidOperationException("Busy")));
         _server.Register("voice.cancel", (p, _) => Task.FromResult<object?>(_voice.Cancel(p)));

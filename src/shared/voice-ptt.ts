@@ -18,12 +18,15 @@ export interface PttState {
   phase: PttPhase;
   message: string;
   text: string;
+  processed?: "Converted text" | "Improved text";
   deviceId: string;
   theme: "dark" | "light";
   reduceMotion: boolean;
   feedbackSound: boolean;
+  handsFree?: boolean;
 }
 export const PttEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("stream-ready"), session: z.string().uuid() }).strict(),
   z.object({ type: z.literal("listening"), session: z.string().uuid() }).strict(),
   z.object({ type: z.literal("audio"), ...VoiceAudioSchema.shape }).strict(),
   z
@@ -35,16 +38,22 @@ export const PttEventSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 export type PttEvent = z.infer<typeof PttEventSchema>;
+export function overlayState(state: PttState): PttState {
+  return { ...state, text: "" };
+}
+export interface ReviewText { original: string; result: string }
 export interface PttAPI {
   state(): Promise<PttState>;
-  report(event: PttEvent): Promise<void>;
-  cancel(): Promise<void>;
-  copy(): Promise<boolean>;
+  report(event: PttEvent): Promise<boolean | void>;
+  stop(session: string): Promise<void>;
+  cancel(session: string): Promise<void>;
+  reveal(session: string): Promise<ReviewText | null>;
+  copy(session: string, original?: boolean): Promise<boolean>;
   onState(cb: (state: PttState) => void): () => void;
 }
 export const NativeHoldDiagnosticSchema = z.enum([
   "primary-released", "modifier-released", "primary-state-unconfirmed", "modifier-state-unconfirmed",
-  "injected-input", "extra-key-down", "foreground-changed",
+  "injected-input", "extra-key-down", "hands-free-discard", "foreground-changed",
   "busy", "keys-not-held", "extra-modifier", "no-foreground", "app-policy",
   "focus-monitor-init", "key-monitor-init", "target-check-failed", "monitor-ready",
   "focus-monitor-veto", "key-monitor-veto", "key-released", "foreground-check-failed", "lifetime-expired",
@@ -53,6 +62,11 @@ export const NativeHoldDiagnosticSchema = z.enum([
   "editor-focus-recovered", "editor-focus-unverified", "editor-writeability-unverified",
   "editor-recheck-failed", "editor-changed-during-setup",
 ]);
+export const VoiceGestureSchema = z.union([
+  z.enum(["held", "latched", "released", "partial", "unknown"]),
+  NativeHoldDiagnosticSchema,
+]);
+export type VoiceGesture = z.infer<typeof VoiceGestureSchema>;
 export const NativeVoiceEventSchema = z
   .object({
     session: z.string().uuid(),
