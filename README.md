@@ -4,7 +4,7 @@ Select a sentence in a Windows app, review a suggested edit, then **Apply** it i
 
 **[Download for Windows x64](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.1.0/TypeEase-AI-Setup-1.1.0.exe)** · [v1.1.0 prerelease](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.1.0) · [Website](https://typeeaseai.netlify.app/) · [Install and set up](#install-and-set-up) · [Build from source](#build-from-source)
 
-[![Watch the 55-second TypeEase AI walkthrough, from the first grammar check to editing a selection and setting up voice typing](docs/media/cover.webp)](https://raw.githubusercontent.com/techfrolic-ayazuddin/TYPEEASE-AI/main/docs/media/walkthrough.mp4)
+[![Watch the 55-second TypeEase AI walkthrough, from the first grammar check to editing a selection and setting up voice typing](docs/media/walkthrough.gif)](https://raw.githubusercontent.com/techfrolic-ayazuddin/TYPEEASE-AI/main/docs/media/walkthrough.mp4)
 
 [Watch or download the walkthrough](https://raw.githubusercontent.com/techfrolic-ayazuddin/TYPEEASE-AI/main/docs/media/walkthrough.mp4) · MP4, 55 seconds, 2.3 MB, silent with on-screen instructions
 
@@ -22,8 +22,8 @@ The walkthrough opens with the v1.1 setup guide. At **0:20**, the website record
 
 | Writing | Settings |
 | :---: | :---: |
-| [![Translate a selection and apply it, 26 seconds](docs/media/hero-thumb.webp)](https://typeeaseai.netlify.app/media/TypeEase-AI-Hero-Clean.mp4) | [![Switch AI providers, 13 seconds](docs/media/providers-thumb.webp)](https://typeeaseai.netlify.app/media/ai-providers.webm) |
-| [![Improve a draft using a prepared example, 10 seconds](docs/media/popup-thumb.webp)](https://typeeaseai.netlify.app/media/improve-writing.webm) | [![Set spoken and output languages, 9 seconds](docs/media/voice-thumb.webp)](https://typeeaseai.netlify.app/media/voice-settings-preview.webm) |
+| [![Translate a selection and apply it, 26 seconds](docs/media/selection-demo.gif)](https://typeeaseai.netlify.app/media/TypeEase-AI-Hero-Clean.mp4) | [![Switch AI providers, 13 seconds](docs/media/providers-demo.gif)](https://typeeaseai.netlify.app/media/ai-providers.webm) |
+| [![Improve a draft using a prepared example, 10 seconds](docs/media/draft-demo.gif)](https://typeeaseai.netlify.app/media/improve-writing.webm) | [![Set spoken and output languages, 9 seconds](docs/media/voice-languages-demo.gif)](https://typeeaseai.netlify.app/media/voice-settings-preview.webm) |
 
 These clips open on the product website. The older popup calls **Actions** *More*. “Improve a draft” uses sample text and an offline mock provider. The settings clips use a separate profile and show configuration only.
 
