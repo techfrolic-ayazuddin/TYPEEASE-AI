@@ -20,7 +20,7 @@ function fixture(answer = "Improved words", beforeBegin?: () => Promise<unknown>
   };
   const transcribe = vi.fn<Transcriber["transcribe"]>(async () => "Spoken words");
   const native = {
-    voiceGesture: vi.fn(async (_shortcut: string, _session?: string): Promise<"held" | "latched" | "released" | "partial" | "unknown"> => "held"),
+    voiceGesture: vi.fn(async (_shortcut: string, _session?: string, _finish?: boolean): Promise<"sealed" | "held" | "latched" | "released" | "partial" | "unknown"> => "held"),
     beginVoice: vi.fn(async () => ({
       ok: true,
       reason: "",
@@ -736,6 +736,29 @@ describe("background voice lifecycle", () => {
     expect(f.view.show).toHaveBeenCalledTimes(2);
     expect(f.ptt.state.phase).toBe("completed");
   });
+  it("identifies size exhaustion and requires review",async()=>{
+    const f=fixture();
+    await f.listen();
+    f.native.voiceGesture.mockResolvedValueOnce("sealed");
+    await f.ptt.report({type:"limit",reason:"size",session:f.ptt.state.session});
+    await f.ptt.report(f.audio());
+    expect(f.ptt.state.message).toMatch(/size limit/i);
+    expect(f.ptt.state.phase).toBe("review");
+    expect(f.transcribe).toHaveBeenCalledOnce();
+  });
+  it("handles a limit racing native release without an automatic paste", async () => {
+    const f = fixture();
+    f.prefs.voice.autoInsert = true;
+    await f.listen();
+    await vi.advanceTimersByTimeAsync(119999);
+    f.native.voiceGesture.mockResolvedValueOnce("sealed");
+    await f.ptt.report({ type: "limit", reason: "duration", session: f.ptt.state.session });
+    f.release();
+    await f.ptt.report(f.audio());
+    expect(f.transcribe).toHaveBeenCalledOnce();
+    expect(f.native.insertVoice).not.toHaveBeenCalled();
+    expect(f.ptt.state.message).toMatch(/limit/i);
+  });
   it("times out an abandoned session and ignores late events", async () => {
     const f = fixture();
     await f.listen();
@@ -781,7 +804,7 @@ describe("hands-free voice typing", () => {
     const f = fixture();
     f.prefs.voice.handsFreeShortcut = "Control+Shift+H";
     f.prefs.voice.autoInsert = true;
-    f.native.voiceGesture.mockImplementation(async (_, session) => session ? "latched" : "held");
+    f.native.voiceGesture.mockImplementation(async (_, session, finish) => finish ? "sealed" : session ? "latched" : "held");
     await f.ptt.begin(1, true);
     const session = f.ptt.state.session;
     expect(f.native.beginVoice).toHaveBeenCalledWith(session, "Control+Shift+H", false, false, true);
@@ -795,6 +818,63 @@ describe("hands-free voice typing", () => {
     await f.ptt.report({ type: "listening", session: f.session });
     return f;
   }
+  it.each([110000, 119999, 120000])("stops before native acknowledgement at %i and submits once", async elapsed => {
+    const f = await recording();
+    await f.allUp();
+    await vi.advanceTimersByTimeAsync(elapsed);
+    let acknowledge!: () => void;
+    f.native.voiceGesture.mockImplementationOnce(() => new Promise(resolve => {
+      acknowledge = () => resolve("sealed");
+    }));
+    const pending = f.ptt.stop(f.session);
+    expect(f.ptt.state.phase).toBe("stopping");
+    await f.ptt.stop(f.session);
+    const data = f.ptt.report(f.audio());
+    await f.ptt.report(f.audio());
+    expect(f.transcribe).not.toHaveBeenCalled();
+    f.transcribe.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve("Ready"), 20000)));
+    acknowledge();
+    await pending;
+    await vi.advanceTimersByTimeAsync(20001);
+    await data;
+    expect(f.transcribe).toHaveBeenCalledOnce();
+    expect(f.ptt.state.phase).toBe("review");
+  });
+  it("cancels during shutdown with finalization pending and rejects stale callbacks", async () => {
+    const f = await recording();
+    await f.ptt.stop(f.session);
+    f.ptt.pause("shutdown");
+    f.ptt.cancel();
+    await f.ptt.report(f.audio());
+    expect(f.native.cancelVoice).toHaveBeenCalledOnce();
+    expect(f.transcribe).not.toHaveBeenCalled();
+  });
+  it.each(["cancel", "veto", "disconnect"])("drops queued limit audio on %s during native verification", async action => {
+    const f = await recording();
+    let acknowledge!: () => void;
+    f.native.voiceGesture.mockImplementationOnce(() => new Promise(resolve => {
+      acknowledge = () => resolve("sealed");
+    }));
+    await f.ptt.report({ type: "limit", reason: "duration", session: f.session });
+    const clip = f.audio();
+    const pending = f.ptt.report(clip);
+    if (action === "cancel") f.ptt.cancel();
+    else if (action === "disconnect") f.ptt.helperDisconnected();
+    else f.ptt.nativeEvent({ session: f.session, phase: "cancelled", reason: "lifetime-expired" });
+    acknowledge();
+    await pending;
+    expect(clip.audio.every(byte => byte === 0)).toBe(true);
+    expect(f.transcribe).not.toHaveBeenCalled();
+    expect(f.native.insertVoice).not.toHaveBeenCalled();
+  });
+  it("rejects a missing renderer finalization", async () => {
+    const f = await recording();
+    await f.ptt.stop(f.session);
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(f.ptt.state.phase).toBe("error");
+    await f.ptt.report(f.audio());
+    expect(f.transcribe).not.toHaveBeenCalled();
+  });
   it("accepts one independent Stop without a second callback and rejects stale actions", async () => {
     const f = await recording();
     await Promise.all([f.ptt.stop(f.session), f.ptt.stop(f.session)]);

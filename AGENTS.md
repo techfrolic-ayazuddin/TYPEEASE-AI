@@ -5,6 +5,12 @@ Read this file completely before changing anything. Keep it current when the arc
 
 ## 1. Current stage
 
+Stage 15A audited v1.1.0 Voice Typing on local development/v1.1.1. Keep native target checks independent of any future capture limit changes.
+
+Stage 15B implements local two-minute recording finalization and separate processing deadlines. Pair the updated helper and main process. Never equate capture Stop with physical release or paste permission. See docs/stages/STAGE-15B.md. Physical shortcut acceptance remains pending.
+
+Stage 15C verifies offline continuous mono PCM capture only. Keep live WebM at 120 seconds and 8 MiB. Never forward fixture WAVs to short transcription IPC. See docs/stages/STAGE-15C.md. Stop for review before Stage 15D.
+
 Stage 13D.3B updates the public [Codex Evidence Pack](docs/codex-evidence/README.md) with the verified organizer rubric and submission rules. See the [competition compliance report](docs/FINAL-COMPETITION-COMPLIANCE.md) for the eight stages, verification scope and eligibility checks the entrant completes privately.
 
 Stage 13D.2C publishes the reviewed documentation, Evidence Pack and existing Windows x64 installer with owner authorization. See the [public-file inventory](docs/PUBLIC-FILES.json) and [GitHub Releases](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases). The publication safety review passed. Independent Evidence Pack sign-off was unavailable. Older stage instructions below describe their own checkpoints.

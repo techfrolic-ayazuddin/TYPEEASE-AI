@@ -3,8 +3,9 @@ import { z } from "zod";
 import { approvedVoiceShortcut, DEFAULT_VOICE_SHORTCUT } from "./voice-shortcut";
 import { VoiceSpokenSchema, VoiceOutputSchema } from "./voice-languages";
 
-export const MAX_VOICE_BYTES = 8 * 1024 * 1024;
-export const MAX_VOICE_MS = 120_000;
+import { liveCapture } from "./capture-policy";
+export const MAX_VOICE_BYTES = liveCapture.bytes;
+export const MAX_VOICE_MS = liveCapture.durationMs;
 export const VoiceModeSchema = z.enum([
   "original",
   "improve",

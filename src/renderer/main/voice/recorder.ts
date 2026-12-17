@@ -1,4 +1,5 @@
 /** Explicit, bounded MediaRecorder lifecycle. Every exit releases tracks, timers and the audio context. */
+import { liveCapture } from "../../../shared/capture-policy";
 import { MAX_VOICE_BYTES, MAX_VOICE_MS } from "../../../shared/voice";
 
 export function microphoneError(error: unknown): string {
@@ -20,15 +21,19 @@ export class VoiceRecorder {
   private bytes = 0;
   private generation = 0;
   private started = 0;
+  private stopped = 0;
   private stopTimeout?: ReturnType<typeof setTimeout>;
   private startTimeout?: ReturnType<typeof setTimeout>;
   private abortStart: (() => void) | null = null;
   private heard = false;
   private complete: ((audio: { audio: Uint8Array<ArrayBuffer>; duration: number }) => void) | null = null;
   private fail: ((error: Error) => void) | null = null;
+  private limited?: Promise<{ audio: Uint8Array<ArrayBuffer>; duration: number }>;
   constructor(
     private readonly tick: (elapsed: number, level: number) => void,
     private readonly onError: (message: string) => void = () => undefined,
+    private readonly onLimit?: (reason: "duration" | "size") => void,
+    private readonly tracksEnded?: () => void,
   ) {}
   async start(deviceId: string, authorize?: () => Promise<boolean>): Promise<void> {
     this.cancel();
@@ -69,6 +74,8 @@ export class VoiceRecorder {
           return;
         }
         if (e.data.size) this.chunks.push(e.data);
+        // Reserve space for the encoder's final chunk. Never truncate a WebM.
+        if (!this.complete && this.bytes >= MAX_VOICE_BYTES - 65536) this.reachLimit("size");
       };
       recorder.onerror = () => {
         if (generation === this.generation) this.reject("Microphone recording failed. Record again.");
@@ -84,7 +91,7 @@ export class VoiceRecorder {
         const chunks = this.chunks;
         const complete = this.complete,
           fail = this.fail;
-        const duration = Math.min(Date.now() - this.started, MAX_VOICE_MS);
+        const duration = Math.min(this.stopped - this.started, MAX_VOICE_MS);
         const heard = this.heard;
         this.cleanup();
         if (!heard || duration < 200) {
@@ -106,7 +113,7 @@ export class VoiceRecorder {
       // Permission can outlive the hold. Ask again immediately before starting.
       if (authorize && !(await authorize())) throw new Error("Recording cancelled.");
       if (generation !== this.generation || !live()) throw new Error("Recording cancelled.");
-      this.started = Date.now();
+      this.started = performance.now();
       await new Promise<void>((resolve, reject) => {
         this.abortStart = () => reject(new Error("Recording cancelled."));
         this.startTimeout = setTimeout(() => reject(new Error("Microphone start timed out.")), 12_000);
@@ -128,28 +135,44 @@ export class VoiceRecorder {
         analyser.getFloatTimeDomainData(samples);
         const level = Math.sqrt(samples.reduce((sum, n) => sum + n * n, 0) / samples.length);
         if (level > 0.008) this.heard = true;
-        const elapsed = Date.now() - this.started;
-        this.tick(elapsed, Math.min(1, level * 8));
+        const elapsed = performance.now() - this.started;
+        this.tick(Math.min(elapsed, MAX_VOICE_MS), Math.min(1, level * 8));
         if (elapsed >= MAX_VOICE_MS)
-          this.reject("Recording reached the 2-minute limit. Record a shorter clip.");
+          this.reachLimit("duration");
       }, 100);
     } catch (error) {
       if (generation === this.generation) this.cancel();
       throw error;
     }
   }
+  private reachLimit(reason: "duration" | "size") {
+    if (this.complete || this.limited) return;
+    if (!this.onLimit) return this.reject("Recording limit reached.");
+    const generation = this.generation;
+    const clip = this.stop();
+    void clip.catch(() => undefined);
+    if (generation !== this.generation) return;
+    this.limited = clip;
+    this.onLimit(reason);
+  }
   stop(): Promise<{ audio: Uint8Array<ArrayBuffer>; duration: number }> {
+    if (this.limited) {
+      const clip = this.limited;
+      this.limited = undefined;
+      return clip;
+    }
     return new Promise((resolve, reject) => {
       if (this.complete || !this.recorder || this.recorder.state !== "recording") {
         reject(new Error("Recording is unavailable."));
         return;
       }
+      this.stopped = performance.now();
       this.complete = resolve;
       this.fail = reject;
       const generation = this.generation;
       this.stopTimeout = setTimeout(() => {
         if (generation === this.generation) this.reject("Recording did not finish. Try again.");
-      }, 2000);
+      }, liveCapture.drainMs);
       try {
         this.recorder.stop();
         // The final data event may be queued. Release the microphone immediately.
@@ -161,6 +184,8 @@ export class VoiceRecorder {
   }
   cancel(): void {
     this.generation++;
+    void this.limited?.then(clip => clip.audio.fill(0), () => undefined);
+    this.limited = undefined;
     this.fail?.(new Error("Recording cancelled."));
     this.cleanup();
   }
@@ -170,12 +195,14 @@ export class VoiceRecorder {
     this.cancel();
   }
   private releaseTracks(): void {
-    this.stream?.getTracks().forEach((track) => {
+    const tracks = this.stream?.getTracks();
+    tracks?.forEach((track) => {
       track.onmute = null;
       track.onended = null;
       track.stop();
     });
     this.stream = null;
+    if (tracks?.length && tracks.every(track => track.readyState === "ended")) this.tracksEnded?.();
   }
   private cleanup(): void {
     clearTimeout(this.stopTimeout);

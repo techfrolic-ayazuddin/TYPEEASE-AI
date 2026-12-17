@@ -29,6 +29,14 @@ describe("opt-in voice hold trace", () => {
     expect(text).not.toContain("Control");
     expect(text.trim().split("\n").slice(1).map(line => JSON.parse(line).step)).toEqual(events);
   });
+  it("keeps segment accounting content-free",()=>{
+    const trace=createVoiceDiagnostics(optIn,build,directory);
+    const context={sequence:2,durationMs:10.125,byteLength:368,finalizedUs:31,bufferedBytes:814,continuity:"contiguous" as const,audio:"private"};
+    trace?.("segment-sealed",undefined,context);
+    const text=readFileSync(path,"utf8");
+    expect(text).not.toContain("private");
+    expect(JSON.parse(text.trim().split("\n")[1])).toMatchObject({segment:2,durationMs:10.125,bytes:368,finalizedUs:31,bufferedBytes:814,continuity:"contiguous"});
+  });
   it("creates no capture when disabled or given an invalid run identifier", () => {
     expect(createVoiceDiagnostics({}, build, directory)).toBeUndefined();
     expect(createVoiceDiagnostics({ ...optIn, TYPEEASE_VOICE_DIAGNOSTIC_RUN: "../private" }, build, directory)).toBeUndefined();

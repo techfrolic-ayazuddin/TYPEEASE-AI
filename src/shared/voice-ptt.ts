@@ -26,6 +26,8 @@ export interface PttState {
   handsFree?: boolean;
 }
 export const PttEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("tracks-ended"), session: z.string().uuid() }).strict(),
+  z.object({ type: z.literal("limit"), reason: z.enum(["duration", "size"]), session: z.string().uuid() }).strict(),
   z.object({ type: z.literal("stream-ready"), session: z.string().uuid() }).strict(),
   z.object({ type: z.literal("listening"), session: z.string().uuid() }).strict(),
   z.object({ type: z.literal("audio"), ...VoiceAudioSchema.shape }).strict(),
@@ -63,7 +65,7 @@ export const NativeHoldDiagnosticSchema = z.enum([
   "editor-recheck-failed", "editor-changed-during-setup",
 ]);
 export const VoiceGestureSchema = z.union([
-  z.enum(["held", "latched", "released", "partial", "unknown"]),
+  z.enum(["held", "latched", "sealed", "released", "partial", "unknown"]),
   NativeHoldDiagnosticSchema,
 ]);
 export type VoiceGesture = z.infer<typeof VoiceGestureSchema>;

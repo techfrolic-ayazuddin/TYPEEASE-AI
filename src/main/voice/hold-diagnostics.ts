@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { PttPhase } from "../../shared/voice-ptt";
 
 const steps = [
+  "segment-sealed", "segment-cleanup", "event-rejected", "capture-limit", "stop-requested", "recorder-finalized", "processing-complete", "state-transition", "tracks-ended",
   "hold-claimed", "hold-retained", "hold-rearmed", "hold-cleanup", "stream-ready", "recorder-started",
   "native-operation", "overlay-focus", "diagnostic-ready", "diagnostic-pulse", "app-ready", "runtime-ready",
   "helper-readiness", "voice-enabled", "shortcut-registration", "shortcut-callback", "activation-guard",
@@ -19,12 +20,13 @@ export type VoiceDiagnosticStep = (typeof steps)[number];
 export type VoiceDiagnosticTrace = (
   step: VoiceDiagnosticStep,
   code?: string,
-  context?: { callback?: number; attempt?: number; phase?: PttPhase; elapsedMs?: number; session?: string; nativeMs?: number },
+  context?: { stopToFinalMs?:number; sequence?:number; durationMs?:number; byteLength?:number; finalizedUs?:number; bufferedBytes?:number; continuity?:"contiguous"; callback?: number; attempt?: number; phase?: PttPhase; elapsedMs?: number; session?: string; nativeMs?: number },
 ) => void;
 
 // Keep the disk format independent of electron-log formatting and rotation. The vocabulary is closed
 // even when diagnostics receive a code from an IPC result.
 const codes = new Set([
+  "capacity", "discarded", "hands-free", "push-to-talk", "duplicate-stop", "unexpected-audio", "duration", "size", "capture-timeout", "finalization-timeout",
   "hold-retained", "acknowledged", "unconfirmed",
   "primary-released", "modifier-released", "primary-state-unconfirmed", "modifier-state-unconfirmed",
   "injected-input", "extra-key-down", "hands-free-discard", "foreground-changed", "overlay-focused", "shortcut-check", "editor-validation", "adapter-setup",
@@ -75,6 +77,7 @@ export function createVoiceDiagnostics(
   let writable = true;
   const trace: VoiceDiagnosticTrace = (step, code, context) => {
     if (!writable || !steps.includes(step)) return;
+    if (seq >= 20000) { writable = false; return; }
     const row = JSON.stringify({
       seq: ++seq, sinceReadyMs: Math.round(performance.now() - started), step,
       code: code === undefined || codes.has(code) ? code : "unknown",
@@ -82,6 +85,13 @@ export function createVoiceDiagnostics(
       attempt: nonnegativeInteger(context?.attempt),
       session: context?.session && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(context.session)
         ? context.session : undefined,
+      stopToFinalMs: nonnegativeInteger(context?.stopToFinalMs),
+      segment: nonnegativeInteger(context?.sequence),
+      durationMs: context?.durationMs !== undefined && context.durationMs > 0 && context.durationMs <= 60000 && Number.isInteger(context.durationMs * 16) ? context.durationMs : undefined,
+      bytes: nonnegativeInteger(context?.byteLength),
+      finalizedUs: nonnegativeInteger(context?.finalizedUs),
+      bufferedBytes: nonnegativeInteger(context?.bufferedBytes),
+      continuity: context?.continuity === "contiguous" ? "contiguous" : undefined,
       nativeMs: nonnegativeInteger(context?.nativeMs),
       phase: context?.phase && phases.has(context.phase) ? context.phase : undefined,
       elapsedMs: nonnegativeInteger(context?.elapsedMs),

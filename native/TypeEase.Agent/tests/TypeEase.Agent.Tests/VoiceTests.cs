@@ -8,6 +8,25 @@ namespace TypeEase.Agent.Tests;
 public class VoiceTests
 {
     [Theory]
+    [InlineData(110000, 130000)]
+    [InlineData(119999, 150000)]
+    [InlineData(120000, 180000)]
+    public void HandsFreeStopSurvivesCaptureDeadline(int stop, int now)
+    {
+        var input = new VoiceKeyState([0x11, 0x78], true);
+        Assert.Null(input.Check(_ => false));
+        Assert.False(VoiceHold.Expired(now, input.Released, stop));
+        Assert.True(VoiceHold.Expired(stop + 140000, input.Released, stop));
+    }
+
+    [Fact]
+    public void PreparationDoesNotConsumeRecordingTime()
+    {
+        Assert.False(VoiceHold.Expired(132000, false, null));
+        Assert.True(VoiceHold.Expired(150000, false, null));
+    }
+
+    [Theory]
     [InlineData(0, "released")]
     [InlineData(1, "partial")]
     [InlineData(2, "partial")]

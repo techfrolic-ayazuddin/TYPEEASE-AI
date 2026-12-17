@@ -45,6 +45,7 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
         public string? RuntimeId;
         public readonly Stopwatch Clock = Stopwatch.StartNew();
         public bool Released;
+        public long? StoppedAt;
         public nint NativeFocus;
         private string? _invalidation;
         public string? Invalidation => Volatile.Read(ref _invalidation);
@@ -75,14 +76,28 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
     public string Gesture(JsonElement? parameters)
     {
         var scoped = parameters is { ValueKind: JsonValueKind.Object } value && value.TryGetProperty("session", out _);
-        var p = scoped ? Read(parameters, "shortcut", "session") : Read(parameters, "shortcut");
+        var finish = scoped && parameters!.Value.TryGetProperty("finish", out var intent) && intent.ValueKind == JsonValueKind.True;
+        var p = finish ? Read(parameters, "shortcut", "session", "finish") :
+            scoped ? Read(parameters, "shortcut", "session") : Read(parameters, "shortcut");
         var keys = ShortcutKeys(p.GetProperty("shortcut").GetString() ?? "");
         if (!scoped) return SampleGesture(keys, Down, OnInputDesktop);
         var id = Id(p);
         lock (_gate)
         {
             if (_session is not { } s || s.Id != id || !s.Keys.SequenceEqual(keys)) return "unknown";
-            if (s.Released) return "released";
+            if (finish)
+            {
+                // Ending capture does not manufacture a physical release or authorize insertion.
+                var now = s.Clock.ElapsedMilliseconds;
+                if (Expired(now, s.Released, s.StoppedAt)) return "lifetime-expired";
+                if (!OnInputDesktop() || ExtraModifier(keys)) return "unknown";
+                if ((s.Invalidation ?? s.Input.Veto ?? ForegroundVeto(s)) is { } invalid) return invalid;
+                if (!s.Released && s.Input.Check(Down) is { } reason && reason is not ("primary-released" or "modifier-released"))
+                    return reason;
+                s.StoppedAt ??= now;
+                return "sealed";
+            }
+            if (s.Released || s.StoppedAt.HasValue) return "released";
             if (HoldVeto(s) is { } veto) return veto;
             if (s.HandsFree) return OnInputDesktop() ? "latched" : "unknown";
             return SampleGesture(keys, Down, OnInputDesktop);
@@ -257,13 +272,19 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
     };
     private bool Foreground(Session s) => (nint)PInvoke.GetForegroundWindow() == s.App.Hwnd &&
         AppIdentity.GetWindowProcessId((HWND)s.App.Hwnd) == s.App.ProcessId && Allowed(s.App, rules(), parentPid);
+    private const long RecordingMs = 120_000;
+    internal static bool Expired(long age, bool released, long? stoppedAt) =>
+        // 120 s audio plus bounded setup and IPC slack. Processing gets its own
+        // two 60 s operations plus drain and delivery margin. Neither grants paste.
+        stoppedAt is long stop ? age - stop >= 135_000 : released || age >= RecordingMs + 25_000;
+
     private void Tick(Session s)
     {
         lock (_gate)
         {
             if (_session != s) return;
             var veto = s.Invalidation ?? s.Input.Veto ?? ForegroundVeto(s);
-            if (s.Clock.ElapsedMilliseconds > (s.Released ? 240_000 : 120_000)) veto ??= "lifetime-expired";
+            if (Expired(s.Clock.ElapsedMilliseconds, s.Released, s.StoppedAt)) veto ??= "lifetime-expired";
             if (s.HandsFree && (!OnInputDesktop() || ExtraModifier(s.Keys))) veto ??= "target-unavailable";
             var release = s.Released ? null : s.Input.Check(Down);
             if (release is not (null or "primary-released" or "modifier-released")) veto ??= release;
@@ -276,6 +297,7 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
             if (release is not null)
             {
                 s.Released = true;
+                s.StoppedAt ??= s.Clock.ElapsedMilliseconds;
                 s.KeyWatch?.Dispose();
                 s.Timer?.Change(100, 100); // From here, foreground/session lifetime only; no keyboard polling.
                 NotifyPhase(s, "released", release);

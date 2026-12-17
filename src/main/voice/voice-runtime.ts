@@ -118,6 +118,7 @@ export function installVoiceRuntime(
   window.webContents.on("did-start-navigation", () => voice.cancel());
   app.once("before-quit", () => {
     stopped = true;
+    cancel();
     voice.cancel();
     for (const key of registered.keys()) globalShortcut.unregister(key);
     registered.clear();

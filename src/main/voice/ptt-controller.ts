@@ -1,5 +1,6 @@
 import { feedback } from "../../shared/editor-capability";
 /** Main-owned background voice lifecycle; no renderer can arm itself or supply insertion text. */
+import { liveCapture } from "../../shared/capture-policy";
 import { PhysicalHold } from "./physical-hold";
 import type { Settings } from "../../shared/settings/settings";
 import { NativeHoldDiagnosticSchema, overlayState } from "../../shared/voice-ptt";
@@ -16,7 +17,7 @@ const knownTargetReasons = new Set([
   "word-protected-read-only-or-inactive", "word-range-protection-unverified", "word-document-or-pane-changed",
 ]);
 export interface PttNative {
-  voiceGesture(shortcut: string, session?: string): Promise<VoiceGesture>;
+  voiceGesture(shortcut: string, session?: string, finish?: boolean): Promise<VoiceGesture>;
   beginVoice(id: string, shortcut: string, autoInsert: boolean, diagnostics?: boolean, handsFree?: boolean): Promise<NativeVoiceBegin>;
   cancelVoice(id: string): Promise<void>;
   insertVoice(id: string, text: string): Promise<{ inserted: boolean; reason: string }>;
@@ -77,11 +78,13 @@ export class PttController {
   private publish(patch: Partial<PttState>) {
     this.state = { ...this.state, ...patch };
     this.view.send(overlayState(this.state));
+    if (patch.phase) this.trace("state-transition");
   }
   private trace(step: VoiceDiagnosticStep, code?: string, nativeMs?: number): void {
     this.diagnostic?.(step, code, {
       session: step === "controller-arming" || step === "controller-rejected" ? undefined : this.state.session,
       nativeMs,
+      stopToFinalMs: step === "recorder-finalized" ? Math.round(performance.now() - this.stopAt) : undefined,
       callback: this.callback, attempt: this.attempt, phase: this.state.phase,
       elapsedMs: Math.round(performance.now() - this.activatedAt),
     });
@@ -153,6 +156,9 @@ export class PttController {
     this.cancel(false);
     this.handsFree = handsFree;
     const generation = this.generation;
+    this.limit = false;
+    this.sealing = undefined;
+    this.received = false;
     this.readiness = "pending";
     this.active = true;
     this.attempt++;
@@ -181,11 +187,11 @@ export class PttController {
       feedbackSound: pref.feedbackSound,
     };
     // Native validation and a deliberate hold precede all media access.
-    this.trace("session-created");
+    this.trace("session-created", handsFree ? "hands-free" : "push-to-talk");
     this.trace("hold-claimed");
     this.trace("shortcut");
     let operation = "policy";
-    this.timer = setTimeout(() => this.rejectStart("session-timeout", "Voice session timed out. Hold your shortcut to try again."), 245_000);
+    this.watch(liveCapture.setupMs, "session-timeout");
     try {
       await this.beforeBegin();
       if (generation !== this.generation || !this.active) return;
@@ -254,7 +260,10 @@ export class PttController {
     }
   }
   nativeEvent(event: NativeVoiceEvent): void {
-    if (event.session !== this.state.session || !this.active) return;
+    if (event.session !== this.state.session || !this.active) {
+      this.trace("event-rejected", "stale-registration");
+      return;
+    }
     const parsed = NativeHoldDiagnosticSchema.safeParse(event.reason);
     const reason = event.diagnostic ?? (parsed.success ? parsed.data : undefined);
     if (event.phase === "cancelled") {
@@ -280,22 +289,42 @@ export class PttController {
       this.cancel(false, "", "released-before-listening");
     }
   }
-  private checkingStop: string | null = null;
+  private sealing?: Promise<boolean>;
+  private received = false;
+  private limit: false | "duration" | "size" = false;
+  private stopAt = 0;
+
+  private watch(ms: number, reason: "session-timeout" | "finalization-timeout" | "capture-timeout") {
+    if (this.timer) clearTimeout(this.timer);
+    const generation = this.generation;
+    this.timer = setTimeout(() => {
+      if (generation === this.generation && this.active)
+        this.rejectStart(reason, reason === "finalization-timeout" ? "Recording did not finish. Try again." : "Voice session timed out. Try again.");
+    }, ms);
+  }
   async stop(session: string): Promise<void> {
     if (!this.active || !this.handsFree || session !== this.state.session) return;
     if (this.state.phase === "preparing") return this.cancel(false, "", "stop-before-listening");
-    if (this.state.phase !== "listening" || this.checkingStop === session) return;
-    this.checkingStop = session;
-    try {
-      if (await this.verifyHeld(session) && this.active && this.state.session === session && this.state.phase === "listening")
-        this.stopRecording();
-    } finally {
-      if (this.checkingStop === session) this.checkingStop = null;
-    }
+    if (this.state.phase !== "listening") return this.trace("event-rejected", "duplicate-stop");
+    this.stopRecording();
+    await this.sealing;
   }
   private stopRecording(): void {
-    this.publish({ phase: "stopping", message: "Finishing recording…" });
-    this.trace("processing");
+    // Signal the recorder immediately. Only dispatch waits for the native acknowledgement.
+    const session = this.state.session;
+    this.stopAt = performance.now();
+    this.watch(liveCapture.handoffMs, "finalization-timeout");
+    if (this.handsFree || this.limit) {
+      this.sealing = this.native.voiceGesture(this.preferences!.shortcut, session, true)
+        .catch(() => "unknown").then(result => {
+          if (!this.active || session !== this.state.session) return false;
+          if (result === "sealed") return true;
+          this.rejectStart("native-session-invalidated", "Recording stopped. Could not verify the original session.");
+          return false;
+        });
+    }
+    this.publish({ phase: "stopping", message: this.limit === "size" ? "Size limit. Stopping…" : this.limit ? "Recording limit reached. Stopping…" : "Stopping…" });
+    this.trace("stop-requested");
   }
   private async verifyHeld(session: string): Promise<boolean> {
     const result = await this.native.voiceGesture(this.preferences!.shortcut, session).catch(() => "unknown");
@@ -312,8 +341,22 @@ export class PttController {
     return false;
   }
   async report(event: PttEvent): Promise<boolean | void> {
+    if (event.type === "tracks-ended") {
+      if (event.session === this.state.session) this.trace("tracks-ended");
+      else this.trace("event-rejected", "stale-registration");
+      return;
+    }
     if (!this.active || event.session !== this.state.session) {
+      this.trace("event-rejected", "stale-registration");
       if (event.type === "audio") event.audio.fill(0);
+      return;
+    }
+    if (event.type === "limit") {
+      if (this.state.phase !== "listening" && this.state.phase !== "stopping") return;
+      this.limit = event.reason;
+      this.insertable = false;
+      this.trace("capture-limit", event.reason);
+      if (this.state.phase === "listening") this.stopRecording();
       return;
     }
     if (event.type === "stream-ready") {
@@ -331,6 +374,7 @@ export class PttController {
         if (!(await this.verifyHeld(event.session)) || !this.active || this.state.session !== event.session) return false;
         if (this.prepareTimer) clearTimeout(this.prepareTimer);
         this.prepareTimer = null;
+        this.watch(liveCapture.durationMs + liveCapture.handoffMs, "capture-timeout");
         this.trace("microphone-ready");
         this.publish({ phase: "listening", message: this.handsFree ? "Hands-free" : "Release shortcut to finish" });
         this.trace("listening");
@@ -339,6 +383,7 @@ export class PttController {
       return false;
     }
     if (event.type === "error") {
+      if (!["preparing", "listening", "stopping"].includes(this.state.phase)) return;
       const messages = {
         permission: feedback("permission").message,
         device: "Microphone unavailable. Reconnect your microphone or choose another in Voice typing.",
@@ -348,13 +393,22 @@ export class PttController {
       this.rejectStart("microphone-" + event.reason, messages[event.reason]);
       return;
     }
-    if (this.state.phase !== "stopping") {
+    if (this.state.phase !== "stopping" || this.received) {
+      this.trace("event-rejected", "unexpected-audio");
       event.audio.fill(0);
       return;
     }
     const generation = this.generation,
       pref = this.preferences!;
-    this.publish({ phase: "transcribing", message: "Transcribing…" });
+    this.received = true;
+    this.trace("recorder-finalized");
+    if (this.sealing && (!(await this.sealing) || generation !== this.generation || !this.active)) {
+      event.audio.fill(0);
+      return;
+    }
+    this.watch(liveCapture.processingMs, "session-timeout");
+    this.publish({ phase: "transcribing", message: this.limit ? "Limit reached. Transcribing…" : "Transcribing…" });
+    this.trace("processing");
     this.trace("audio-received");
     if (!pref.showOverlay) this.view.hide();
     const original = await this.voice.transcribe(event);
@@ -373,7 +427,7 @@ export class PttController {
         this.review("Add custom instructions in Voice typing. Original ready to copy.");
         return;
       }
-      this.publish({ phase: "improving", message: "Applying output…" });
+      this.publish({ phase: "improving", message: "Formatting…" });
       const result = await this.voice.improve({
         session: event.session,
         mode: pref.mode,
@@ -389,6 +443,7 @@ export class PttController {
       text = result.text;
       this.publish({ text, processed: pref.output === "preserve" ? "Improved text" : "Converted text" });
     }
+    this.trace("processing-complete");
     if (pref.autoInsert && this.insertable) {
       this.publish({ phase: "inserting", message: feedback("inserting").message });
       try {
@@ -421,17 +476,18 @@ export class PttController {
     if (this.prepareTimer) clearTimeout(this.prepareTimer);
     this.prepareTimer = null;
     if (this.state.session) {
-      const cleanup = this.native.cancelVoice(this.state.session);
+      const session = this.state.session;
+      const cleanup = this.native.cancelVoice(session);
       void cleanup.then(
-        () => this.diagnostic?.("hold-cleanup", "acknowledged"),
-        () => this.diagnostic?.("hold-cleanup", "unconfirmed"),
+        () => this.diagnostic?.("hold-cleanup", "acknowledged", { session }),
+        () => this.diagnostic?.("hold-cleanup", "unconfirmed", { session }),
       );
     }
   }
   private review(message: string) {
     this.finish();
     this.voice.cancel();
-    this.publish({ phase: "review", message });
+    this.publish({ phase: "review", message: this.limit === "size" ? "Audio size limit reached. " + message : this.limit ? "Recording limit reached. " + message : message });
     this.view.show(this.rect);
     this.trace("copy-available");
   }

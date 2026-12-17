@@ -9,6 +9,7 @@ import type { VoiceAudio, VoiceImprove, VoiceResult } from "../../shared/voice";
 
 export class VoiceSession {
   private id = "";
+  private submitted = false;
   private abort = new AbortController();
   private original = "";
   private result = "";
@@ -27,6 +28,7 @@ export class VoiceSession {
     if (this.otherActive()) throw new Error("Finish the active recording first.");
     this.cancel();
     if (!this.settings().voice.enabled) throw new Error("Enable voice typing first.");
+    this.submitted = false;
     this.id = randomUUID();
     this.started = Date.now();
     return { session: this.id };
@@ -55,9 +57,10 @@ export class VoiceSession {
       return await this.run(
         p.session,
         async (signal) => {
-          if (this.original)
-            throw new Error("This clip has already been transcribed. Record again to start a new clip.");
+          if (this.submitted)
+            throw new Error("This clip has already been submitted. Record again to start a new clip.");
           // A delivered clip no longer grants permission to open the microphone.
+          this.submitted = true;
           this.started = 0;
           return this.transcriber.transcribe(p.audio, this.settings().voice, signal);
         },
@@ -156,8 +159,14 @@ export class VoiceSession {
     if (!original) this.result = "";
     const controller = this.abort;
     const timer = setTimeout(() => controller.abort(), 60_000);
+    let abort!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      abort = () => reject(new Error("Voice request cancelled or timed out."));
+      controller.signal.addEventListener("abort", abort, { once: true });
+    });
     try {
-      const text = await work(controller.signal);
+      controller.signal.throwIfAborted();
+      const text = await Promise.race([work(controller.signal), cancelled]);
       if (id !== this.id || controller.signal.aborted)
         return { ok: false, error: "Voice request cancelled or timed out." };
       if (original) this.original = text;
@@ -173,6 +182,7 @@ export class VoiceSession {
             : "Voice output failed. Copy the original or retry language/writing settings.",
       };
     } finally {
+      controller.signal.removeEventListener("abort", abort);
       clearTimeout(timer);
       if (id === this.id && controller === this.abort) this.busy = false;
     }

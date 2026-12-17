@@ -23,7 +23,7 @@ class FakeRecorder {
     this.onstop?.();
   }
 }
-function fixture(sound = true) {
+function fixture(sound = true, limit?: (reason: "duration" | "size") => void) {
   const stop = vi.fn(),
     close = vi.fn(async () => {});
   const track = { stop, readyState: "live", enabled: true, muted: false, onmute: null as (() => void) | null, onended: null as (() => void) | null };
@@ -48,8 +48,9 @@ function fixture(sound = true) {
   );
   const tick = vi.fn(),
     error = vi.fn(),
-    recorder = new VoiceRecorder(tick, error);
-  return { recorder, tick, error, stop, close, getUserMedia, stream, track };
+    ended = vi.fn(),
+    recorder = new VoiceRecorder(tick, error, limit, ended);
+  return { ended, recorder, tick, error, stop, close, getUserMedia, stream, track };
 }
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -207,6 +208,35 @@ describe("bounded microphone recorder lifecycle", () => {
       read.mockRestore();
     }
   });
+  it.each(["duration", "size"])("keeps a finalized clip at the ordinary %s boundary", async cause => {
+    const limit = vi.fn();
+    const f = fixture(true, limit);
+    await f.recorder.start("");
+    await vi.advanceTimersByTimeAsync(cause === "duration" ? 120000 : 500);
+    if (cause === "size") recorders.at(-1)!.ondataavailable!({
+      data: new Blob([new Uint8Array(MAX_VOICE_BYTES - 65536)]),
+    });
+    expect(f.stop).toHaveBeenCalledOnce();
+    expect(limit).toHaveBeenCalledWith(cause);
+    expect(f.error).not.toHaveBeenCalled();
+    const clip = await f.recorder.stop();
+    expect(clip.audio.length).toBeGreaterThanOrEqual(128);
+    expect(clip.audio.length).toBeLessThanOrEqual(MAX_VOICE_BYTES);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("acknowledges track shutdown once even if final encoder output never arrives", async () => {
+    const f = fixture();
+    f.stop.mockImplementation(() => { f.track.readyState = "ended"; });
+    await f.recorder.start("");
+    recorders[recorders.length - 1].stop = () => undefined;
+    const clip = f.recorder.stop();
+    expect(f.ended).toHaveBeenCalledOnce();
+    f.recorder.cancel();
+    f.recorder.cancel();
+    await expect(clip).rejects.toThrow();
+    expect(f.ended).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it.each(["disconnect", "recorder error", "size", "duration"])(
     "cleans up on %s and reports a visible error",
     async (cause) => {
@@ -240,6 +270,17 @@ describe("bounded microphone recorder lifecycle", () => {
     expect(f.stop).toHaveBeenCalledTimes(1);
     expect(f.close).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it("excludes delayed encoder drain from recording time",async()=>{
+    const f=fixture();
+    await f.recorder.start("");
+    await vi.advanceTimersByTimeAsync(700);
+    const current=recorders[recorders.length-1];
+    current.stop=()=>{setTimeout(()=>FakeRecorder.prototype.stop.call(current),1200)};
+    const clip=f.recorder.stop();
+    expect(f.stop).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1200);
+    expect((await clip).duration).toBe(700);
   });
   it("handles denied permission without allocating resources", async () => {
     const f = fixture();

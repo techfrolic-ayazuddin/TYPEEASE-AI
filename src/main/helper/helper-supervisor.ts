@@ -267,9 +267,9 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
     return result.copied;
   }
 
-  async voiceGesture(shortcut: string, session?: string) {
+  async voiceGesture(shortcut: string, session?: string, finish = false) {
     if (this.stopping || !this.rpc || this.current.state !== "connected") return "unknown" as const;
-    return this.rpc.request("voice.gesture", { shortcut, ...(session && { session }) }, VoiceGestureSchema, 800);
+    return this.rpc.request("voice.gesture", { shortcut, ...(session && { session }), ...(finish && { finish }) }, VoiceGestureSchema, 800);
   }
   async beginVoice(session: string, shortcut: string, autoInsert: boolean, diagnostics?: boolean, handsFree?: boolean) {
     if (this.stopping || !this.rpc || this.current.state !== "connected") throw new Error("Native helper unavailable");

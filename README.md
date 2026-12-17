@@ -4,6 +4,10 @@
 
 **Write Anywhere. Improve Everywhere.**
 
+Voice Typing in v1.1.0 works best for short passages. Stop well before two minutes. Reaching the recording limit can discard the audio. Longer dictation is still in planning for v1.1.1.
+
+The [local development changes](docs/stages/STAGE-15B.md) keep the two-minute limit and finish a usable clip for review when the limit is reached. The published installer is unchanged.
+
 TypeEase AI is a Windows desktop writing assistant. Select text in an editor to open the writing popup, or hold your Push-to-Talk shortcut to dictate. Review the result before copying it or applying it to a verified target.
 
 ## Download for Windows
@@ -83,3 +87,8 @@ See the [Codex Evidence Pack](docs/codex-evidence/README.md) for development, te
 ## License
 
 [MIT](LICENSE)
+
+
+## Stage 15C offline capture
+
+Live dictation remains limited to two minutes and 8 MiB per recording. The development check `node tests/audio/check.cjs` uses generated audio in Electron to verify WAV boundaries through 15 minutes. It requires no microphone or provider account.

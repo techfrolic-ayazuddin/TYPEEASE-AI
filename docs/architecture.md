@@ -1,5 +1,9 @@
 # Architecture
 
+The Stage 15A audit found two independent Voice Typing clocks in v1.1.0. Native validation starts before microphone preparation. The renderer starts its recording limit later. Hands-free processing can still hit the native 120-second deadline after Stop.
+
+[Stage 15B](stages/STAGE-15B.md) separates those clocks on development/v1.1.1. Main owns the session UUID and generation. The renderer closes tracks at Stop or the two-minute limit before dispatch. A scoped voice.gesture finish request ends native capture authority for Hands-free or limit stops. Push-to-Talk release sets the same stop timestamp. The helper keeps foreground and safety vetoes active for up to 135 seconds from Stop. Automatic paste still requires physical release and fresh target validation within 240 seconds of creation. Main accepts one clip and aborts processing on cancellation. Limit endings and Hands-free go to review.
+
 The [Codex Evidence Pack](codex-evidence/README.md) connects these design decisions to the development record, tests and Windows release verification.
 
 The [release verification record](codex-evidence/RELEASE-VERIFICATION.md) relates the published runtime source and the Windows x64 prerelease to the original installer build.
@@ -573,3 +577,8 @@ StartupRegistration reads actual Windows login-item state; only explicit prefere
 UpdateService separates state, validation and transport. A packaged policy must specify an approved GitHub owner/repository and publisher; the running executable must already have a trusted publisher signature. Local policy is disabled. Checks/downloads/restart are explicit. Metadata must identify exactly one newer-version TypeEase-AI-Setup executable with positive size and SHA-512. Downloaded bytes and Authenticode publisher/version are verified after download and again before restart. Windows four-part ProductVersion with a zero revision is accepted as the equivalent three-part release version. Busy recording/writing delays restart; failed checks never install. The unsigned build makes no update requests.
 
 The installer is per-user, refuses running app/helper processes, optionally creates a desktop shortcut, and preserves user data. Uninstall removes this app's startup entry and shortcut. These behaviors are implemented and compiler-checked; clean-VM install/upgrade/uninstall and real Windows startup registration still require acceptance. See stages/STAGE-11.md for measured results and exact artifact identity.
+
+
+## Stage 15C offline capture
+
+Live WebM limits come from `src/shared/capture-policy.ts` with an independently enforced native watchdog. Only the offline fixture imports PcmCapture. It feeds mono 16 kHz frames into bounded 60-second WAV files and validates each batch against a separate Stop cursor. No new preload or provider channel exists.

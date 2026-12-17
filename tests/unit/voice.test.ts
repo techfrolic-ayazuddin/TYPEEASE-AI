@@ -281,10 +281,13 @@ describe("main-owned voice session", () => {
     f.transcribe.mockImplementationOnce(() => old.promise).mockImplementationOnce(() => current.promise);
     const first = f.session.transcribe(f.clip());
     f.session.suspend();
-    const second = f.session.transcribe(f.clip());
+    expect((await f.session.transcribe(f.clip())).ok).toBe(false);
+    expect(f.transcribe).toHaveBeenCalledOnce();
+    const { session } = f.session.arm();
+    const second = f.session.transcribe({ ...f.clip(), session });
     old.resolve("Stale");
     await first;
-    expect((await f.session.transcribe(f.clip())).ok).toBe(false);
+    expect((await f.session.transcribe({ ...f.clip(), session })).ok).toBe(false);
     current.resolve("Current");
     expect(await second).toEqual({ ok: true, text: "Current" });
   });
@@ -297,8 +300,10 @@ describe("main-owned voice session", () => {
     expect(f.session.permissionArmed()).toBe(false);
     const result = f.session.transcribe(f.clip());
     await vi.advanceTimersByTimeAsync(60001);
-    wait.resolve("Late text");
     expect((await result).ok).toBe(false);
+    wait.resolve("Late text");
+    expect((await f.session.transcribe(f.clip())).ok).toBe(false);
+    expect(f.transcribe).toHaveBeenCalledOnce();
   });
   it("disabling voice blocks arm and clears accessible review on cancel", async () => {
     const f = fixture();

@@ -60,7 +60,7 @@ function VoiceWorkspace() {
   const settings = useSettingsStore((s) => s.settings.voice);
   const update = useSettingsStore((s) => s.update);
   const settingsError = useSettingsStore((s) => s.error);
-  const [phase, setPhase] = useState<"idle" | "arming" | "recording" | "transcribing" | "improving">("idle");
+  const [phase, setPhase] = useState<"idle" | "arming" | "recording" | "stopping" | "transcribing" | "improving">("idle");
   const [elapsed, setElapsed] = useState(0),
     [level, setLevel] = useState(0);
   const [error, setError] = useState(""),
@@ -72,6 +72,8 @@ function VoiceWorkspace() {
   const [shortcut, setShortcut] = useState("");
   const id = useRef(""),
     epoch = useRef(0);
+  const finishAtLimit = useRef<() => void>(() => undefined);
+  const stopping = useRef(-1);
   const recorder = useRef<VoiceRecorder | null>(null);
   if (!recorder.current)
     recorder.current = new VoiceRecorder(
@@ -85,6 +87,7 @@ function VoiceWorkspace() {
         setPhase("idle");
         void window.electronAPI.voice.cancel();
       },
+      () => finishAtLimit.current(),
     );
   const busy = phase !== "idle",
     recording = phase === "recording";
@@ -160,6 +163,11 @@ function VoiceWorkspace() {
       const armed = await window.electronAPI.voice.arm();
       if (generation !== epoch.current) return;
       id.current = armed.session;
+      finishAtLimit.current = () => {
+        if (generation !== epoch.current) return;
+        setNotice("Recording limit reached. Processing the captured clip.");
+        void stop();
+      };
       await recorder.current!.start(settings.deviceId);
       if (generation !== epoch.current) {
         recorder.current?.cancel();
@@ -181,13 +189,16 @@ function VoiceWorkspace() {
   };
   const stop = async () => {
     const generation = epoch.current;
-    setPhase("transcribing");
+    if (stopping.current === generation) return;
+    stopping.current = generation;
+    setPhase("stopping");
     setLevel(0);
     let audio: Uint8Array | null = null;
     try {
       const clip = await recorder.current!.stop();
       audio = clip.audio;
       if (generation !== epoch.current) return;
+      setPhase("transcribing");
       const answer = await window.electronAPI.voice.transcribe({
         session: id.current,
         duration: clip.duration,
@@ -210,7 +221,9 @@ function VoiceWorkspace() {
       else setPhase("idle");
     } catch {
       if (generation === epoch.current) {
-        setError("Voice request failed. Check your connection before recording again.");
+        setError(audio ? "Voice request failed. Check your connection before recording again."
+          : "Could not finish recording. Check your microphone and try again.");
+        if (!audio) void window.electronAPI.voice.cancel();
         setPhase("idle");
       }
     } finally {
@@ -338,7 +351,7 @@ function VoiceWorkspace() {
               ? "● Microphone recording"
               : phase === "arming"
                 ? "Requesting microphone…"
-                : phase === "transcribing"
+                : phase === "stopping" ? "Stopping…" : phase === "transcribing"
                   ? "Transcribing…"
                   : phase === "improving"
                     ? "Improving transcript…"

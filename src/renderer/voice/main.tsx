@@ -7,6 +7,7 @@ import "@fontsource-variable/noto-sans-devanagari";
 import "../main/index.css";
 import "./voice.css";
 import type { PttAPI, PttEvent, PttState } from "../../shared/voice-ptt";
+import { liveCapture } from "../../shared/capture-policy";
 import { voicePresentation } from "../../shared/voice-presentation";
 import { TranscriptReview } from "./TranscriptReview";
 import { Button, IconButton } from "../../shared/ui/Button";
@@ -71,6 +72,17 @@ export function VoiceIndicator() {
           reportError(latest.session, "recording");
         }
       },
+      (reason) => {
+        if (latest?.phase === "listening") {
+          const session = latest.session;
+          void window.typeEaseVoice.report({ type: "limit", session, reason }).catch(() => {
+            if (latest?.session === session) recorder.cancel();
+          });
+        } else if (latest?.phase !== "stopping") recorder.cancel();
+      },
+      () => {
+        if (started) void window.typeEaseVoice.report({ type: "tracks-ended", session: started }).catch(() => undefined);
+      },
     );
     const invalidate = () => {
       generation++;
@@ -81,6 +93,7 @@ export function VoiceIndicator() {
       setState(next);
       document.documentElement.classList.toggle("reduce-motion", next.reduceMotion);
       if (next.phase === "preparing" && started !== next.session) {
+        recorder.cancel();
         started = next.session;
         stopped = "";
         const current = ++generation;
@@ -124,8 +137,9 @@ export function VoiceIndicator() {
               audio.audio.fill(0);
             }
           })
-          .catch(() => {
-            if (current === generation) reportError(next.session, "empty");
+          .catch((error) => {
+            if (current === generation)
+              reportError(next.session, error instanceof Error && error.message.startsWith("No speech") ? "empty" : "recording");
           });
       } else if (!["preparing", "listening", "stopping"].includes(next.phase)) {
         invalidate();
@@ -148,6 +162,7 @@ export function VoiceIndicator() {
   const { phase, message } = state;
   const { expanded, processing } = voicePresentation(phase);
   const listening = phase === "listening";
+  const remaining = liveCapture.durationMs / 1000 - seconds;
   const controls = state.handsFree && (phase === "preparing" || listening);
   const StatusIcon = phase === "completed" ? Check : phase === "error" ? CircleAlert : processing ? LoaderCircle : Mic;
   return (
@@ -168,7 +183,7 @@ export function VoiceIndicator() {
         <StatusIcon size={16} className={processing ? "voice-spinner" : undefined} />
       </div>
       <div className="voice-status" role="status">
-        <span>{listening ? (controls ? "Listening · Hands-free" : "Listening") : message}</span>
+        <span>{listening && remaining <= 10 ? (remaining ? `Listening · ${remaining}s left` : "Stopping…") : listening ? (controls ? "Listening · Hands-free" : "Listening") : message}</span>
       </div>
       {listening && (
         <>
