@@ -3,8 +3,7 @@
  *
  * Frameless, transparent and always-on-top. Normally non-focusable and shown with showInactive().
  * Instruction editing explicitly enables focus only after the controller invalidates Apply for that capture.
- * Pre-warmed at start-up
- * (hidden) so it appears instantly. The card is drawn by the popup renderer; the window adds transparent
+ * Created on demand. The card is drawn by the popup renderer; the window adds transparent
  * insets for the shadow (POPUP_INSETS).
  */
 import { app, BrowserWindow, ipcMain, screen, type IpcMainEvent } from "electron";
@@ -42,7 +41,16 @@ export class PopupWindow implements PopupView {
 
   constructor(private readonly onAction: (action: PopupAction) => void) {}
 
-  /** Create the hidden window and load the renderer now, so opening later is instant. */
+  private idle?: NodeJS.Timeout;
+  private requested = false;
+  private readonly subscribed = (event: IpcMainEvent) => {
+    const window = this.window;
+    if (!window || event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame) return;
+    this.ready = true;
+    if (this.lastState) event.sender.send(POPUP_CHANNELS.state, this.lastState);
+    if (this.requested) this.present(window);
+  };
+
   create(): void {
     if (this.window) return;
     const window = new BrowserWindow({
@@ -69,7 +77,6 @@ export class PopupWindow implements PopupView {
         webSecurity: true,
         spellcheck: false,
         devTools: !app.isPackaged,
-        backgroundThrottling: false,
       },
     });
     window.setAlwaysOnTop(true, "pop-up-menu");
@@ -79,10 +86,8 @@ export class PopupWindow implements PopupView {
     contents.on("will-navigate", (event) => event.preventDefault());
     contents.on("will-attach-webview", (event) => event.preventDefault());
     contents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-    contents.on("did-finish-load", () => {
-      this.ready = true;
-      if (this.lastState) contents.send(POPUP_CHANNELS.state, this.lastState);
-    });
+    // React can subscribe after did-finish-load. Replay only to this window's main frame.
+    ipcMain.on("popup:subscribed", this.subscribed);
 
     const devServer = process.env.ELECTRON_RENDERER_URL;
     const load =
@@ -93,6 +98,10 @@ export class PopupWindow implements PopupView {
 
     ipcMain.on(POPUP_CHANNELS.action, this.handleAction);
     window.on("closed", () => {
+      clearTimeout(this.idle);
+      this.requested = this.ready = false;
+      this.lastState = null;
+      ipcMain.removeListener("popup:subscribed", this.subscribed);
       ipcMain.removeListener(POPUP_CHANNELS.action, this.handleAction);
       this.window = null;
     });
@@ -105,11 +114,19 @@ export class PopupWindow implements PopupView {
   }
 
   show(placement: Placement): void {
+    clearTimeout(this.idle);
+    this.create();
+    this.requested = true;
     const window = this.window;
     if (!window) return;
     const bounds = toDip(placement.window);
     window.setBounds(bounds);
+    if (this.ready) this.present(window);
+  }
+
+  private present(window: BrowserWindow): void {
     if (!window.isVisible()) {
+      const bounds = window.getBounds();
       window.showInactive(); // Never activates: the target app keeps focus and its selection.
       window.setBounds(bounds); // Windows may adjust a never-shown popup on first show (see Stage 2 notes).
     }
@@ -139,7 +156,10 @@ export class PopupWindow implements PopupView {
 
   hide(): void {
     this.setInstructionFocus(false);
+    this.requested = false;
     this.window?.hide();
+    clearTimeout(this.idle);
+    if (this.window) this.idle = setTimeout(() => this.destroy(), 60_000);
   }
 
   containsPhysical(point: Point): boolean {

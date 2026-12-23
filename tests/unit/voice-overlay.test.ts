@@ -1,3 +1,4 @@
+import { recordingClock } from "../../src/renderer/voice/waveform";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { VoiceOverlay, voiceBounds } from "../../src/main/voice/overlay-window";
 import type { PttController } from "../../src/main/voice/ptt-controller";
@@ -5,7 +6,7 @@ import type { PttState } from "../../src/shared/voice-ptt";
 
 const fixture = vi.hoisted(() => {
   const wc = {
-    id: 22,
+    id: 22, setZoomFactor: vi.fn(),
     getURL: vi.fn(),
     on: vi.fn(),
     send: vi.fn(),
@@ -16,6 +17,7 @@ const fixture = vi.hoisted(() => {
     },
   };
   const win = {
+    hookWindowMessage:vi.fn(),
     webContents: wc,
     on: vi.fn(),
     loadURL: vi.fn(async (_url: string) => undefined),
@@ -33,7 +35,7 @@ const fixture = vi.hoisted(() => {
   return {
     wc,
     win,
-    construct: vi.fn(),
+    on: vi.fn(), off: vi.fn(), construct: vi.fn(),
     convert: vi.fn((_: unknown, rect: Electron.Rectangle) => rect),
     display: vi.fn(() => ({ workArea: { x: -1600, y: 0, width: 1600, height: 860 } })),
   };
@@ -44,7 +46,7 @@ vi.mock("electron", () => ({
     fixture.construct(options);
     return fixture.win;
   },
-  screen: { screenToDipRect: fixture.convert, getDisplayMatching: fixture.display },
+  screen: { on: fixture.on, removeListener: fixture.off, screenToDipRect: fixture.convert, getDisplayMatching: fixture.display },
 }));
 vi.mock("../../src/main/ipc", () => ({ setupVoiceOverlayIpc: vi.fn() }));
 beforeEach(() => {
@@ -180,7 +182,7 @@ describe("nonactivating voice capture window", () => {
       controller.state.phase = phase;
       overlay.send({ ...controller.state, handsFree: true });
     }
-    expect(fixture.win.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ width: 456, height: 130 }));
+    expect(fixture.win.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ width: 300, height: 72 }));
     expect(fixture.win.setFocusable).not.toHaveBeenCalled();
     expect(fixture.win.focus).not.toHaveBeenCalled();
     const events = new Map(fixture.win.on.mock.calls.map(([name, callback]) => [name, callback] as const));
@@ -214,4 +216,22 @@ describe("nonactivating voice capture window", () => {
       expect(rect.y + rect.height).toBeLessThanOrEqual(area.y + area.height);
     }
   });
+});
+
+it("recomputes scaled bounds after monitor removal and unregisters display observers", () => {
+  const { overlay, controller } = create();
+  overlay.send({ ...controller.state, scale: 1.1 });
+  const target = { x: -650, y: -480, width: 600, height: 400 };
+  overlay.show(target);
+  expect(fixture.wc.setZoomFactor).toHaveBeenCalledWith(1.1);
+  fixture.display.mockReturnValueOnce({ workArea: { x: 0, y: -800, width: 900, height: 800 } });
+  const handler = fixture.on.mock.calls.find(([event]) => event === "display-removed")![1];
+  handler();
+  expect(fixture.win.setBounds).toHaveBeenLastCalledWith({ x: 285, y: -100, width: 330, height: 80 });
+  fixture.win.on.mock.calls.find(([event]) => event === "closed")![1]();
+  expect(fixture.off).toHaveBeenCalledWith("display-removed", handler);
+});
+
+it("formats the offline quarter-hour boundary without wrapping", () => {
+  expect([119, 120, 895, 900].map(recordingClock)).toEqual(["1:59", "2:00", "14:55", "15:00"]);
 });

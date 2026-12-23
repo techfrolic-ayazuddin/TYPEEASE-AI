@@ -105,7 +105,7 @@ describe("isolated voice overlay IPC", () => {
   });
   it("refuses stale or missing session identity on overlay actions", async () => {
     const f = overlay();
-    for (const channel of [CH.PTT_COPY, CH.PTT_COPY_ORIGINAL, CH.PTT_REVEAL, CH.PTT_STOP, CH.PTT_CANCEL]) {
+    for (const channel of [CH.PTT_COPY, CH.PTT_COPY_ORIGINAL, CH.PTT_REVEAL, CH.PTT_LOCK, CH.PTT_STOP, CH.PTT_CANCEL]) {
       for (const payload of [undefined, "", "ca771dfa-e1d6-4baa-8ca1-78c6928344d6"])
         await expect(f.invoke(channel, payload)).rejects.toThrow("rejected");
     }
@@ -119,7 +119,7 @@ describe("isolated voice overlay IPC", () => {
       { sender: f.wc, senderFrame: { ...f.frame } },
       { sender: f.wc, senderFrame: null },
     ]) {
-      for (const ch of [CH.PTT_STATE, CH.PTT_COPY, CH.PTT_REVEAL, CH.PTT_COPY_ORIGINAL, CH.PTT_REPORT, CH.PTT_STOP, CH.PTT_CANCEL])
+      for (const ch of [CH.PTT_RECOVER, CH.PTT_STATE, CH.PTT_COPY, CH.PTT_REVEAL, CH.PTT_COPY_ORIGINAL, CH.PTT_REPORT, CH.PTT_LOCK, CH.PTT_STOP, CH.PTT_CANCEL])
         await expect(f.invoke(ch, undefined, event)).rejects.toThrow("rejected");
     }
     f.frame.url = "https://untrusted.example";
@@ -128,7 +128,7 @@ describe("isolated voice overlay IPC", () => {
   });
   it("accepts only strictly shaped session events, never renderer insertion or Copy text", async () => {
     const f = overlay();
-    for (const ch of [CH.PTT_COPY, CH.PTT_STOP, CH.PTT_CANCEL, CH.PTT_STATE])
+    for (const ch of [CH.PTT_COPY, CH.PTT_LOCK, CH.PTT_STOP, CH.PTT_CANCEL, CH.PTT_STATE])
       await expect(f.invoke(ch, { text: "injected" })).rejects.toThrow();
     await expect(
       f.invoke(CH.PTT_REPORT, {

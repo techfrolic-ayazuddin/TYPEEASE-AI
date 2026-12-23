@@ -5,11 +5,29 @@ Read this file completely before changing anything. Keep it current when the arc
 
 ## 1. Current stage
 
+Stage 15J.2 corrected a bounded worklet timestamp fault. Keep unconfirmed audio out of delivery. One short synthetic hold still failed. See docs/future/STAGE-15J.2.md for the open release gates.
+
+Stage 15J.1 tested the local application and fixed stale Copy dismissal. Preserve the same-session regression and generated-audio checks. Two synthetic starts ended early. Physical voice and editor acceptance remain open. See docs/stages/STAGE-15J.1.md and the local QA dashboard in docs/future. Stop for owner review.
+
+Stage 15I defers the writing popup and selection button. Keep voice preloaded and preserve session and recovery guards. Profile only with isolated synthetic fixtures in tests/performance. Keep private traces out of Git. See docs/stages/STAGE-15I.md. Long-run and physical acceptance remain open. Stop for owner review.
+
+Stage 15H.1 adds clipboard-free delivery for verified classic Unicode Edit only. Keep RichEdit on guarded paste. A browser metadata match alone never proves insertion. Use disposable fixtures and the existing clipboard exclusions. See docs/stages/STAGE-15H.1.md. Stop for owner review.
+
+Stage 15H checks editor scope, capacity and final samples. Use isolated Windows controls and memory clipboard fixtures. See docs/stages/STAGE-15H.md. Stop for owner review.
+
+Stage 15G covers opt-in speech formatting, release and long dictation. Keep generated audio and mock providers in verification. See docs/stages/STAGE-15G.md.
+
+Stage 15F.2 covers Windows nonactivating pointer input and first-pass delivery. Use the matching helper, keep retries review-only and run npm.cmd run voice:check-overlay on Windows with no other test fixtures active. See docs/stages/STAGE-15F.2.md. Stop for owner review.
+
+Stage 15F.1 connects the offline WAV and recovery paths to opt-in extended dictation. Use a matching native helper. Keep the two-minute WebM default. Test extended capture with tests/extended-voice.test.ts, tests/extended-recorder.test.ts and isolated Electron fixtures. Do not use real devices, accounts, clipboard or editor data in automated checks. See docs/stages/STAGE-15F.1.md. Stop here for owner review.
+
+Stage 15D adds offline post-Stop segmented transcription. Run tests/unit/segmented-transcription.test.ts with generated audio and injected transports only. Those fixtures remain offline. Extended sessions use SegmentJob after Stop with no automatic retries. Only the controller can authorize first-pass delivery. See docs/stages/STAGE-15D.md. Stage 15E extends this offline job with five-minute review. Use tests/unit/dictation-recovery.test.ts and tests/audio/recovery-electron.ts with mocks only. Keep recovered results review-only and respect billing confirmation.
+
 Stage 15A audited v1.1.0 Voice Typing on local development/v1.1.1. Keep native target checks independent of any future capture limit changes.
 
 Stage 15B implements local two-minute recording finalization and separate processing deadlines. Pair the updated helper and main process. Never equate capture Stop with physical release or paste permission. See docs/stages/STAGE-15B.md. Physical shortcut acceptance remains pending.
 
-Stage 15C verifies offline continuous mono PCM capture only. Keep live WebM at 120 seconds and 8 MiB. Never forward fixture WAVs to short transcription IPC. See docs/stages/STAGE-15C.md. Stop for review before Stage 15D.
+Stage 15C verifies offline continuous mono PCM capture only. Keep live WebM at 120 seconds and 8 MiB. Never forward fixture WAVs to short transcription IPC. See docs/stages/STAGE-15C.md.
 
 Stage 13D.3B updates the public [Codex Evidence Pack](docs/codex-evidence/README.md) with the verified organizer rubric and submission rules. See the [competition compliance report](docs/FINAL-COMPETITION-COMPLIANCE.md) for the eight stages, verification scope and eligibility checks the entrant completes privately.
 

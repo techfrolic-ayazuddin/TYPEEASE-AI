@@ -79,6 +79,9 @@ public class ParamsReaderTests
         Assert.Throws<JsonRpcException>(() => ParamsReader.ReadClipboardCopy(Json("""{"text":42}""")));
         Assert.Throws<JsonRpcException>(() => ParamsReader.ReadClipboardCopy(Json("""{"text":"x","format":"html"}""")));
         Assert.Throws<JsonRpcException>(() => ParamsReader.ReadClipboardCopy(null));
+        var full = new string('a', 180_014);
+        Assert.Equal(full, ParamsReader.ReadClipboardCopy(Json($$"""{"text":"{{full}}","dictation":true}""")).Text);
+        Assert.Throws<JsonRpcException>(() => ParamsReader.ReadClipboardCopy(Json($$"""{"text":"{{full}}x","dictation":true}""")));
         var tooLong = new string('a', 100_001);
         Assert.Throws<JsonRpcException>(() => ParamsReader.ReadClipboardCopy(Json($$"""{"text":"{{tooLong}}"}""")));
     }

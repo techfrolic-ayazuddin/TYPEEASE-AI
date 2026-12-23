@@ -34,6 +34,7 @@ internal sealed class AgentHost : IDisposable
     private readonly Voice.VoiceHold _voice;
     private AutoDetectStatus _autoDetect = new(false, false, null);
     private Timer? _probeTimer;
+    private Process? _parent;
     private long _policyGeneration;
 
     public AgentHost(AgentOptions options, TextWriter stdout, TextWriter stderr)
@@ -305,7 +306,7 @@ internal sealed class AgentHost : IDisposable
 
         try
         {
-            var parent = Process.GetProcessById(parentPid);
+            var parent = _parent = Process.GetProcessById(parentPid);
             parent.EnableRaisingEvents = true;
             parent.Exited += (_, _) =>
             {
@@ -321,6 +322,7 @@ internal sealed class AgentHost : IDisposable
 
     public void Dispose()
     {
+        Interlocked.Exchange(ref _parent, null)?.Dispose();
         _probeTimer?.Dispose();
         _voice.Dispose();
         _mouse.Dispose();

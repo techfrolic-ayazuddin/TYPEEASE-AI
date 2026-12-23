@@ -651,7 +651,7 @@ describe("background voice lifecycle", () => {
     expect(f.ptt.state.phase).toBe(supported ? "completed" : "review");
     if (!supported)
       expect(f.ptt.state.message).toBe(
-        "TypeEase could not verify the caret. Copy the transcript and paste it into your editor.",
+        "Copy only. TypeEase couldn’t verify the original cursor. Your text is ready to copy.",
       );
     if (supported) {
       expect(f.ptt.state.message).toBe("Inserted");
@@ -807,7 +807,7 @@ describe("hands-free voice typing", () => {
     f.native.voiceGesture.mockImplementation(async (_, session, finish) => finish ? "sealed" : session ? "latched" : "held");
     await f.ptt.begin(1, true);
     const session = f.ptt.state.session;
-    expect(f.native.beginVoice).toHaveBeenCalledWith(session, "Control+Shift+H", false, false, true);
+    expect(f.native.beginVoice).toHaveBeenCalledWith(session, "Control+Shift+H", true, false, true);
     expect(f.ptt.state.phase).toBe("preparing");
     return { ...f, session };
   }
@@ -838,7 +838,7 @@ describe("hands-free voice typing", () => {
     await vi.advanceTimersByTimeAsync(20001);
     await data;
     expect(f.transcribe).toHaveBeenCalledOnce();
-    expect(f.ptt.state.phase).toBe("review");
+    expect(f.ptt.state.phase).toBe("completed");
   });
   it("cancels during shutdown with finalization pending and rejects stale callbacks", async () => {
     const f = await recording();
@@ -882,7 +882,7 @@ describe("hands-free voice typing", () => {
     expect(f.view.send.mock.calls.filter(([s]) => s.phase === "stopping")).toHaveLength(1);
     await f.ptt.report(f.audio());
     expect(f.transcribe).toHaveBeenCalledOnce();
-    expect(f.native.insertVoice).not.toHaveBeenCalled();
+    expect(f.native.insertVoice).toHaveBeenCalledOnce();
     await f.allUp();
     await f.ptt.begin(2, true);
     await f.ptt.stop(f.session);
@@ -930,7 +930,7 @@ describe("hands-free voice typing", () => {
     expect(f.ptt.permissionArmed()).toBe(false);
     expect(f.ptt.state.phase).toBe("cancelled");
   });
-  it("ignores repeats and stops only on a fresh press, always for manual Copy", async () => {
+  it("ignores repeats and stops only on a fresh press, honoring insertion consent", async () => {
     const f = await prepare();
     const session = f.session;
     await f.ptt.report({ type: "stream-ready", session });
@@ -944,9 +944,9 @@ describe("hands-free voice typing", () => {
     await f.ptt.begin(4, true);
     expect(f.ptt.state.phase).toBe("stopping");
     await f.ptt.report(f.audio());
-    expect(f.ptt.state.phase).toBe("review");
+    expect(f.ptt.state.phase).toBe("completed");
     expect(f.transcribe).toHaveBeenCalledTimes(1);
-    expect(f.native.insertVoice).not.toHaveBeenCalled();
+    expect(f.native.insertVoice).toHaveBeenCalledOnce();
     expect(f.native.copyText).not.toHaveBeenCalled();
     await f.ptt.begin(5, true);
     expect(f.native.beginVoice).toHaveBeenCalledTimes(1);
@@ -1077,4 +1077,83 @@ describe("deliberate transcript recovery", () => {
     expect(f.ptt.reveal()).toBeNull();
     expect(f.ptt.state.text).toBe("");
   });
+});
+
+it("retries only formatting and keeps the original outside editor delivery", async () => {
+  const f = fixture();
+  f.prefs.voice.mode = "improve";
+  f.prefs.voice.autoInsert = true;
+  vi.spyOn(f.voice, "improve").mockResolvedValueOnce({ok:false,error:"offline"});
+  await f.listen();
+  f.release();
+  await f.ptt.report(f.audio());
+  const action = {action:"format" as const, session:f.ptt.state.session, revision:1, confirmCharge:true as const};
+  expect(f.ptt.reveal()?.original).toBe("Spoken words");
+  expect(await f.ptt.recover(action)).toBe(true);
+  expect(await f.ptt.recover(action)).toBe(false);
+  expect(f.ptt.reveal()).toEqual({original:"Spoken words", result:"Improved words"});
+  expect(f.transcribe).toHaveBeenCalledOnce();
+  expect(f.native.insertVoice).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(300001);
+  expect(f.ptt.reveal()).toBeNull();
+});
+
+describe("explicit hands-free conversion", () => {
+  it("keeps one session until the next hands-free press and honors insertion consent", async () => {
+    const f = fixture();
+    f.prefs.voice.handsFreeShortcut = "Control+F9";
+    f.prefs.voice.autoInsert = true;
+    await f.listen();
+    const session = f.ptt.state.session;
+    expect(await f.ptt.lock("obsolete")).toBe(false);
+    f.native.voiceGesture.mockResolvedValueOnce("latched");
+    const first = f.ptt.lock(session);
+    expect(await f.ptt.lock(session)).toBe(false);
+    expect(await first).toBe(true);
+    expect(f.ptt.state).toMatchObject({ session, phase: "listening", handsFree: true, locked: true });
+    await f.allUp();
+    f.native.voiceGesture.mockResolvedValueOnce("held").mockResolvedValueOnce("sealed");
+    await f.ptt.begin(1, true);
+    expect(f.ptt.state.phase).toBe("stopping");
+    await f.ptt.report(f.audio());
+    expect(f.ptt.state.phase).toBe("completed");
+    expect(f.native.beginVoice).toHaveBeenCalledOnce();
+    expect(f.transcribe).toHaveBeenCalledOnce();
+    expect(f.native.insertVoice).toHaveBeenCalledOnce();
+  });
+  it("waits for the native release event if release won before the lock reply", async () => {
+    const f = fixture();
+    await f.listen();
+    f.native.voiceGesture.mockResolvedValueOnce("released");
+    expect(await f.ptt.lock(f.ptt.state.session)).toBe(false);
+    f.release();
+    expect(f.ptt.state.phase).toBe("stopping");
+    expect(f.ptt.state.locked).toBeFalsy();
+  });
+  it("cannot revive a released clip with a late latch", async () => {
+    const f = fixture();
+    await f.listen();
+    f.native.voiceGesture.mockResolvedValueOnce("latched");
+    const pending = f.ptt.lock(f.ptt.state.session);
+    f.release();
+    expect(await pending).toBe(false);
+    expect(f.ptt.state.phase).toBe("stopping");
+    expect(f.ptt.state.locked).toBeFalsy();
+  });
+  it("fails closed on an ambiguous native acknowledgement", async () => {
+    const f = fixture();
+    await f.listen();
+    f.native.voiceGesture.mockResolvedValueOnce("unknown");
+    expect(await f.ptt.lock(f.ptt.state.session)).toBe(false);
+    expect(f.ptt.state.phase).toBe("error");
+    expect(f.transcribe).not.toHaveBeenCalled();
+  });
+});
+
+it.each([false, true])("propagates the release sound preference (%s)", async (enabled) => {
+  const f = fixture();
+  expect(f.prefs.voice.feedbackSound).toBe(false);
+  f.prefs.voice.feedbackSound = enabled;
+  await f.listen();
+  expect(f.ptt.state.feedbackSound).toBe(enabled);
 });

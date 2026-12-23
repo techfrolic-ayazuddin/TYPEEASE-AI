@@ -83,7 +83,7 @@ function VoiceShortcut() {
             <SettingRow
               title={title}
               description={toggle
-                ? "Press once to start. Press again while Listening to transcribe, or during preparation to cancel. Copy the result manually."
+                ? "Press once to start. Press again while Listening to transcribe, or during preparation to cancel."
                 : "Hold to record. Release to send the audio for transcription."}
               control={
                 <Button variant="secondary" disabled={saving} aria-label={active ? "Record " + title : "Edit " + title + " shortcut " + (key || "off")}
@@ -159,11 +159,13 @@ function VoiceShortcut() {
         }
       />
       <SettingRow
-        title="Push-to-Talk automatic insertion"
-        description="Insert in the original verified field without pressing Send. If the target changes or is unsupported, use Copy."
+        title="Automatic insertion for both voice shortcuts"
+        description={voice.autoInsert
+          ? "On · Keep the cursor in place. TypeEase checks the field again before inserting. Some apps use a temporary clipboard paste. If the check fails, your text stays available to copy."
+          : "Off · Both shortcuts open your transcript for review and Copy. Turn on to insert directly into supported fields."}
         control={
           <Toggle
-            aria-label="Insert automatically when I release the shortcut"
+            aria-label="Insert automatically after dictation"
             checked={voice.autoInsert}
             onCheckedChange={(autoInsert) => void update({ path: "voice", value: { ...voice, autoInsert } })}
           />

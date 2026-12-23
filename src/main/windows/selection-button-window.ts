@@ -25,6 +25,7 @@ const AUTO_HIDE_MS = 12_000;
 export class SelectionButtonWindow {
   private window: BrowserWindow | null = null;
   private hideTimer: NodeJS.Timeout | null = null;
+  private idle?: NodeJS.Timeout;
   private visible = false;
   private busy = false;
   private width: number = BUTTON_COLLAPSED_WIDTH;
@@ -83,6 +84,10 @@ export class SelectionButtonWindow {
       ipcMain.removeListener(IpcChannels.SELECTION_BUTTON_ACTIVATE, this.handleActivate);
       ipcMain.removeListener(IpcChannels.SELECTION_BUTTON_HOVER, this.handleHover);
       ipcMain.removeListener(IpcChannels.SELECTION_BUTTON_RESIZE, this.handleResize);
+      clearTimeout(this.idle);
+      clearTimeout(this.hideTimer ?? undefined);
+      this.visible = this.busy = false;
+      this.width = BUTTON_COLLAPSED_WIDTH;
       this.window = null;
     });
     this.window = window;
@@ -94,8 +99,11 @@ export class SelectionButtonWindow {
 
   /** Show near a selection reported by the helper (physical screen pixels). */
   showFor(selection: SelectionAvailable): void {
+    if (this.busy) return;
+    clearTimeout(this.idle);
+    this.create();
     const window = this.window;
-    if (!window || this.busy) return;
+    if (!window) return;
 
     const anchor = screen.screenToDipPoint(selection.anchor);
     const rect = selection.rect ? screen.screenToDipRect(null, selection.rect) : null;
@@ -123,6 +131,7 @@ export class SelectionButtonWindow {
     if (!this.visible) return;
     this.visible = false;
     this.window?.hide();
+    this.idle = setTimeout(() => this.destroy(), 60_000);
   }
 
   /** A mouse button went down somewhere (physical pixels): dismiss unless it is on the button. */
@@ -143,6 +152,7 @@ export class SelectionButtonWindow {
 
   destroy(): void {
     this.hide();
+    clearTimeout(this.idle);
     this.window?.destroy();
     this.window = null;
   }

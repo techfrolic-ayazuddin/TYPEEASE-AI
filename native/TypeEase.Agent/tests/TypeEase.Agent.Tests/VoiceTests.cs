@@ -8,6 +8,78 @@ namespace TypeEase.Agent.Tests;
 public class VoiceTests
 {
     [Theory]
+    [InlineData(0x20, 0x20, 0xA2, "primary-released")]
+    [InlineData(0x20, 0xA3, 0x20, "modifier-released")]
+    [InlineData(0x78, 0x78, 0xA2, "primary-released")]
+    public void DelayedHookKeepsFirstPhysicalRelease(int primary, int first, int second, string reason)
+    {
+        var state = new VoiceKeyState([0x11, primary]);
+        Assert.Null(state.PollRelease(_ => false));
+        state.Observe(0x101, first, 0);
+        state.Observe(0x101, second, 0);
+        Assert.Equal(reason, state.PollRelease(_ => false));
+    }
+
+    [Fact]
+    public void MissingSampleCannotAuthorizeOrHideAVeto()
+    {
+        var state = new VoiceKeyState([0x11, 0x20]);
+        Assert.Null(state.PollRelease(key => key == 0x11));
+        Assert.Equal("primary-state-unconfirmed", state.PollRelease(_ => true));
+        state.Observe(0x101, 0x20, 0x10);
+        Assert.Equal("injected-input", state.PollRelease(_ => true));
+        Assert.False(state.Released);
+    }
+
+    [Theory]
+    [InlineData(false, true, null, false)]
+    [InlineData(true, false, null, false)]
+    [InlineData(false, false, 100L, false)]
+    [InlineData(true, false, 100L, true)]
+    [InlineData(false, true, 100L, true)]
+    public void DeliveryRequiresStopAndReleaseOrLatch(bool released, bool latched, long? stop, bool expected)
+        => Assert.Equal(expected, VoiceHold.CanDeliver(released, latched, stop));
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(10)]
+    [InlineData(15)]
+    public void ExtendedDeadlineKeepsSetupAndSealSeparate(int minutes)
+    {
+        var limit = minutes * 60_000;
+        Assert.False(VoiceHold.Expired(limit + 24_999, false, null, minutes));
+        Assert.True(VoiceHold.Expired(limit + 25_000, false, null, minutes));
+        Assert.False(VoiceHold.Expired(limit + 100_000, true, limit, minutes));
+        Assert.True(VoiceHold.Expired(limit + 135_000, true, limit, minutes));
+        Assert.True(VoiceHold.Expired(100, true, null, minutes));
+    }
+
+    [Fact]
+    public void ConversionKeepsVetoAndAcceptsConfiguredStopAfterRelease()
+    {
+        var input = new VoiceKeyState([0x11, 0x20]);
+        Assert.True(input.TryLatch([0x11, 0x78]));
+        Assert.False(input.TryLatch([]));
+        input.Observe(0x101, 0x20, 0);
+        input.Observe(0x100, 0x78, 0);
+        Assert.Null(input.Check(_ => false));
+        input.Observe(0x100, 0x1B, 0);
+        Assert.Equal("hands-free-discard", input.Check(_ => true));
+    }
+
+    [Theory]
+    [InlineData(0x101, 0x20, 0)]
+    [InlineData(0x100, 0x20, 16)]
+    [InlineData(0x100, 0x41, 0)]
+    public void ReleaseOrVetoPreventsConversion(int message, int key, int flags)
+    {
+        var input = new VoiceKeyState([0x11, 0x20]);
+        input.Observe((nuint)message, key, flags);
+        Assert.False(input.TryLatch([]));
+        Assert.NotNull(input.Check(_ => true));
+    }
+
+    [Theory]
     [InlineData(110000, 130000)]
     [InlineData(119999, 150000)]
     [InlineData(120000, 180000)]

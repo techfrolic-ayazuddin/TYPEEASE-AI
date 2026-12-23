@@ -256,25 +256,25 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
   }
 
   /** Copy text the user explicitly asked to copy (popup Copy button). */
-  async copyText(text: string): Promise<boolean> {
+  async copyText(text: string, dictation = false): Promise<boolean> {
     if (this.stopping || !this.rpc || this.current.state !== "connected") return false;
     const result = await this.writes.track(this.rpc.request(
       HelperMethods.CLIPBOARD_COPY,
-      { text },
+      { text, ...(dictation && text.length > 100000 && { dictation: true }) },
       ClipboardCopyResultSchema,
       4_000,
     ));
     return result.copied;
   }
 
-  async voiceGesture(shortcut: string, session?: string, finish = false) {
+  async voiceGesture(shortcut: string, session?: string, finish = false, lockShortcut?: string) {
     if (this.stopping || !this.rpc || this.current.state !== "connected") return "unknown" as const;
-    return this.rpc.request("voice.gesture", { shortcut, ...(session && { session }), ...(finish && { finish }) }, VoiceGestureSchema, 800);
+    return this.rpc.request("voice.gesture", { shortcut, ...(session && { session }), ...(finish && { finish }), ...(lockShortcut !== undefined && { lockShortcut }) }, VoiceGestureSchema, 800);
   }
-  async beginVoice(session: string, shortcut: string, autoInsert: boolean, diagnostics?: boolean, handsFree?: boolean) {
+  async beginVoice(session: string, shortcut: string, autoInsert: boolean, diagnostics?: boolean, handsFree?: boolean, minutes?: number) {
     if (this.stopping || !this.rpc || this.current.state !== "connected") throw new Error("Native helper unavailable");
     return this.rpc.request("voice.begin", {
-      session, shortcut, autoInsert, ...(handsFree && { handsFree: true }), ...(diagnostics && { diagnostics: true }),
+      session, shortcut, autoInsert, ...(minutes && { minutes }), ...(handsFree && { handsFree: true }), ...(diagnostics && { diagnostics: true }),
     }, NativeVoiceBeginSchema, 3000);
   }
   async cancelVoice(session: string): Promise<void> {

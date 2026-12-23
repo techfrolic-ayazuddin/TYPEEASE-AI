@@ -1,5 +1,9 @@
 # Architecture
 
+The voice AudioWorklet checks absolute sample position. One repeated timestamp between two 128-frame callbacks is provisional until the next clock matches the total frames received. Stop or the duration cap during that interval discards unconfirmed data and reports discontinuity. The PCM sink, foreground and upload checks remain strict. [Clock evidence and unresolved startup failure](future/RECORDING-INTERRUPTION-ROOT-CAUSE.md).
+
+The writing popup can reuse one capture session for several actions. After Copy, the dismissal timer checks the session, the copied state and whether instructions are being edited. A new generation clears copied state so an earlier timer cannot close that request. See [Stage 15J.1](stages/STAGE-15J.1.md).
+
 The Stage 15A audit found two independent Voice Typing clocks in v1.1.0. Native validation starts before microphone preparation. The renderer starts its recording limit later. Hands-free processing can still hit the native 120-second deadline after Stop.
 
 [Stage 15B](stages/STAGE-15B.md) separates those clocks on development/v1.1.1. Main owns the session UUID and generation. The renderer closes tracks at Stop or the two-minute limit before dispatch. A scoped voice.gesture finish request ends native capture authority for Hands-free or limit stops. Push-to-Talk release sets the same stop timestamp. The helper keeps foreground and safety vetoes active for up to 135 seconds from Stop. Automatic paste still requires physical release and fresh target validation within 240 seconds of creation. Main accepts one clip and aborts processing on cancellation. Limit endings and Hands-free go to review.
@@ -581,4 +585,38 @@ The installer is per-user, refuses running app/helper processes, optionally crea
 
 ## Stage 15C offline capture
 
-Live WebM limits come from `src/shared/capture-policy.ts` with an independently enforced native watchdog. Only the offline fixture imports PcmCapture. It feeds mono 16 kHz frames into bounded 60-second WAV files and validates each batch against a separate Stop cursor. No new preload or provider channel exists.
+Live WebM limits come from `src/shared/capture-policy.ts` with an independently enforced native watchdog. PcmCapture serves generated tests and the extended worklet. It feeds mono 16 kHz frames into bounded 60-second WAV files and validates each batch against a separate Stop cursor. The worklet transfers complete WAV buffers after Stop.
+
+## Stage 15D offline transcription
+
+The live session snapshots transcription preferences at arm. Its bounded WebM request and the WAV adapter share multipart transport and response validation. The separate SegmentJob takes ownership of finalized PCM files after capture detaches, validates the whole batch, and defaults to one worker. Segment identities include the session and sequence. A failed segment leaves a visible gap in review metadata. Only complete assembly may call the shared formatVoice policy once. Results expire in five minutes and have no insertion authority. Tests inject a local transport. Extended overlay IPC carries one validated segment per call followed by an independent Stop cursor.
+
+## Stage 15E dictation recovery
+
+SegmentJob now owns failed WAV files and their integrity hashes for a fixed five-minute review window. RecoveryOverlay uses the same top-frame IPC binding as PttController. The extended controller supports explicit retries of eligible missing segments. Standard recordings support text-only formatting retries. Recovery commands require session and revision. Recovered text stays review-only. See the local [implementation](future/DICTATION-RECOVERY-IMPLEMENTATION.md).
+
+## Voice overlay and session ownership
+
+The voice renderer shows the controller's phase and samples local microphone levels only during capture. Explicit Lock changes the current native hold into a hands-free latch. The controller waits for native acceptance, retains the original session and seal identity, and preserves only the original insertion eligibility after conversion. No renderer-selected shortcut, new stream or insertion grant is involved. Both recording modes use a non-activating pill on the target display. Expanded review can take focus by user action. Standard WebM recording still stops at 120 seconds or 8 MiB.
+
+## Extended dictation
+
+The saved voice.minutes field defaults to 2. A choice of 5, 10 or 15 routes shortcuts and manual Record to the same overlay controller. The native helper derives expiry from the selected limit and revalidates the original editor before delivery. Manual capture requires the focused TypeEase window. A single AudioWorklet feeds bounded mono PCM. The sample budget and independent wall timers bound microphone access. After Stop the main process validates the batch and keeps an eligible target under native observation while scheduling at most two WAV requests at once. Processing deadlines scale with the number of waves. Only an opted-in, complete initial result can enter native delivery. Manual, partial, retried, timed-out or uncertain results require review. See the [stage notes](stages/STAGE-15F.2.md).
+
+## Stage 15G
+
+VoiceKeyWatch waits one poll for physical release evidence. Complete transcripts use a single bounded writing operation when requested. Invalid or oversize output returns to original review. See [verification and remaining checks](future/STAGE-15G.md).
+
+## Stage 15H
+
+A complete first pass can request one guarded insertion. Revalidate hosted editor ancestry and the original content and caret. Check control capacity before clipboard staging and ownership before dispatch. Shortfalls over 500 ms against capped recording time require review. See the local docs/future/SAFE-TEXT-INSERTION-ARCHITECTURE.md.
+
+## Stage 15H.1
+
+VoiceHold dispatches a complete first result to a verified classic Unicode Edit through VoiceTarget.Replace before any clipboard snapshot. Revalidate identity, selection, capacity, style and release, then verify the result after one undoable EM_REPLACESEL. An uncertain result ends dispatch. Modern Notepad retains addressed paste. UIA can recognize a shared static text owner only when the leaf covers the whole focused Edit and the provider identity stays stable through revalidation. See the [local decision record](future/CROSS-APPLICATION-INSERTION.md).
+
+## Stage 15I
+
+[Performance review](stages/STAGE-15I.md). Dashboard and voice remain resident. The writing popup and selection button now create their BrowserWindows on demand and dispose after 60 seconds hidden. Showing cancels eviction. The popup preload subscribes before requesting state. Main validates the sending WebContents and main frame, then replays the latest state. Never tie recording, review or recovery lifetime to the writing window.
+
+Meter updates share one pending animation frame. Extended capture advances to PCM segment boundaries by spans. After synchronous IPC serialization the renderer wipes and drops the sent WAV before awaiting acceptance. Main retains recovery ownership. The native helper disposes the watched parent Process at shutdown. Dashboard totals share a query and reuse the language breakdown. Schema, provider scheduling and editor authority are unchanged.

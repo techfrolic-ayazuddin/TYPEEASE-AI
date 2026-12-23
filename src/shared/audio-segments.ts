@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { offlinePolicy, queueLimit, rate, segmentBytes, segmentFrames, wavHeader } from "./capture-policy";
 
-const segment = z
+export const segment = z
   .object({
     version: z.literal(1),
     session: z.string().uuid(),
@@ -38,42 +38,58 @@ export function validateSegments(session: string, seconds: number, stopFrame: nu
     throw new Error("Incomplete recording");
   const files = [];
   for (let i = 0; i < input.length; i++) {
-    const file = segment.parse(input[i]);
-    const start = i * segmentFrames,
-      end = Math.min(stopFrame, start + segmentFrames),
-      bytes = wavHeader + (end - start) * 2;
-    const a = file.audio;
-    if (
-      file.session !== session ||
-      file.sequence !== i ||
-      file.id !== session + "/" + i ||
-      file.startFrame !== start ||
-      file.endFrame !== end ||
-      file.durationMs !== ((end - start) * 1000) / rate ||
-      file.byteLength !== bytes ||
-      a.byteLength !== bytes ||
-      a.buffer.byteLength !== bytes ||
-      !(a.buffer instanceof ArrayBuffer)
-    )
-      throw new Error("Invalid segment boundary");
-    const d = new DataView(a.buffer);
-    if (
-      d.getUint32(0) !== 0x52494646 ||
-      d.getUint32(4, true) !== bytes - 8 ||
-      d.getUint32(8) !== 0x57415645 ||
-      d.getUint32(12) !== 0x666d7420 ||
-      d.getUint32(16, true) !== 16 ||
-      d.getUint16(20, true) !== 1 ||
-      d.getUint16(22, true) !== 1 ||
-      d.getUint32(24, true) !== rate ||
-      d.getUint32(28, true) !== rate * 2 ||
-      d.getUint16(32, true) !== 2 ||
-      d.getUint16(34, true) !== 16 ||
-      d.getUint32(36) !== 0x64617461 ||
-      d.getUint32(40, true) !== bytes - wavHeader
-    )
-      throw new Error("Invalid WAV header");
-    files.push(file);
+    files.push(validateSegment(session, seconds, stopFrame, i, input[i]));
   }
   return files;
+}
+
+export function validateSegment(
+  session: string,
+  seconds: number,
+  stopFrame: number,
+  i: number,
+  input: unknown,
+) {
+  if (
+    !Number.isSafeInteger(stopFrame) ||
+    stopFrame > offlinePolicy(seconds).frames ||
+    i * segmentFrames >= stopFrame
+  )
+    throw new Error("Invalid stop");
+  const file = segment.parse(input);
+  const start = i * segmentFrames,
+    end = Math.min(stopFrame, start + segmentFrames),
+    bytes = wavHeader + (end - start) * 2;
+  const a = file.audio;
+  if (
+    file.session !== session ||
+    file.sequence !== i ||
+    file.id !== session + "/" + i ||
+    file.startFrame !== start ||
+    file.endFrame !== end ||
+    file.durationMs !== ((end - start) * 1000) / rate ||
+    file.byteLength !== bytes ||
+    a.byteLength !== bytes ||
+    a.buffer.byteLength !== bytes ||
+    !(a.buffer instanceof ArrayBuffer)
+  )
+    throw new Error("Invalid segment boundary");
+  const d = new DataView(a.buffer);
+  if (
+    d.getUint32(0) !== 0x52494646 ||
+    d.getUint32(4, true) !== bytes - 8 ||
+    d.getUint32(8) !== 0x57415645 ||
+    d.getUint32(12) !== 0x666d7420 ||
+    d.getUint32(16, true) !== 16 ||
+    d.getUint16(20, true) !== 1 ||
+    d.getUint16(22, true) !== 1 ||
+    d.getUint32(24, true) !== rate ||
+    d.getUint32(28, true) !== rate * 2 ||
+    d.getUint16(32, true) !== 2 ||
+    d.getUint16(34, true) !== 16 ||
+    d.getUint32(36) !== 0x64617461 ||
+    d.getUint32(40, true) !== bytes - wavHeader
+  )
+    throw new Error("Invalid WAV header");
+  return file;
 }

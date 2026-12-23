@@ -1,16 +1,19 @@
+import { writingCap } from "./smart-format";
+import { formatVoice } from "./format-voice";
+import type { AIProvider } from "../ai/types";
+import { fileRoute } from "./speech-policy";
 /** Main-owned voice session: cancellation, stale guards and explicit Copy of reviewed results. */
 import { randomUUID } from "node:crypto";
-import type { AIProvider, GenerateRequest } from "../ai/types";
-import { checkScript } from "../language/script-guard";
-import { detectLanguage } from "../language/detector";
 import type { Settings } from "../../shared/settings/settings";
-import type { Transcriber } from "./transcription";
+import { SegmentJob } from "./segment-job";
+import { FileTranscriber, type Transcriber } from "./transcription";
 import type { VoiceAudio, VoiceImprove, VoiceResult } from "../../shared/voice";
 
 export class VoiceSession {
   private id = "";
   private submitted = false;
   private abort = new AbortController();
+  private pinned?: Settings["voice"];
   private original = "";
   private result = "";
   private busy = false;
@@ -24,19 +27,42 @@ export class VoiceSession {
     private readonly copyText: (text: string) => Promise<boolean>,
     private readonly otherActive: () => boolean = () => false,
   ) {}
+  get writingLimit() { return writingCap(this.ai.id); }
   arm(): { session: string } {
     if (this.otherActive()) throw new Error("Finish the active recording first.");
     this.cancel();
-    if (!this.settings().voice.enabled) throw new Error("Enable voice typing first.");
+    const voice = this.settings().voice;
+    if (!voice.enabled) throw new Error("Enable voice typing first.");
+    if (voice.minutes > 2 && !(this.transcriber instanceof FileTranscriber))
+      throw new Error("Extended recording requires a file transcription adapter.");
+    this.pinned = { ...voice };
+    this.route = JSON.stringify(this.settings().ai);
     this.submitted = false;
     this.id = randomUUID();
     this.started = Date.now();
     return { session: this.id };
   }
+  private route = "";
+  extended(session: string, show: NonNullable<ConstructorParameters<typeof SegmentJob>[3]>["show"]) {
+    const pref = this.pinned;
+    if (!pref || pref.minutes <= 2 || this.id !== session || this.submitted ||
+        !(this.transcriber instanceof FileTranscriber)) throw new Error("Invalid recording session");
+    this.submitted = true;
+    return new SegmentJob(session, pref, this.transcriber, {
+      writingLimit: () => this.writingLimit,
+      workers: 2, show, copyText: this.copyText,
+      format: (text, settings, signal, dispatch) => {
+        if (this.id !== session || this.route !== JSON.stringify(this.settings().ai))
+          throw new Error("Writing provider changed");
+        return formatVoice(text, settings, signal, this.ai, this.settings().writingStyle, dispatch, pref.spokenCommands);
+      },
+    });
+  }
   cancel(): void {
     this.abort.abort();
     this.abort = new AbortController();
     this.id = "";
+    this.pinned = undefined;
     this.original = "";
     this.result = "";
     this.busy = false;
@@ -62,7 +88,9 @@ export class VoiceSession {
           // A delivered clip no longer grants permission to open the microphone.
           this.submitted = true;
           this.started = 0;
-          return this.transcriber.transcribe(p.audio, this.settings().voice, signal);
+          if (!this.pinned) throw new Error("Voice session expired.");
+          fileRoute(this.pinned, "audio/webm", p.duration, p.audio.byteLength);
+          return this.transcriber.transcribe(p.audio, this.pinned, signal);
         },
         true,
       );
@@ -74,66 +102,7 @@ export class VoiceSession {
     return this.run(
       p.session,
       async (signal) => {
-        if (!this.original) throw new Error("Record and transcribe first.");
-        if (p.mode === "original" && p.output === "preserve") return this.original;
-        if (this.original.length > 4000)
-          throw new Error(
-            "This transcript exceeds the 4,000-character writing limit. Copy the original or record a shorter clip.",
-          );
-        const detected = detectLanguage(this.original);
-        // Script-only conversion is appropriate only for detected Hindi/Roman Hindi.
-        // Urdu and English need translation, not the Hindi transliteration prompt.
-        const direction =
-          p.mode === "original"
-            ? p.output === "hinglish" && detected.language === "hi" && detected.script === "devanagari"
-              ? ("hi-deva-to-latin" as const)
-              : p.output === "hi" && detected.language === "hinglish"
-                ? ("hi-latin-to-deva" as const)
-                : undefined
-            : undefined;
-        const request: GenerateRequest = {
-          text: this.original,
-          mode: direction
-            ? "transliterate"
-            : p.mode === "original"
-              ? "improve"
-              : p.mode === "custom"
-                ? "custom-instructions"
-                : p.mode === "concise"
-                  ? "shorten"
-                  : p.mode,
-          variation: null,
-          voiceTransform: p.mode === "original" ? "original" : "styled",
-          inputLanguage: detected.language,
-          inputScript: detected.script,
-          languageConfident: !detected.uncertain,
-          outputLanguage: p.output === "preserve" ? "same" : p.output,
-          writingStyle: this.settings().writingStyle,
-          ...(direction ? { transliterationDirection: direction } : {}),
-          ...(p.mode === "custom" ? { customInstruction: p.instruction } : {}),
-        };
-        let text = "";
-        // A validation warning ends this conversion. Keep the original available.
-        for await (const event of this.ai.generate(request, signal)) {
-          if (event.type !== "done") continue;
-          if (event.warning) throw new Error("Voice output validation failed.");
-          text = event.text;
-        }
-        if (
-          !text.trim() ||
-          !checkScript({
-            voiceOutput: true,
-            input: request.text,
-            inputLanguage: request.inputLanguage,
-            inputScript: request.inputScript,
-            target: p.output === "preserve" ? request.inputLanguage : p.output,
-            explicitTarget: p.output !== "preserve",
-            protectedTerms: request.writingStyle?.enabled ? request.writingStyle.dictionary : [],
-            output: text,
-          }).ok
-        )
-          throw new Error("Voice output validation failed.");
-        return text;
+        return formatVoice(this.original, p, signal, this.ai, this.settings().writingStyle, undefined, this.pinned?.spokenCommands);
       },
       false,
     );

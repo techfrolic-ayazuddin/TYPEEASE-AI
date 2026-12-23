@@ -1,4 +1,4 @@
-/** Only the short policy is authorized for live input and provider IPC. */
+/** Legacy WebM policy. Extended PCM uses the frame policy below. */
 export const liveCapture = Object.freeze({
   durationMs: 120_000,
   bytes: 8 * 1024 * 1024,

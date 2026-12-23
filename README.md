@@ -4,9 +4,11 @@
 
 **Write Anywhere. Improve Everywhere.**
 
-Voice Typing in v1.1.0 works best for short passages. Stop well before two minutes. Reaching the recording limit can discard the audio. Longer dictation is still in planning for v1.1.1.
+Voice Typing in v1.1.0 works best for short passages. Stop well before two minutes. Reaching the recording limit can discard the audio. Extended dictation is under local testing for v1.1.1.
 
-The [local development changes](docs/stages/STAGE-15B.md) keep the two-minute limit and finish a usable clip for review when the limit is reached. The published installer is unchanged.
+The [local development changes](docs/stages/STAGE-15B.md) keep two minutes as the default and finish a usable clip for review at the limit. The [performance review](docs/stages/STAGE-15I.md) covers startup, voice capture and memory limits. The published installer is unchanged.
+
+The [local application checks](docs/stages/STAGE-15J.1.md) cover the writing popup fix and generated dictation. Real microphone and editor compatibility checks remain open.
 
 TypeEase AI is a Windows desktop writing assistant. Select text in an editor to open the writing popup, or hold your Push-to-Talk shortcut to dictate. Review the result before copying it or applying it to a verified target.
 
@@ -91,4 +93,16 @@ See the [Codex Evidence Pack](docs/codex-evidence/README.md) for development, te
 
 ## Stage 15C offline capture
 
-Live dictation remains limited to two minutes and 8 MiB per recording. The development check `node tests/audio/check.cjs` uses generated audio in Electron to verify WAV boundaries through 15 minutes. It requires no microphone or provider account.
+Standard dictation remains limited to two minutes and 8 MiB per recording. The development check `node tests/audio/check.cjs` uses generated audio in Electron to verify WAV boundaries through 15 minutes. It requires no microphone or provider account.
+
+## Stage 15D offline transcription
+
+The development branch tests up to 15 minutes of generated WAV audio through simulated OpenAI and Groq requests. Standard Voice Typing uses one WebM file and stops at two minutes or 8 MiB. Run `npx --no-install vitest run tests/unit/segmented-transcription.test.ts` for the offline checks.
+
+## Stage 15E dictation recovery
+
+In this development build, a failed optional voice formatting step keeps the original for five minutes. Copy it or retry formatting when available. A retry can cost extra. Extended dictation also supports timed gaps and individual audio retries.
+
+## Extended dictation (Beta)
+
+In the local development app, open Voice typing and select 5, 10 or 15 minutes under Extended dictation. Select 2 minutes to return to standard recording. Stop or the selected limit starts transcription. Each minute or part of a minute can generate a separate paid request. Extended results require review and explicit Copy. Copy important text before the five-minute review expires. Discard ends recovery immediately. Physical microphone and live provider acceptance are pending. The published v1.1.0 installer is unchanged.

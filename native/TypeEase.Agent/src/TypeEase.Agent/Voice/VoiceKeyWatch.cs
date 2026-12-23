@@ -6,6 +6,18 @@ namespace TypeEase.Agent.Voice;
 /// <summary>Monotonic session flags only; never retains a key history or text.</summary>
 internal sealed class VoiceKeyState(int[] keys, bool handsFree = false)
 {
+    // Serialize the one-way handoff with release/veto observation. No OS calls under this gate.
+    private readonly object _transition = new();
+    private int[]? _stopKeys;
+    internal bool TryLatch(int[] stopKeys)
+    {
+        lock (_transition)
+        {
+            if (handsFree || Released || Invalidated || _missing != null || _stopKeys != null) return false;
+            _stopKeys = stopKeys;
+            return true;
+        }
+    }
     private string? _release;
     private string? _veto;
     internal string? Release => Volatile.Read(ref _release);
@@ -18,21 +30,46 @@ internal sealed class VoiceKeyState(int[] keys, bool handsFree = false)
     {
         if (Veto is { } veto) return veto;
         // Begin checks the full physical chord before installing this latch. Vetoes stay live.
-        if (handsFree) return null;
+        if (handsFree || _stopKeys != null) return null;
         if (Release is { } release) return release;
         foreach (var key in keys)
             if (!down(key)) return Release ?? (key == keys[^1] ? "primary-state-unconfirmed" : "modifier-state-unconfirmed");
         return Veto ?? Release;
     }
 
+    private string? _missing;
+    // Tick is serialized by VoiceHold. Give the key hook one polling interval
+    // to corroborate a missing sample. Never infer release from polling.
+    internal string? PollRelease(Func<int, bool> down)
+    {
+        var sample = Check(down);
+        lock (_transition)
+        {
+            if (Invalidated || Released || handsFree || _stopKeys != null) return Veto ?? (_stopKeys == null ? Release : null);
+            if (_missing != null) return _missing;
+            if (sample is "primary-state-unconfirmed" or "modifier-state-unconfirmed")
+            {
+                _missing = sample;
+                return null;
+            }
+            return sample;
+        }
+    }
+
     internal void Observe(nuint message, int key, int flags)
     {
         if (message is not (0x100 or 0x104 or 0x101 or 0x105)) return;
-        var related = VoiceKeyWatch.Related(key, keys);
+        lock (_transition) ObserveKey(message, key, flags);
+    }
+
+    private void ObserveKey(nuint message, int key, int flags)
+    {
+        var related = VoiceKeyWatch.Related(key, keys) ||
+            (_stopKeys != null && VoiceKeyWatch.Related(key, _stopKeys));
         if ((flags & 0x10) != 0)
             Interlocked.CompareExchange(ref _veto, "injected-input", null);
         else if (message is 0x100 or 0x104 && !related)
-            Interlocked.CompareExchange(ref _veto, handsFree && key == 0x1B ? "hands-free-discard" : "extra-key-down", null);
+            Interlocked.CompareExchange(ref _veto, (handsFree || _stopKeys != null) && key == 0x1B ? "hands-free-discard" : "extra-key-down", null);
         else if (message is 0x101 or 0x105 && related)
             Interlocked.CompareExchange(ref _release, key == keys[^1] ? "primary-released" : "modifier-released", null);
     }

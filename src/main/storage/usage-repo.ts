@@ -41,37 +41,18 @@ export class UsageRepository {
 
   /** Compute dashboard statistics from anonymous usage events. */
   getStats(): DashboardStats {
-    // Total successful Apply actions.
-    const totalResult = this.db.exec(
-      "SELECT count(*) FROM usage_events WHERE action='applied'",
-    );
-    const totalImprovements = (totalResult[0]?.values[0]?.[0] as number | undefined) ?? 0;
-
     // This calendar week (Mon–Sun, ISO week starting Monday).
     const now = new Date();
     const dayOfWeek = (now.getDay() + 6) % 7; // 0=Mon … 6=Sun
     const weekStart = new Date(now);
     weekStart.setDate(now.getDate() - dayOfWeek);
     weekStart.setHours(0, 0, 0, 0);
-    const weekResult = this.db.exec(
-      "SELECT count(*) FROM usage_events WHERE action='applied' AND created_at >= ?",
+    const totals = this.db.exec(
+      `SELECT count(*), count(CASE WHEN created_at >= ? THEN 1 END), coalesce(sum(word_count),0)
+       FROM usage_events WHERE action='applied'`,
       [weekStart.getTime()],
-    );
-    const thisWeek = (weekResult[0]?.values[0]?.[0] as number | undefined) ?? 0;
-
-    // Words improved: sum of word_count on applied events.
-    const wordsResult = this.db.exec(
-      "SELECT coalesce(sum(word_count),0) FROM usage_events WHERE action='applied' AND word_count IS NOT NULL",
-    );
-    const wordsImproved = (wordsResult[0]?.values[0]?.[0] as number | undefined) ?? 0;
-
-    // Top language by number of applied events.
-    const topLangResult = this.db.exec(
-      "SELECT input_language FROM usage_events WHERE action='applied' AND input_language != '' GROUP BY input_language ORDER BY count(*) DESC LIMIT 1",
-    );
-    const topLanguage = topLangResult[0]?.values[0]?.[0]
-      ? String(topLangResult[0].values[0][0])
-      : null;
+    )[0].values[0];
+    const [totalImprovements, thisWeek, wordsImproved] = totals.map(Number);
 
     // Language breakdown: all languages with applied-action counts.
     const langBreakdown = this.db.exec(
@@ -83,6 +64,7 @@ export class UsageRepository {
         count: Number(row[1] ?? 0),
       })) ?? [];
 
+    const topLanguage = languageBreakdown[0]?.language ?? null;
     return { totalImprovements, thisWeek, wordsImproved, topLanguage, languageBreakdown };
   }
 

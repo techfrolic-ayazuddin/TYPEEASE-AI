@@ -1,5 +1,11 @@
 # Compatibility matrix
 
+## Development v1.1.1
+
+Stage 15H.1 verified direct replacement and Undo in isolated classic Windows Edit controls. Modern Notepad keeps guarded paste. A single passive Chromium text child can now establish range scope under strict conditions. Browser detection did not establish product-level delivery. Word and Firefox probes lacked a verified target. See the [local application scorecard](future/EDITOR-COMPATIBILITY-SCORECARD.md) for limits and pending tests.
+
+Local Stage 15H results in docs/future/UNIVERSAL-EDITOR-COMPATIBILITY.md separate fixture coverage from product verification. Automatic insertion requires a stable writable target and full-result validation. No new live app certification.
+
 ## Stage 13B.15 review
 
 The current release had zero cold and zero warm physical Voice Typing attempts. The last recorded owner labels and scope are below. Build identity and exact controls were unavailable for some owner reports.

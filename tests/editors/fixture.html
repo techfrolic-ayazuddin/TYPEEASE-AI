@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; frame-src 'self' about:">
+<title>Local editor fixture</title>
+<style>
+body{font:16px Segoe UI;background:#faf9ff;color:#231947;margin:30px}
+input,textarea,div,iframe{display:block;box-sizing:border-box;width:100%;border:1px solid #b7accf;background:white;padding:8px;margin:7px 0;border-radius:6px;font:inherit}
+:focus{outline:2px solid #6843ff}
+</style>
+<h2>TypeEase AI · Local editor checks</h2>
+<input id="empty" placeholder="Empty">
+<input id="existing" value="ABCDEF">
+<input id="search" type="search" value="Example">
+<textarea id="body">Line one
+Line two</textarea>
+<div id="rich" contenteditable><b>Draft</b> example</div>
+<div id="nested" contenteditable><span><i>Hello</i></span></div>
+<iframe id="frame" srcdoc="<textarea>Frame</textarea>"></iframe>
+<input id="readonly" readonly value="Read only">
+<input id="disabled" disabled value="Disabled">
+<input id="password" type="password" placeholder="Password">
+<input id="hidden" type="hidden">

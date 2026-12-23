@@ -10,11 +10,49 @@ public class VoiceEditorTests
 {
     private sealed record ScopeNode(string Id, int Pid = 2, bool? Password = false, bool? Enabled = true,
         ScopeNode? Parent = null);
+    [Fact]
+    public void ReparentedEditorCannotReuseDeliveryAuthorization()
+    {
+        var anchor = new ScopeNode("host");
+        var page = new ScopeNode("page", Parent: anchor);
+        var edit = new ScopeNode("edit", Parent: page);
+        string? PathOf(ScopeNode node) => UiaVoiceEditor.ContainerPath(node, n => n.Id, n => n.Parent,
+            n => n == anchor ? 100 : 0, 100);
+        Assert.Equal("edit/page/host", PathOf(edit));
+        Assert.NotEqual(PathOf(edit), PathOf(edit with { Parent = page with { Id = "new" } }));
+        Assert.Null(PathOf(edit with { Parent = null }));
+        Assert.Null(PathOf(edit with { Parent = edit }));
+        Assert.True(VoiceHold.AmbiguousCommandHost("Code.exe"));
+        Assert.True(VoiceHold.AmbiguousCommandHost("Code - Insiders.exe"));
+        Assert.False(VoiceHold.AmbiguousCommandHost("notepad.exe"));
+    }
+
     private static bool Scope(ScopeNode editor, ScopeNode owner, ScopeNode selection,
         bool contained = true, Func<bool>? stable = null, Func<ScopeNode, ScopeNode?>? parent = null) =>
         UiaVoiceEditor.ScopeMatches(editor, owner, selection,
             n => n.Pid == editor.Pid && n.Password == false && n.Enabled == true,
             n => n.Id, parent ?? (n => n.Parent), () => contained, stable ?? (() => true));
+
+    [Fact] public void ChildSelectionNeedsExactWholeTextLeafAndPassivePath()
+    {
+        var editor = new ScopeNode("editor");
+        var group = new ScopeNode("group", Parent: editor);
+        var child = new ScopeNode("text", Parent: group);
+        bool Check(ScopeNode owner, ScopeNode selection, Func<bool> exact, string blocked = "",
+            bool contained = true) => UiaVoiceEditor.ScopeMatches(editor, owner, selection,
+                n => n.Pid == editor.Pid && n.Password == false && n.Enabled == true,
+                n => n.Id, n => n.Parent, () => contained, () => true, exact, n => n.Id != blocked);
+        Assert.True(Check(child, child, () => true));
+        Assert.False(Check(child, child, () => false));
+        Assert.False(Check(child, child, () => throw new InvalidOperationException()));
+        Assert.False(Check(child, child, () => true, "group"));
+        Assert.False(Check(child, child, () => true, "text"));
+        Assert.False(Check(child, child, () => true, contained: false));
+        Assert.False(Check(child, group, () => true));
+        Assert.False(Check(editor, child, () => true));
+        Assert.False(Check(child, child with { Password = true }, () => true));
+        Assert.False(Check(child with { Pid = 3 }, child, () => true));
+    }
 
     [Fact] public void DocumentOwnerMayBeExactEditorOrVerifiedDescendant()
     {

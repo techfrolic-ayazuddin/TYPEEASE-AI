@@ -81,8 +81,11 @@ export class VoiceRecorder {
         if (generation === this.generation) this.reject("Microphone recording failed. Record again.");
       };
       for (const track of stream.getAudioTracks()) {
-        track.onmute = track.onended = () => {
-          if (generation === this.generation) this.reject("Microphone unavailable. Check your microphone and record again.");
+        track.onmute = () => {
+          if (generation === this.generation) this.reject("Microphone unavailable. Input muted.");
+        };
+        track.onended = () => {
+          if (generation === this.generation) this.reject("Microphone unavailable. Stream ended.");
         };
       }
       recorder.onstop = () => {
@@ -134,7 +137,8 @@ export class VoiceRecorder {
         if (!live()) return this.reject("Microphone unavailable. Check your microphone and record again.");
         analyser.getFloatTimeDomainData(samples);
         const level = Math.sqrt(samples.reduce((sum, n) => sum + n * n, 0) / samples.length);
-        if (level > 0.008) this.heard = true;
+        // Quiet input is advisory. Only digital zero throughout lacks signal.
+        if (level > 0) this.heard = true;
         const elapsed = performance.now() - this.started;
         this.tick(Math.min(elapsed, MAX_VOICE_MS), Math.min(1, level * 8));
         if (elapsed >= MAX_VOICE_MS)

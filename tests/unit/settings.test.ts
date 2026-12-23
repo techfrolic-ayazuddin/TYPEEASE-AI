@@ -13,7 +13,9 @@ describe("settings defaults", () => {
     expect(DEFAULT_SETTINGS).toEqual({
       version: SETTINGS_VERSION,
       voice: {
+        minutes: 2,
         enabled: false,
+        spokenCommands: false,
         showOverlay: true,
         autoInsert: false,
         feedbackSound: false,

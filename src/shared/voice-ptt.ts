@@ -1,4 +1,5 @@
 /** Dedicated background voice contract. Audio can only complete a main-authorized held session. */
+import { segment } from "./audio-segments";
 import { z } from "zod";
 import { VoiceAudioSchema } from "./voice";
 export type PttPhase =
@@ -24,8 +25,16 @@ export interface PttState {
   reduceMotion: boolean;
   feedbackSound: boolean;
   handsFree?: boolean;
+  minutes?: number;
+  manual?: boolean;
+  locked?: boolean;
+  scale?: number;
+  cancelledByUser?: boolean;
+  recovery?: import("./recovery").RecoveryView;
 }
 export const PttEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("segment"), session: z.string().uuid(), file: segment }).strict(),
+  z.object({ type: z.literal("finalized"), session: z.string().uuid(), stopFrame: z.number().int().positive().max(14400000) }).strict(),
   z.object({ type: z.literal("tracks-ended"), session: z.string().uuid() }).strict(),
   z.object({ type: z.literal("limit"), reason: z.enum(["duration", "size"]), session: z.string().uuid() }).strict(),
   z.object({ type: z.literal("stream-ready"), session: z.string().uuid() }).strict(),
@@ -35,7 +44,7 @@ export const PttEventSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("error"),
       session: z.string().uuid(),
-      reason: z.enum(["permission", "device", "recording", "empty"]),
+      reason: z.enum(["permission", "device", "recording", "empty", "muted", "ended"]),
     })
     .strict(),
 ]);
@@ -46,7 +55,9 @@ export function overlayState(state: PttState): PttState {
 export interface ReviewText { original: string; result: string }
 export interface PttAPI {
   state(): Promise<PttState>;
+  recover?(action:import("./recovery").RecoveryAction):Promise<boolean>;
   report(event: PttEvent): Promise<boolean | void>;
+  lock(session: string): Promise<boolean>;
   stop(session: string): Promise<void>;
   cancel(session: string): Promise<void>;
   reveal(session: string): Promise<ReviewText | null>;
@@ -88,6 +99,7 @@ export const NativeVoiceBeginSchema = z
     reason: z.string().max(100),
     diagnostic: NativeHoldDiagnosticSchema.optional(),
     host: z.enum(["chatgpt-desktop", "chrome", "edge", "firefox", "brave", "teams", "word", "notepad", "other"]).optional(),
+    adapter: z.enum(["none", "native-edit", "notepad-rich-edit", "uia-text", "hosted-uia-text", "word-nativeom"]).optional(),
     insertable: z.boolean(),
     rect: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).strict(),
   })

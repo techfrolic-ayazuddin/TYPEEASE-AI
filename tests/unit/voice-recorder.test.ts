@@ -23,7 +23,7 @@ class FakeRecorder {
     this.onstop?.();
   }
 }
-function fixture(sound = true, limit?: (reason: "duration" | "size") => void) {
+function fixture(sound: boolean | number = true, limit?: (reason: "duration" | "size") => void) {
   const stop = vi.fn(),
     close = vi.fn(async () => {});
   const track = { stop, readyState: "live", enabled: true, muted: false, onmute: null as (() => void) | null, onended: null as (() => void) | null };
@@ -38,7 +38,7 @@ function fixture(sound = true, limit?: (reason: "duration" | "size") => void) {
       createAnalyser() {
         return {
           fftSize: 256,
-          getFloatTimeDomainData: (samples: Float32Array) => samples.fill(sound ? 0.1 : 0),
+          getFloatTimeDomainData: (samples: Float32Array) => samples.fill(typeof sound === "number" ? sound : sound ? 0.1 : 0),
         };
       }
       createMediaStreamSource() {
@@ -173,6 +173,13 @@ describe("bounded microphone recorder lifecycle", () => {
     grant(f.stream);
     await expect(starting).rejects.toThrow("cancelled");
     expect(f.stop).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("preserves quiet nonzero input below the visual floor", async () => {
+    const f = fixture(0.0005);
+    await f.recorder.start("");
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(f.recorder.stop()).resolves.toMatchObject({ duration: 5000 });
     expect(vi.getTimerCount()).toBe(0);
   });
   it("rejects silence and clears microphone resources", async () => {

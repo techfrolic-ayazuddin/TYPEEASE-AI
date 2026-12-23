@@ -22,6 +22,7 @@ const api: PopupAPI = {
   onState: (callback) => {
     const listener = (_event: IpcRendererEvent, state: PopupState) => callback(state);
     ipcRenderer.on(POPUP_PRELOAD_CHANNELS.state, listener);
+    ipcRenderer.send("popup:subscribed");
     return () => {
       ipcRenderer.removeListener(POPUP_PRELOAD_CHANNELS.state, listener);
     };

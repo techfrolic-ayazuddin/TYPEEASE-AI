@@ -938,6 +938,7 @@ describe("privacy at the transport boundary", () => {
     "limits %s audio to transcription and routes only requested transcript work to writing",
     async (provider) => {
       const { prefs, requests, service, fetchFn, m, secrets, checkLogs } = setup();
+      prefs.writingStyle.dictionary.push("TranscriptCanary");
       prefs.voice = {
         ...prefs.voice,
         enabled: true,
@@ -996,7 +997,7 @@ describe("privacy at the transport boundary", () => {
         expect(write.url).toBe("https://api.groq.com/openai/v1/chat/completions");
         expect(write.auth).toBe("Bearer " + secrets.read("groq"));
         expect(write.body).toContain("TranscriptCanary");
-        expect(write.body).toContain("UnrelatedCanary");
+        expect(write.body).not.toContain("UnrelatedCanary");
         expect(write.body).not.toMatch(
           /AudioBytesCanary|SelectionCanary|AudioKeyCanary|WritingCanary|VoiceInstructionCanary/,
         );

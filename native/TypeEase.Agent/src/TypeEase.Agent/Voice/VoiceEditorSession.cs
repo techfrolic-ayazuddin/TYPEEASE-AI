@@ -65,6 +65,7 @@ internal sealed class VoiceEditorSession : IDisposable
         if (!result.Task.Wait(timeout)) { Reason = "adapter-timeout"; Dispose(); return false; }
         return !_stopped && result.Task.Result;
     }
+    internal bool CanAccept(string text) => Insertable && _original!.CanVerify(text);
     public bool Matches() => Insertable && Run(() => _original!.Matches(_editor!.Read()) && _editor.RangeUnchanged());
 
     internal bool FastFocus() => !_stopped && _original is { } original &&

@@ -186,6 +186,14 @@ describe("file transcription adapters", () => {
   });
 });
 describe("main-owned voice session", () => {
+  it("pins the selected transcription route at arm", async () => {
+    const f = fixture();
+    const before = { ...f.prefs.voice };
+    f.prefs.voice.model = "changed";
+    f.prefs.voice.provider = before.provider === "groq" ? "openai" : "groq";
+    await f.session.transcribe(f.clip());
+    expect(f.transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), before, expect.any(AbortSignal));
+  });
   it("requires explicit arm, keeps original and only copies on request", async () => {
     const f = fixture(),
       clip = f.clip();

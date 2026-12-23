@@ -482,3 +482,7 @@ PTT reads the shared saved preference in its existing session snapshot; settings
 Native protocol remains v4 and settings remain v5. The trusted main-window preload adds distribution.startupStatus(), distribution.updateState() and distribution.updateAction(action). Actions are a Zod enum: check, download, cancel, install. Read requests reject payloads. Sender, exact top frame and origin checks apply before service calls. No channel accepts feed URLs, publisher names, installer paths, filesystem access or raw updater events. update:changed carries a bounded application-owned status/progress object; installer verification and restart authority stay in main.
 
 Shutdown denies new IPC work while waiting for pending native writes, then closes storage. Startup status reflects the Windows registration query, including the user's Windows Startup Apps switch, rather than assuming the stored preference was applied.
+
+## Stage 15H
+
+Diagnostic voice target replies may include an adapter label (none, native-edit, notepad-rich-edit, uia-text, hosted-uia-text or word-nativeom). This optional field grants no authority. An insertion reply with inserted=false and reason editor-limits means the helper rejected capacity or control constraints. Retain review and do not retry automatically.

@@ -64,6 +64,18 @@ export class OfflineSession {
     clearTimeout(this.timer);
     this.detach();
   }
+  claim() {
+    const files = this.read();
+    this.released = true;
+    return {
+      session: this.id,
+      seconds: this.seconds,
+      stopFrame: this.cursor,
+      release:()=>this.capture.cancel(),
+      reason: this.reason ?? "unknown",
+      files,
+    };
+  }
   read() {
     if (!this.closed || this.released) throw new Error("Unavailable");
     return validateSegments(this.id, this.seconds, this.cursor, this.capture.stop());

@@ -7,3 +7,7 @@ export function smoothVoiceLevel(previous: number, rms: number, elapsedMs: numbe
   const level = previous + weight * (target - previous);
   return level < 0.005 ? 0 : level;
 }
+
+export function recordingClock(seconds: number) {
+  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+}

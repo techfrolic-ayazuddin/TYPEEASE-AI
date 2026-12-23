@@ -18,6 +18,11 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
 {
     internal enum AdapterSetup { Reject, CopyOnly, WordEligibility, Insertion }
 
+    // UIA Edit alone cannot distinguish a source buffer from an embedded command prompt.
+    internal static bool AmbiguousCommandHost(string process) =>
+        process.Equals("code.exe", StringComparison.OrdinalIgnoreCase) ||
+        process.Equals("code - insiders.exe", StringComparison.OrdinalIgnoreCase);
+
     internal static AdapterSetup PlanAdapter(UiaReadResult read, bool wordCandidate, bool autoInsert)
     {
         if (!VoiceTarget.Safe(read))
@@ -34,9 +39,11 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
     {
         public readonly string Id = id;
         public readonly AppIdentity App = app;
-        public readonly int[] Keys = keys;
+        public readonly int[] OriginalKeys = keys;
+        public int[] Keys = keys;
         public readonly VoiceKeyState Input = new(keys, handsFree);
-        public readonly bool HandsFree = handsFree;
+        public int Minutes = 2;
+        public bool HandsFree = handsFree;
         public VoiceKeyWatch? KeyWatch;
         public readonly bool Authorized = authorized;
         public readonly bool Diagnostics = diagnostics;
@@ -77,20 +84,35 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
     {
         var scoped = parameters is { ValueKind: JsonValueKind.Object } value && value.TryGetProperty("session", out _);
         var finish = scoped && parameters!.Value.TryGetProperty("finish", out var intent) && intent.ValueKind == JsonValueKind.True;
-        var p = finish ? Read(parameters, "shortcut", "session", "finish") :
+        var convert = scoped && parameters!.Value.TryGetProperty("lockShortcut", out _);
+        var p = convert ? Read(parameters, "shortcut", "session", "lockShortcut") : finish ? Read(parameters, "shortcut", "session", "finish") :
             scoped ? Read(parameters, "shortcut", "session") : Read(parameters, "shortcut");
         var keys = ShortcutKeys(p.GetProperty("shortcut").GetString() ?? "");
         if (!scoped) return SampleGesture(keys, Down, OnInputDesktop);
         var id = Id(p);
         lock (_gate)
         {
-            if (_session is not { } s || s.Id != id || !s.Keys.SequenceEqual(keys)) return "unknown";
+            if (_session is not { } s || s.Id != id || !s.OriginalKeys.SequenceEqual(keys)) return "unknown";
+            if (convert)
+            {
+                var shortcut = p.GetProperty("lockShortcut").GetString() ?? throw new ArgumentException();
+                var stopKeys = shortcut.Length == 0 ? Array.Empty<int>() : ShortcutKeys(shortcut);
+                if (s.Released) return "released";
+                if (s.HandsFree || s.StoppedAt.HasValue || Expired(s.Clock.ElapsedMilliseconds, false, null, s.Minutes))
+                    return "unknown";
+                if (HoldVeto(s) is { } denied) return denied;
+                if (SampleGesture(keys, Down, OnInputDesktop) != "held" || !s.Input.TryLatch(stopKeys))
+                    return s.Input.Veto ?? s.Input.Release ?? "unknown";
+                s.Keys = keys.Union(stopKeys).ToArray();
+                s.HandsFree = true;
+                return "latched";
+            }
             if (finish)
             {
                 // Ending capture does not manufacture a physical release or authorize insertion.
                 var now = s.Clock.ElapsedMilliseconds;
-                if (Expired(now, s.Released, s.StoppedAt)) return "lifetime-expired";
-                if (!OnInputDesktop() || ExtraModifier(keys)) return "unknown";
+                if (Expired(now, s.Released, s.StoppedAt, s.Minutes)) return "lifetime-expired";
+                if (!OnInputDesktop() || ExtraModifier(s.Keys)) return "unknown";
                 if ((s.Invalidation ?? s.Input.Veto ?? ForegroundVeto(s)) is { } invalid) return invalid;
                 if (!s.Released && s.Input.Check(Down) is { } reason && reason is not ("primary-released" or "modifier-released"))
                     return reason;
@@ -134,6 +156,13 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
         List<string> fields = ["session", "shortcut", "autoInsert"];
         if (diagnostics) fields.Add("diagnostics");
         if (handsFree) fields.Add("handsFree");
+        var minutes = 2;
+        if (parameters is { ValueKind: JsonValueKind.Object } args && args.TryGetProperty("minutes", out var duration))
+        {
+            fields.Add("minutes");
+            if (duration.ValueKind != JsonValueKind.Number || !duration.TryGetInt32(out minutes) || minutes is not (5 or 10 or 15))
+                throw new ArgumentException("Invalid voice duration");
+        }
         var p = Read(parameters, fields.ToArray());
         string? host = null;
         var clock = Stopwatch.StartNew();
@@ -144,7 +173,7 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
         var shortcut = p.GetProperty("shortcut").GetString() ?? "";
         var keys = ShortcutKeys(shortcut);
         var authorized = p.GetProperty("autoInsert").GetBoolean();
-        if (handsFree && (authorized || !OnInputDesktop())) return Reject("target-unavailable", "app-policy");
+        if (handsFree && !OnInputDesktop()) return Reject("target-unavailable", "app-policy");
         lock (_gate)
         {
             if (_session is not null) return Reject("busy", "busy");
@@ -155,7 +184,7 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
             if (app is null) return Reject("target-unavailable", "no-foreground");
             if (!Allowed(app, rules(), parentPid)) return Reject("target-unavailable", "app-policy");
             // Install vetoes before the potentially slow UIA read. No gap during target validation.
-            var current = new Session(id, app, keys, authorized, null, diagnostics, handsFree);
+            var current = new Session(id, app, keys, authorized, null, diagnostics, handsFree) { Minutes = minutes };
             _session = current;
             stage = "focus-monitor-init";
             var readyDiagnostic = "monitor-ready";
@@ -171,7 +200,7 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
                 var earlyVeto = HoldVeto(current);
                 if (earlyVeto is not null) { End(); return Reject(earlyVeto, earlyVeto); }
                 readyDiagnostic = read.VoiceDiagnostic ?? "monitor-ready";
-                var setup = PlanAdapter(read, word, authorized);
+                var setup = PlanAdapter(read, word, authorized && !AmbiguousCommandHost(app.ProcessName));
                 if (setup == AdapterSetup.Reject) { End(); return Reject(ReadFailure(read), readyDiagnostic); }
                 stage = "adapter-setup";
                 current.NativeFocus = read.NativeFocus;
@@ -216,7 +245,10 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
             var reasonCode = !authorized ? "auto-insert-disabled" : insertable ? "" : "caret-insertion-unverified";
             var bounds = new { x = rect.left, y = rect.top, width = rect.right - rect.left, height = rect.bottom - rect.top };
             return diagnostics
-                ? new { ok = true, reason = reasonCode, insertable, rect = bounds, diagnostic = readyDiagnostic, host, operation = "editor-verified", nativeMs = clock.ElapsedMilliseconds }
+                ? new { ok = true, reason = reasonCode, insertable, rect = bounds, diagnostic = readyDiagnostic, host,
+                    adapter = !insertable ? "none" : current.Target is null ? current.Editor!.Adapter :
+                        current.Target.Kind == VoiceEditKind.Edit ? "native-edit" : "notepad-rich-edit",
+                    operation = "editor-verified", nativeMs = clock.ElapsedMilliseconds }
                 : new { ok = true, reason = reasonCode, insertable, rect = bounds };
         }
     }
@@ -272,11 +304,14 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
     };
     private bool Foreground(Session s) => (nint)PInvoke.GetForegroundWindow() == s.App.Hwnd &&
         AppIdentity.GetWindowProcessId((HWND)s.App.Hwnd) == s.App.ProcessId && Allowed(s.App, rules(), parentPid);
+    // A sealed toggle still has to pass all key-up, desktop and original target checks in Valid.
+    internal static bool CanDeliver(bool released, bool handsFree, long? stoppedAt) =>
+        stoppedAt.HasValue && (handsFree || released);
     private const long RecordingMs = 120_000;
-    internal static bool Expired(long age, bool released, long? stoppedAt) =>
-        // 120 s audio plus bounded setup and IPC slack. Processing gets its own
-        // two 60 s operations plus drain and delivery margin. Neither grants paste.
-        stoppedAt is long stop ? age - stop >= 135_000 : released || age >= RecordingMs + 25_000;
+    internal static bool Expired(long age, bool released, long? stoppedAt, int minutes = 2) =>
+        // Preserve the short-mode watchdog. Stop starts the same bounded delivery window for every mode.
+        stoppedAt is long stop ? age - stop >= 135_000 : released ||
+            (minutes == 2 ? age >= RecordingMs + 25_000 : age >= minutes * 60_000L + 25_000);
 
     private void Tick(Session s)
     {
@@ -284,9 +319,9 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
         {
             if (_session != s) return;
             var veto = s.Invalidation ?? s.Input.Veto ?? ForegroundVeto(s);
-            if (Expired(s.Clock.ElapsedMilliseconds, s.Released, s.StoppedAt)) veto ??= "lifetime-expired";
+            if (Expired(s.Clock.ElapsedMilliseconds, s.Released, s.StoppedAt, s.Minutes)) veto ??= "lifetime-expired";
             if (s.HandsFree && (!OnInputDesktop() || ExtraModifier(s.Keys))) veto ??= "target-unavailable";
-            var release = s.Released ? null : s.Input.Check(Down);
+            var release = s.Released ? null : s.Input.PollRelease(Down);
             if (release is not (null or "primary-released" or "modifier-released")) veto ??= release;
             if (veto is not null)
             {
@@ -330,25 +365,39 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
         lock (_gate)
         {
             var s = _session;
-            if (s is null || s.Id != id || !s.Authorized || !s.Released || s.Target is null && s.Editor?.Insertable != true)
+            if (s is null || s.Id != id || !s.Authorized || !CanDeliver(s.Released, s.HandsFree, s.StoppedAt) || s.Target is null && s.Editor?.Insertable != true)
                 return new { inserted = false, reason = "copy-only" };
             try
             {
-                bool Live() => !s.Invalidated && !s.Input.Invalidated && _session == s && s.Clock.ElapsedMilliseconds < 240_000 && Foreground(s);
+                bool Live() => !s.Invalidated && !s.Input.Invalidated && _session == s && (s.Minutes > 2 || s.Clock.ElapsedMilliseconds < 240_000) &&
+                    !Expired(s.Clock.ElapsedMilliseconds, s.Released, s.StoppedAt, s.Minutes) && OnInputDesktop() && Foreground(s);
+                bool Fits() => s.Target?.CanAccept(text) ?? s.Editor!.CanAccept(text);
+                if (!Live()) return new { inserted = false, reason = "target-changed" };
+                if (!Fits()) return new { inserted = false, reason = "editor-limits" };
+                bool Released() => !Down(0x11) && !Down(0x12) && !s.Keys.Any(Down) &&
+                    !Down(0x10) && !Down(0x5B) && !Down(0x5C);
                 bool Valid()
                 {
-                    if (!Live() || Down(0x11) || Down(0x12) || s.Keys.Any(Down) || Down(0x10) || Down(0x5B) || Down(0x5C)) return false;
+                    if (!Live() || !Released()) return false;
                     var read = uia.Read(s.App, TimeSpan.FromMilliseconds(500), forVoice: true);
                     var same = s.Target is not null ? s.Target.Matches(VoiceTarget.Capture(s.App, read)) :
                         read.RuntimeId == s.RuntimeId && (VoiceTarget.Safe(read) || WordCandidate(s.App, read)) && s.Editor!.Matches();
-                    return same && Live();
+                    return same && Fits() && Live();
+                }
+                if (s.Target is { } native && native.Direct)
+                {
+                    var direct = native.Replace(text, Valid, () => Live() && Released() &&
+                        VoiceTarget.Focus(s.App) == native.Control, () => Live() ? VoiceTarget.Capture(s.App,
+                        uia.Read(s.App, TimeSpan.FromMilliseconds(500), forVoice: true)) : null);
+                    return new { inserted = direct.Inserted, reason = direct.Reason };
                 }
                 uint stagedSequence = 0;
                 var result = VoicePaste.Execute(Valid, () => vault.Snapshot(), () => ClipboardVault.SequenceNumber,
                     snapshot => stagedSequence = vault.WriteReplacementText(text, snapshot), (snapshot, sequence) => vault.Restore(snapshot, sequence),
-                    () => s.Target is not null
-                        ? Live() && VoiceTarget.Paste(s.Target.Control) &&
-                            s.Target.Applied(VoiceTarget.Capture(s.App, uia.Read(s.App, TimeSpan.FromMilliseconds(500), forVoice: true)), text)
+                    () => s.Target is { } rich
+                        ? Live() && Released() && VoiceTarget.Focus(s.App) == rich.Control &&
+                            ClipboardVault.SequenceNumber == stagedSequence && rich.Paste() &&
+                            rich.Applied(VoiceTarget.Capture(s.App, uia.Read(s.App, TimeSpan.FromMilliseconds(500), forVoice: true)), text)
                         : s.Editor!.PasteAndVerify(text, Live, () => ClipboardVault.SequenceNumber == stagedSequence));
                 return new { inserted = result.Inserted, reason = result.Reason };
             }

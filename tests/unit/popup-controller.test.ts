@@ -433,6 +433,23 @@ describe("PopupController", () => {
     expect(view.last.providerName).toBe("OpenRouter");
   });
 
+  it("keeps a new grammar action open after copying a previous result", async () => {
+    controller.open(capture(), null);
+    await vi.advanceTimersByTimeAsync(2000);
+    controller.handleAction({ type: "copy" });
+    await vi.advanceTimersByTimeAsync(160);
+    expect(view.last.copied).toBe(true);
+    controller.handleAction({ type: "set-mode", mode: "grammar" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(view.last).toMatchObject({
+      phase: "result",
+      mode: "grammar",
+      visible: true,
+      closing: false,
+    });
+    expect(view.hidden).toBe(0);
+  });
+
   it("does not touch the clipboard on open; copies only on click, then closes", async () => {
     controller.open(capture(), null);
     controller.handleAction({ type: "copy" }); // Too early: no result yet.

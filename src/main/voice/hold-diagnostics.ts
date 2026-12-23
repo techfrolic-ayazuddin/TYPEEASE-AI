@@ -1,3 +1,4 @@
+import { failures, knownModel } from "./speech-policy";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,6 +6,15 @@ import { join } from "node:path";
 import type { PttPhase } from "../../shared/voice-ptt";
 
 const steps = [
+  "batch-start",
+  "segment-dispatch",
+  "segment-result",
+  "batch-cancel",
+  "batch-complete",
+  "batch-duplicate",
+  "batch-cleanup",
+  "format-dispatch",
+  "format-result",
   "segment-sealed", "segment-cleanup", "event-rejected", "capture-limit", "stop-requested", "recorder-finalized", "processing-complete", "state-transition", "tracks-ended",
   "hold-claimed", "hold-retained", "hold-rearmed", "hold-cleanup", "stream-ready", "recorder-started",
   "native-operation", "overlay-focus", "diagnostic-ready", "diagnostic-pulse", "app-ready", "runtime-ready",
@@ -13,19 +23,49 @@ const steps = [
   "policy-acknowledged", "target-request", "target-returned", "native-hold", "target-host", "hold-threshold",
   "overlay-preparing", "overlay-shown", "overlay-renderer", "microphone-request", "microphone-ready",
   "native-cancelled", "session-cancelled", "released", "listening", "failed",
-  "audio-received", "transcript-available", "inserted", "copy-available",
+  "target-adapter", "delivery", "audio-received", "transcript-available", "inserted", "copy-available",
   "released-before-listening", "processing", "copied", "copy-failed", "overlay-dismissed",
 ] as const;
 export type VoiceDiagnosticStep = (typeof steps)[number];
 export type VoiceDiagnosticTrace = (
   step: VoiceDiagnosticStep,
   code?: string,
-  context?: { stopToFinalMs?:number; sequence?:number; durationMs?:number; byteLength?:number; finalizedUs?:number; bufferedBytes?:number; continuity?:"contiguous"; callback?: number; attempt?: number; phase?: PttPhase; elapsedMs?: number; session?: string; nativeMs?: number },
+  context?: {
+    provider?: string;
+    model?: string;
+    queueDepth?: number;
+    completed?: number;
+    requestMs?: number;
+    stopToFinalMs?: number;
+    sequence?: number;
+    durationMs?: number;
+    byteLength?: number;
+    finalizedUs?: number;
+    bufferedBytes?: number;
+    continuity?: "contiguous";
+    callback?: number;
+    attempt?: number;
+    phase?: PttPhase;
+    elapsedMs?: number;
+    session?: string;
+    nativeMs?: number;
+    transcriptUnits?: number;
+    recordingMs?: number;
+  },
 ) => void;
 
 // Keep the disk format independent of electron-log formatting and rotation. The vocabulary is closed
 // even when diagnostics receive a code from an IPC result.
 const codes = new Set([
+  ...failures,
+  "none", "native-edit", "notepad-rich-edit", "uia-text", "hosted-uia-text", "word-nativeom",
+  "editor-limits", "target-changed", "copy-only", "clipboard-or-target-changed", "helper-unavailable", "insertion-unverified-check-target", "clipboard-restore-failed", "inserted", "review-only",
+  "partial",
+  "complete",
+  "failed",
+  "cancelled",
+  "duplicate",
+  "released",
   "capacity", "discarded", "hands-free", "push-to-talk", "duplicate-stop", "unexpected-audio", "duration", "size", "capture-timeout", "finalization-timeout",
   "hold-retained", "acknowledged", "unconfirmed",
   "primary-released", "modifier-released", "primary-state-unconfirmed", "modifier-state-unconfirmed",
@@ -77,26 +117,49 @@ export function createVoiceDiagnostics(
   let writable = true;
   const trace: VoiceDiagnosticTrace = (step, code, context) => {
     if (!writable || !steps.includes(step)) return;
-    if (seq >= 20000) { writable = false; return; }
-    const row = JSON.stringify({
-      seq: ++seq, sinceReadyMs: Math.round(performance.now() - started), step,
-      code: code === undefined || codes.has(code) ? code : "unknown",
-      callback: nonnegativeInteger(context?.callback),
-      attempt: nonnegativeInteger(context?.attempt),
-      session: context?.session && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(context.session)
-        ? context.session : undefined,
-      stopToFinalMs: nonnegativeInteger(context?.stopToFinalMs),
-      segment: nonnegativeInteger(context?.sequence),
-      durationMs: context?.durationMs !== undefined && context.durationMs > 0 && context.durationMs <= 60000 && Number.isInteger(context.durationMs * 16) ? context.durationMs : undefined,
-      bytes: nonnegativeInteger(context?.byteLength),
-      finalizedUs: nonnegativeInteger(context?.finalizedUs),
-      bufferedBytes: nonnegativeInteger(context?.bufferedBytes),
-      continuity: context?.continuity === "contiguous" ? "contiguous" : undefined,
-      nativeMs: nonnegativeInteger(context?.nativeMs),
-      phase: context?.phase && phases.has(context.phase) ? context.phase : undefined,
-      elapsedMs: nonnegativeInteger(context?.elapsedMs),
-      ...(seq === 1 && { run, pid: process.pid, ...build }),
-    }) + "\n";
+    if (seq >= 20000) {
+      writable = false;
+      return;
+    }
+    const row =
+      JSON.stringify({
+        seq: ++seq,
+        sinceReadyMs: Math.round(performance.now() - started),
+        step,
+        code: code === undefined || codes.has(code) ? code : "unknown",
+        callback: nonnegativeInteger(context?.callback),
+        attempt: nonnegativeInteger(context?.attempt),
+        session:
+          context?.session &&
+          /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(context.session)
+            ? context.session
+            : undefined,
+        stopToFinalMs: nonnegativeInteger(context?.stopToFinalMs),
+        provider:
+          context?.provider === "groq" || context?.provider === "openai" ? context.provider : undefined,
+        model: knownModel(context?.provider, context?.model) ? context?.model : undefined,
+        queueDepth: nonnegativeInteger(context?.queueDepth),
+        completed: nonnegativeInteger(context?.completed),
+        requestMs: nonnegativeInteger(context?.requestMs),
+        segment: nonnegativeInteger(context?.sequence),
+        durationMs:
+          context?.durationMs !== undefined &&
+          context.durationMs > 0 &&
+          context.durationMs <= 60000 &&
+          Number.isInteger(context.durationMs * 16)
+            ? context.durationMs
+            : undefined,
+        bytes: nonnegativeInteger(context?.byteLength),
+        finalizedUs: nonnegativeInteger(context?.finalizedUs),
+        bufferedBytes: nonnegativeInteger(context?.bufferedBytes),
+        continuity: context?.continuity === "contiguous" ? "contiguous" : undefined,
+        transcriptUnits: nonnegativeInteger(context?.transcriptUnits),
+        recordingMs: nonnegativeInteger(context?.recordingMs),
+        nativeMs: nonnegativeInteger(context?.nativeMs),
+        phase: context?.phase && phases.has(context.phase) ? context.phase : undefined,
+        elapsedMs: nonnegativeInteger(context?.elapsedMs),
+        ...(seq === 1 && { run, pid: process.pid, ...build }),
+      }) + "\n";
     try {
       if (seq === 1) writeFileSync(path, row, { flag: "wx", mode: 0o600 });
       else appendFileSync(path, row, { flag: "a" });

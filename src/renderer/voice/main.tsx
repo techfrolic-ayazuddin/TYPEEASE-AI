@@ -1,18 +1,18 @@
 /** Background Voice Typing view and session-bound microphone bridge. */
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Check, CircleAlert, LoaderCircle, Mic, X } from "lucide-react";
+import { Check, CircleAlert, LoaderCircle, LockKeyhole, Mic, X } from "lucide-react";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/noto-sans-devanagari";
 import "../main/index.css";
 import "./voice.css";
 import type { PttAPI, PttEvent, PttState } from "../../shared/voice-ptt";
-import { liveCapture } from "../../shared/capture-policy";
+import { ExtendedRecorder } from "./extended-recorder";
 import { voicePresentation } from "../../shared/voice-presentation";
 import { TranscriptReview } from "./TranscriptReview";
 import { Button, IconButton } from "../../shared/ui/Button";
 import { VoiceRecorder } from "../main/voice/recorder";
-import { smoothVoiceLevel } from "./waveform";
+import { recordingClock, smoothVoiceLevel } from "./waveform";
 
 declare global {
   interface Window {
@@ -47,6 +47,7 @@ function playReleaseTone() {
 export function VoiceIndicator() {
   const [state, setState] = useState<PttState | null>(null);
   const [seconds, setSeconds] = useState(0);
+  const [quiet, setQuiet] = useState(false);
   const wave = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -57,19 +58,43 @@ export function VoiceIndicator() {
     let stopped = "";
     let envelope = 0;
     let sampledAt = 0;
+    let lastSignal = 0;
+    let lastSecond = 0;
+    const bars = Array<number>(9).fill(0);
     const reportError = (session: string, reason: RecorderError) =>
       void window.typeEaseVoice.report({ type: "error", session, reason });
-    const recorder = new VoiceRecorder(
-      (elapsed, level) => {
+    let extended: ExtendedRecorder | undefined;
+    let paint: number | undefined;
+    const tick = (elapsed:number, level:number) => {
         if (latest?.phase !== "listening") return;
-        setSeconds(Math.floor(elapsed / 1000));
+        if (level > 0.01) lastSignal = elapsed;
+        const second = Math.floor(elapsed / 1000);
+        if (second !== lastSecond) {
+          lastSecond = second;
+          setSeconds(second);
+          setQuiet(elapsed - lastSignal >= 4000);
+        }
         envelope = smoothVoiceLevel(envelope, level, elapsed - sampledAt);
         sampledAt = elapsed;
-        wave.current?.style.setProperty("--voice-level", envelope.toFixed(3));
-      },
-      () => {
+        bars.shift();
+        bars.push(envelope);
+        if (paint !== undefined) return;
+        paint = requestAnimationFrame(() => {
+          paint = undefined;
+          const meter = wave.current;
+          if (!meter || latest?.phase !== "listening") return;
+          bars.forEach((value, index) => {
+            const bar = meter.children[index] as HTMLElement;
+            const height = Math.round(3 + 15 * value) + "px";
+            if (bar.style.height !== height) bar.style.height = height;
+          });
+        });
+      };
+    const recorder = new VoiceRecorder(tick,
+      (message) => {
         if (latest && ["preparing", "listening", "stopping"].includes(latest.phase)) {
-          reportError(latest.session, "recording");
+          reportError(latest.session, message.endsWith("Input muted.") ? "muted" :
+            message.endsWith("Stream ended.") ? "ended" : "recording");
         }
       },
       (reason) => {
@@ -86,6 +111,10 @@ export function VoiceIndicator() {
     );
     const invalidate = () => {
       generation++;
+      if (paint !== undefined) cancelAnimationFrame(paint);
+      paint = undefined;
+      extended?.cancel();
+      extended = undefined;
       recorder.cancel();
     };
     const accept = (next: PttState) => {
@@ -93,13 +122,21 @@ export function VoiceIndicator() {
       setState(next);
       document.documentElement.classList.toggle("reduce-motion", next.reduceMotion);
       if (next.phase === "preparing" && started !== next.session) {
-        recorder.cancel();
+        invalidate();
         started = next.session;
         stopped = "";
         const current = ++generation;
         envelope = 0;
         sampledAt = 0;
+        bars.fill(0);
+        lastSignal = lastSecond = 0;
+        setQuiet(false);
         setSeconds(0);
+        if ((next.minutes ?? 2) > 2) {
+          extended = new ExtendedRecorder(next, window.typeEaseVoice.report, tick);
+          void extended.start();
+          return;
+        }
         void recorder
           .start(next.deviceId, async () => {
             if (current !== generation) return false;
@@ -121,6 +158,11 @@ export function VoiceIndicator() {
       } else if (next.phase === "stopping" && stopped !== next.session) {
         stopped = next.session;
         const current = generation;
+        if (extended) {
+          extended.stop();
+          if (next.feedbackSound) playReleaseTone();
+          return;
+        }
         void recorder
           .stop()
           .then(async (audio) => {
@@ -158,67 +200,77 @@ export function VoiceIndicator() {
     };
   }, []);
 
-  if (!state || state.phase === "idle" || state.phase === "cancelled") return null;
+  if (!state || state.phase === "idle" || (state.phase === "cancelled" && !state.cancelledByUser)) return null;
   const { phase, message } = state;
   const { expanded, processing } = voicePresentation(phase);
   const listening = phase === "listening";
-  const remaining = liveCapture.durationMs / 1000 - seconds;
-  const controls = state.handsFree && (phase === "preparing" || listening);
-  const StatusIcon = phase === "completed" ? Check : phase === "error" ? CircleAlert : processing ? LoaderCircle : Mic;
+  const remaining = Math.max(0, (state.minutes ?? 2) * 60 - seconds);
+  const controls = listening || ["preparing", "transcribing", "improving"].includes(phase);
+  const mode = state.manual ? "Recording" : state.locked ? "Locked" : state.handsFree ? "Hands-free" : "Listening";
+  const label = phase === "cancelled" ? "Cancelled" : phase === "preparing" ? "Preparing…" :
+    listening ? mode : message;
+  const StatusIcon = phase === "completed" ? Check : phase === "cancelled" ? X :
+    phase === "error" ? CircleAlert : processing ? LoaderCircle : state.locked ? LockKeyhole : Mic;
   return (
     <main
       className="voice-pill"
       data-phase={phase}
       data-expanded={expanded}
-      data-controls={controls}
+      data-locked={state.locked}
       aria-label="TypeEase Voice Typing"
       onKeyDown={(event) => {
         if ((expanded || controls) && event.key === "Escape" && !event.repeat) {
           event.preventDefault();
+          if(state.recovery){
+            if(state.recovery.busy)void window.typeEaseVoice.recover?.({session:state.session,revision:state.recovery.revision,action:"abort"});
+            else window.dispatchEvent(new Event("conceal-transcript"));
+            return;
+          }
           void window.typeEaseVoice.cancel(state.session);
         }
       }}
     >
       <div className="voice-symbol" aria-hidden="true">
-        <StatusIcon size={16} className={processing ? "voice-spinner" : undefined} />
+        <StatusIcon key={phase} size={17} className={processing ? "voice-spinner" : undefined} />
       </div>
-      <div className="voice-status" role="status">
-        <span>{listening && remaining <= 10 ? (remaining ? `Listening · ${remaining}s left` : "Stopping…") : listening ? (controls ? "Listening · Hands-free" : "Listening") : message}</span>
+      <div className="voice-status">
+        <span role="status" aria-atomic="true">{label}
+          {listening && <span className="sr-only">{state.handsFree ? " Recording hands-free." : " Release to finish."}
+            {remaining <= 10 ? " Recording limit approaching." : quiet ? " Quiet input." : ""}</span>}
+        </span>
+        {listening && (
+          <div className="voice-meter" aria-hidden="true">
+            <time className="voice-timer">{recordingClock(seconds)}{(state.minutes ?? 2) > 2 && " / " + state.minutes + ":00"}</time>
+            <div className="voice-wave" ref={wave} hidden={remaining <= 10 || quiet}>
+              {Array.from({ length: 9 }, (_, index) => <i key={index} />)}
+            </div>
+            {remaining <= 10 ? <strong>{remaining}s left</strong> : quiet ? "Quiet input" : null}
+          </div>
+        )}
       </div>
-      {listening && (
-        <>
-          {!controls && <div className="voice-wave" ref={wave} aria-hidden="true">
-            <i /><i /><i /><i /><i /><i /><i />
-          </div>}
-          <time className="voice-timer" aria-label="Recording duration">
-            {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
-          </time>
-        </>
-      )}
-      {controls && (
-        <div className="voice-termination">
-          <span id="voice-actions-help">
-            Stop sends audio for transcription. Cancel discards it. Esc cancels and also goes to your editor.
-          </span>
-          <Button type="button" size="sm" aria-describedby="voice-actions-help" disabled={!listening}
-            onClick={() => void window.typeEaseVoice.stop(state.session)}>Stop</Button>
-          <Button type="button" size="sm" variant="secondary" aria-describedby="voice-actions-help"
-            onClick={() => void window.typeEaseVoice.cancel(state.session)}>Cancel</Button>
-        </div>
-      )}
+      {listening && (state.handsFree ?
+        <Button key="stop" type="button" size="sm" title="Stop and transcribe"
+          onClick={event => { if (event.detail < 2) void window.typeEaseVoice.stop(state.session); }}>Stop</Button> :
+        <Button key="lock" type="button" size="sm" variant="secondary"
+          title="Keep recording hands-free after release."
+          onClick={() => void window.typeEaseVoice.lock(state.session)}><LockKeyhole aria-hidden="true" />Lock</Button>)}
+      {controls && <IconButton label={phase === "improving" ? "Cancel formatting and review original" : "Cancel dictation"}
+        size="icon-sm" onClick={() => void window.typeEaseVoice.cancel(state.session)}>
+        <X aria-hidden="true" />
+      </IconButton>}
       {expanded && (
         <>
           {phase === "review" && (
-            <TranscriptReview key={state.session} session={state.session} processed={state.processed} />
+            <TranscriptReview key={state.session+"-"+state.recovery?.revision} recovery={state.recovery} session={state.session} processed={state.processed} />
           )}
-          <IconButton
+          {!state.recovery && <IconButton
             className="voice-close"
             label="Close Voice Typing"
             size="icon-sm"
             onClick={() => void window.typeEaseVoice.cancel(state.session)}
           >
             <X aria-hidden="true" />
-          </IconButton>
+          </IconButton>}
         </>
       )}
     </main>

@@ -157,6 +157,9 @@ it("pins independent native safety ceilings to the live profile", () => {
   );
   expect(cs).toContain("RecordingMs = " + liveCapture.durationMs + ";");
   expect(cs).toContain("age >= RecordingMs + " + (liveCapture.setupMs + liveCapture.handoffMs + 2000));
+  expect(cs).toContain("minutes == 2 ? age >= RecordingMs");
+  expect(cs).toContain("age >= minutes * 60000L + 25000");
+  expect(cs).toContain("minutes is not (5 or 10 or 15)");
   expect(cs).toContain("age - stop >= " + (liveCapture.processingMs + 5000));
   expect(() => offlinePolicy(901)).toThrow();
   expect(() => offlinePolicy(30, 16)).toThrow();

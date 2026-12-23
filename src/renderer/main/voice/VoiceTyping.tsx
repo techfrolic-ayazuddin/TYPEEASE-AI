@@ -13,7 +13,7 @@ import { microphoneError, VoiceRecorder } from "./recorder";
 
 const modes = {
   original: "Original Transcript",
-  improve: "Auto Improve",
+  improve: "Smart Clean",
   professional: "Professional",
   friendly: "Friendly",
   concise: "Concise",
@@ -48,7 +48,7 @@ export function VoiceTyping() {
         onClose={() => setOpen(false)}
         title="Voice typing"
         icon={<Mic />}
-        description="Record a short thought, then review and copy it."
+        description="Record your voice, then review and copy the transcript."
         width={520}
       >
         {open && <VoiceWorkspace />}
@@ -162,6 +162,11 @@ function VoiceWorkspace() {
     try {
       const armed = await window.electronAPI.voice.arm();
       if (generation !== epoch.current) return;
+      if (armed.overlay) {
+        setPhase("idle");
+        setNotice("Use Stop or Cancel in the recording overlay. Keep this window focused.");
+        return;
+      }
       id.current = armed.session;
       finishAtLimit.current = () => {
         if (generation !== epoch.current) return;
@@ -264,6 +269,17 @@ function VoiceWorkspace() {
         />
       </div>
       <fieldset disabled={busy} className="grid gap-4 disabled:opacity-70">
+        <Field label="Extended dictation (Beta)">
+          <select className={control} aria-label="Maximum recording time" value={settings.minutes}
+            onChange={e => save({minutes:Number(e.target.value) as VoiceSettings["minutes"]})}>
+            <option value="2">2 minutes (standard)</option>
+            {[5,10,15].map(n=><option key={n} value={n}>{n} minutes</option>)}
+          </select>
+          <span className="text-small text-fg-muted">
+            Record for up to 15 minutes. Longer recordings are processed in smaller sections so you can recover available text if transcription fails.
+            {settings.minutes > 2 && <> At Stop or {settings.minutes} minutes, TypeEase sends one request per minute or partial minute to {settings.provider === "groq" ? "Groq" : "OpenAI"}. Charges may apply. Partial or retried results require review. Text and failed audio stay in memory for up to five minutes after processing.</>}
+          </span>
+        </Field>
         <Field label="Transcription provider">
           <select
             className={control}
@@ -313,9 +329,10 @@ function VoiceWorkspace() {
           Device names become available after your first explicit microphone permission.
         </p>
         <VoiceLanguageFields settings={settings} save={save} disabled={busy} />
-        <Field label="Writing mode">
+        <Field label="Smart Formatting">
           <select
             className={control}
+            aria-label="Smart Formatting"
             value={settings.mode}
             onChange={(e) => save({ mode: VoiceModeSchema.parse(e.target.value) })}
           >
@@ -326,6 +343,18 @@ function VoiceWorkspace() {
             ))}
           </select>
         </Field>
+        <p className="text-small text-fg-muted">
+          Original Transcript with Keep Original skips writing AI. Smart Clean adds punctuation
+          and removes hesitation. Formatting or language conversion can add one paid writing request.
+        </p>
+        <label className="flex items-center gap-2 text-body text-fg">
+          <input type="checkbox" checked={settings.spokenCommands} disabled={busy || settings.mode === "original"}
+            onChange={(e) => save({ spokenCommands: e.target.checked })} />
+          Spoken formatting commands
+        </label>
+        <p className="text-caption text-fg-subtle">
+          In formatted modes, say “new paragraph” or “नई लाइन” to change the layout. Commands only edit text.
+        </p>
         {settings.mode === "custom" && (
           <Field label="Custom Instructions">
             <textarea
@@ -363,7 +392,7 @@ function VoiceWorkspace() {
         </div>
         <meter aria-label="Microphone activity" min={0} max={1} value={level} className="mt-3 h-2 w-full" />
         <p className="mt-2 text-caption text-fg-subtle">
-          Maximum 2 minutes / 8 MB. Losing window focus stops recording and processing.
+          {settings.minutes > 2 ? "Use the overlay to stop extended recording." : "Maximum 2 minutes / 8 MB."} Losing window focus stops recording and processing.
         </p>
       </div>
       <div className="flex flex-wrap gap-2">

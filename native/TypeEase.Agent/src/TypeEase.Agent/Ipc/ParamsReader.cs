@@ -117,16 +117,18 @@ internal static class ParamsReader
     public static ClipboardCopyParams ReadClipboardCopy(JsonElement? parameters)
     {
         var root = RequireObject(parameters, "params");
-        RejectUnknown(root, ["text"], "params");
+        // Only the explicit review Copy operation can exceed the selection bound.
+        var dictation = root.TryGetProperty("dictation", out var flag) && flag.ValueKind == JsonValueKind.True;
+        RejectUnknown(root, dictation ? ["text", "dictation"] : ["text"], "params");
         if (!root.TryGetProperty("text", out var value) || value.ValueKind != JsonValueKind.String)
         {
             throw JsonRpcException.InvalidParams("params.text must be a string");
         }
 
         var text = value.GetString()!;
-        if (string.IsNullOrWhiteSpace(text) || text.Length > SelectionFilter.MaxLength)
+        if (string.IsNullOrWhiteSpace(text) || text.Contains('\0') || text.Length > (dictation ? 180_014 : SelectionFilter.MaxLength))
         {
-            throw JsonRpcException.InvalidParams("params.text must be 1 to 100000 characters");
+            throw JsonRpcException.InvalidParams("Invalid clipboard text or length");
         }
 
         return new ClipboardCopyParams(text);

@@ -1,4 +1,4 @@
-/** Offline-only, synchronous sample sink for a single mono AudioWorklet input. */
+/** Synchronous sample sink for a single mono AudioWorklet input. */
 import { offlinePolicy, rate, segmentFrames, wavHeader } from "../../../shared/capture-policy";
 
 export type Segment = {
@@ -74,25 +74,29 @@ export class PcmCapture {
     if (this.ended || this.discarded) return 0;
     if (offset !== this.frames || !input.length) return this.invalid();
     const take = Math.min(input.length, this.policy.frames - this.frames);
-    for (let i = 0; i < take; i++) {
-      const value = input[i];
-      if (!Number.isFinite(value)) return this.invalid();
+    let i = 0;
+    while (i < take) {
       if (!this.block) {
         this.block = new DataView(
           new ArrayBuffer(wavHeader + 2 * Math.min(segmentFrames, this.policy.frames - this.frames)),
         );
         this.peak = Math.max(this.peak, this.bufferedBytes);
       }
-      this.block.setInt16(
-        wavHeader + 2 * (this.frames % segmentFrames),
-        Math.max(-32768, Math.min(32767, Math.round(value * 32768))),
-        true,
-      );
-      this.frames++;
-      if (this.frames % segmentFrames === 0 || this.frames === this.policy.frames) {
+      // Compute segment boundaries once per input span, not per sample.
+      const block = this.block;
+      let byte = wavHeader + 2 * (this.frames % segmentFrames);
+      const count = Math.min(take - i, (block.byteLength - byte) / 2);
+      const end = i + count;
+      for (; i < end; i++, byte += 2) {
+        const value = input[i];
+        if (!Number.isFinite(value)) return this.invalid();
+        block.setInt16(byte, Math.max(-32768, Math.min(32767, Math.round(value * 32768))), true);
+      }
+      this.frames += count;
+      if (byte === block.byteLength) {
         if (this.frames === this.policy.frames) this.ended = this.policy.end;
         this.seal();
-        if (this.discarded || this.ended) return i + 1;
+        if (this.discarded || this.ended) return i;
       }
     }
     return take;

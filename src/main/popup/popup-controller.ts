@@ -567,7 +567,10 @@ export class PopupController {
     this.cancelClose();
     this.closeTimer = this.env.setTimer(() => {
       this.closeTimer = null;
-      if (this.state.sessionId === sessionId) this.close();
+      // A new result can replace the copied one within the same capture session.
+      if (this.state.sessionId === sessionId && this.state.copied && !this.state.editingInstructions) {
+        this.close();
+      }
     }, CLOSE_AFTER_COPY_MS);
   }
 

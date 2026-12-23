@@ -58,20 +58,45 @@ internal sealed record VoiceTarget(AppIdentity App, string RuntimeId, nint Contr
         // ES_PASSWORD, ES_READONLY: never inspect the text of such controls.
         if ((GetWindowLong(control, -16) & (0x20 | 0x800)) != 0 || !IsWindowEnabled(control)) return null;
         if (AppIdentity.GetWindowProcessId((HWND)control) != app.ProcessId) return null;
+        return ReadControl(app, read.RuntimeId!, control, kind.Value);
+    }
+
+    // Caller already proved foreground, class, PID and UIA identity.
+    internal static VoiceTarget? ReadControl(AppIdentity app, string runtimeId, nint control, VoiceEditKind kind)
+    {
+        if (control == 0 || AppIdentity.GetWindowProcessId((HWND)control) != app.ProcessId) return null;
+        var style = GetWindowLong(control, -16);
+        if (style == 0 || (style & (0x20 | 0x800)) != 0 || !IsWindowEnabled(control)) return null;
+        if (kind == VoiceEditKind.Edit &&
+            (!Message(control, 0x00D2, 0, 0, out var mask) || mask != 0)) return null; // EM_GETPASSWORDCHAR
         if (!Message(control, 0x000E, 0, 0, out var length) || length > 16000) return null;
         var buffer = Marshal.AllocHGlobal(((int)length + 1) * 2);
         try
         {
             if (!Message(control, 0x000D, length + 1, buffer, out var count) || count != length) return null;
             var text = Marshal.PtrToStringUni(buffer, (int)count) ?? "";
-            if (kind == VoiceEditKind.NotepadRichEdit) text = ControlText(text, kind.Value);
+            if (kind == VoiceEditKind.NotepadRichEdit) text = ControlText(text, kind);
             if (!Message(control, 0x00B0, 0, 0, out var selection)) return null;
             var start = (int)(selection & 0xffff);
             var end = (int)((selection >> 16) & 0xffff);
             if (start > end || end > text.Length) return null;
-            return new(app, read.RuntimeId!, control, text, start, end, kind.Value);
+            return new(app, runtimeId, control, text, start, end, kind);
         }
         finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    // EM_GETLIMITTEXT is in control coordinates. Never stage a knowingly lossy paste.
+    internal bool CanAccept(string inserted)
+    {
+        var style = GetWindowLong(Control, -16);
+        if (style == 0 || (style & (0x20 | 0x800 | 0x2000 | 0x400 | 0x8 | 0x10)) != 0 ||
+            !IsWindowEnabled(Control) || ((style & 4) == 0 && inserted.IndexOfAny(['\r', '\n']) >= 0))
+            return false;
+        // Without auto-scroll, classic Edit can truncate at the visible edge even below its limit.
+        if (Kind == VoiceEditKind.Edit && (style & ((style & 4) != 0 ? 0x40 : 0x80)) == 0) return false;
+        var result = Text[..Start] + ControlText(inserted, Kind) + Text[End..];
+        return ClipboardVault.NormalizeNewlines(result).Length <= 16000 &&
+            Message(Control, 0x00D5, 0, 0, out var limit) && (nuint)result.Length <= limit;
     }
 
     internal bool Matches(VoiceTarget? other) => other is not null && App.Hwnd == other.App.Hwnd &&
@@ -94,9 +119,32 @@ internal sealed record VoiceTarget(AppIdentity App, string RuntimeId, nint Contr
         return GetGUIThreadInfo(thread, ref info) && info.Active == app.Hwnd ? info.Focus : 0;
     }
 
-    // A synchronous, bounded normal paste to the verified Edit HWND cannot be redirected into a new foreground app.
-    // WM_PASTE preserves this control's native undo. No SetValue, Enter or keyboard synthesis.
-    internal static bool Paste(nint control) => Message(control, 0x0302, 0, 0, out _);
+    // RichEdit can split even a single multilingual line across undo records.
+    internal bool Direct => Kind == VoiceEditKind.Edit;
+    internal bool Paste() => Message(Control, 0x0302, 0, 0, out _);
+
+    // EM_REPLACESEL is marshalled by Windows below WM_USER. A timeout is ambiguous.
+    // Do not switch to paste, retry, or undo on behalf of the user after dispatch.
+    internal VoiceInsertResult Replace(string text, Func<bool> valid, Func<bool> live, Func<VoiceTarget?> capture)
+    {
+        if (!Direct || text.Length is < 1 or > 12000 || text.Contains('\0') || !IsWindowUnicode(Control) || !CanAccept(text))
+            return new(false, "editor-limits");
+        if (!valid() || !Matches(ReadControl(App, RuntimeId, Control, Kind)) || !CanAccept(text))
+            return new(false, "target-changed");
+        var payload = Marshal.StringToHGlobalUni(ControlText(text, Kind));
+        try
+        {
+            if (!live() || AppIdentity.GetWindowProcessId((HWND)Control) != App.ProcessId)
+                return new(false, "target-changed");
+            if (Message(Control, 0x00C2, 1, payload, out _) && Applied(capture(), text))
+                return new(true, "inserted");
+        }
+        catch { /* Once dispatched, a failed readback is not proof of failure. */ }
+        finally { Marshal.ZeroFreeGlobalAllocUnicode(payload); }
+        return new(false, "insertion-unverified-check-target");
+    }
+
+    [DllImport("user32.dll")] private static extern bool IsWindowUnicode(nint h);
     private static bool Message(nint h, uint m, nuint w, nint l, out nuint result) =>
         SendMessageTimeout(h, m, w, l, 0x0002 | 0x0020, 200, out result) != 0;
     [StructLayout(LayoutKind.Sequential)] private struct GuiInfo

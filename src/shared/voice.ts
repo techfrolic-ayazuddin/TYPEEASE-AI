@@ -16,6 +16,7 @@ export const VoiceModeSchema = z.enum([
 ]);
 export const VoiceSettingsSchema = z
   .object({
+    minutes: z.union([z.literal(2), z.literal(5), z.literal(10), z.literal(15)]).default(2),
     enabled: z.boolean().default(false),
     holdMs: z.number().int().min(200).max(350).default(300),
     showOverlay: z.boolean().default(true),
@@ -25,6 +26,7 @@ export const VoiceSettingsSchema = z
     deviceId: z.string().max(512).default(""),
     language: VoiceSpokenSchema.default("auto"),
     output: VoiceOutputSchema.default("preserve"),
+    spokenCommands: z.boolean().default(false),
     mode: VoiceModeSchema.default("original"),
     provider: z.enum(["openai", "groq"]).default("openai"),
     model: z
@@ -65,7 +67,7 @@ export type VoiceAudio = z.infer<typeof VoiceAudioSchema>;
 export type VoiceImprove = z.infer<typeof VoiceImproveSchema>;
 export type VoiceResult = { ok: true; text: string; warning?: string } | { ok: false; error: string };
 export interface VoiceAPI {
-  arm(): Promise<{ session: string }>;
+  arm(): Promise<{ session: string; overlay?: boolean }>;
   transcribe(payload: VoiceAudio): Promise<VoiceResult>;
   improve(payload: VoiceImprove): Promise<VoiceResult>;
   cancel(): Promise<void>;

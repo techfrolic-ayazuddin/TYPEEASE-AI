@@ -252,7 +252,7 @@ if (!initializeSingleInstance()) {
     const backgroundVoice = new VoiceSession(getSettings,
       insertionFixture ??
         new FileTranscriber(id => secrets.read(id), (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init)),
-      insertionFixture ? mockProvider : aiService, text => supervisor.copyText(text).catch(() => false), () => voice.isActive);
+      insertionFixture ? mockProvider : aiService, text => supervisor.copyText(text, true).catch(() => false), () => voice.isActive);
     let voiceShortcutStatus = () => "Starting";
     let updates = new UpdateService(null, app.getVersion(), () => false, async () => undefined, () => undefined);
     setupIpcHandlers(mainWindow, {
@@ -260,6 +260,7 @@ if (!initializeSingleInstance()) {
       updateState: () => updates.state,
       updateAction: action => updates.action(action),
       voice,
+      extendedManual: () => getSettings().voice.minutes > 2 ? ptt.manual(mainWindow.getBounds()) : undefined,
       voiceShortcutStatus: () => voiceShortcutStatus(),
       helper: supervisor,
       selection,
@@ -287,8 +288,7 @@ if (!initializeSingleInstance()) {
       if (status.status === "disabled") floating.close();
       logger.info("Detection status", { status: status.status, pauseMode: status.pauseMode });
     });
-    button.create();
-    popupWindow.create(); // Pre-warmed (hidden) so it appears instantly.
+    // Writing windows load on demand. Keep voice ready for the first shortcut.
     const voiceOverlay = new VoiceOverlay();
     const ptt = new PttController(backgroundVoice, supervisor, getSettings, () => nativeTheme.shouldUseDarkColors, voiceOverlay, reconfigureHelper, traceVoice);
     shutdown = new Shutdown(() => {
@@ -319,6 +319,14 @@ if (!initializeSingleInstance()) {
     cancelUpdates = () => updates.dispose();
     if (isAppQuitting()) return;
     voiceOverlay.create(ptt, traceVoice);
+    mainWindow.on("blur", () => ptt.manualBlur());
+    mainWindow.webContents.on("before-input-event", (event, input) => {
+      if (ptt.state.manual && input.type === "keyDown" && input.key === "Escape" && !input.isAutoRepeat &&
+          ["preparing", "listening"].includes(ptt.state.phase)) {
+        event.preventDefault();
+        ptt.cancel(false, "", "overlay-cancel");
+      }
+    });
     supervisor.on("voice-phase", event => ptt.nativeEvent(event));
     const pauseRecording = (reason: "lock" | "sleep") => {
       ptt.pause(reason);

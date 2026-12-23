@@ -13,7 +13,7 @@ internal sealed class UiaVoiceEditor(AppIdentity app, string runtimeId) : IVoice
 {
     private readonly UIA3Automation _automation = new() { ConnectionTimeout = TimeSpan.FromMilliseconds(500), TransactionTimeout = TimeSpan.FromMilliseconds(500) };
     private ITextRange? _original;
-    private string? _identity;
+    private string? _identity, _initialOwner;
     public bool Writable { get; private set; }
     public string Adapter { get; private set; } = "uia-text";
     public string Reason { get; private set; } = "uia-range-unverified";
@@ -30,17 +30,41 @@ internal sealed class UiaVoiceEditor(AppIdentity app, string runtimeId) : IVoice
         return 0;
     }
 
+    // A browser can reuse an editor while replacing its containing document.
+    // Bind the raw ancestor path to the first HWND without reading labels or page text.
+    internal static string? ContainerPath<T>(T editor, Func<T, string> id, Func<T, T?> parent,
+        Func<T, nint> handle, nint anchor) where T : class
+    {
+        var seen = new HashSet<string>();
+        var path = new List<string>();
+        T? current = editor;
+        for (int depth = 0; current != null && depth < 32; depth++)
+        {
+            var token = id(current);
+            if (string.IsNullOrEmpty(token) || !seen.Add(token)) return null;
+            path.Add(token);
+            var hwnd = handle(current);
+            if (hwnd != 0) return hwnd == anchor ? string.Join("/", path) : null;
+            current = parent(current);
+        }
+        return null;
+    }
+
     // GetEnclosingElement may return a descendant of the text provider. Walk only from
     // that reported owner back to the exact editor; never search a page for an editor.
     internal static bool ScopeMatches<T>(T editor, T documentOwner, T selectionOwner,
         Func<T, bool> allowed, Func<T, string> identity, Func<T, T?> parent,
-        Func<bool> contained, Func<bool> stable) where T : class
+        Func<bool> contained, Func<bool> stable,
+        Func<bool>? exactTextChild = null, Func<T, bool>? passive = null) where T : class
     {
         try
         {
             if (!stable() || !allowed(editor) || !allowed(documentOwner) || !allowed(selectionOwner)) return false;
             var editorId = identity(editor);
-            if (string.IsNullOrEmpty(editorId) || identity(selectionOwner) != editorId) return false;
+            if (string.IsNullOrEmpty(editorId)) return false;
+            var child = identity(selectionOwner) != editorId;
+            if (child && (identity(selectionOwner) != identity(documentOwner) ||
+                passive?.Invoke(selectionOwner) != true || exactTextChild?.Invoke() != true)) return false;
             var seen = new HashSet<string>();
             T? node = documentOwner;
             for (var hop = 0; hop <= 4 && node is not null; hop++)
@@ -49,7 +73,7 @@ internal sealed class UiaVoiceEditor(AppIdentity app, string runtimeId) : IVoice
                 var id = identity(node);
                 if (string.IsNullOrEmpty(id) || !seen.Add(id)) return false;
                 if (id == editorId) return contained() && stable();
-                if (hop == 4) break;
+                if (hop == 4 || child && passive?.Invoke(node) != true) break;
                 node = parent(node);
             }
         }
@@ -77,12 +101,21 @@ internal sealed class UiaVoiceEditor(AppIdentity app, string runtimeId) : IVoice
                     HostedContent.IsHostedIn(pid, target, Anchor(automation, current));
             }
             if (!Stable()) return false;
-            return ScopeMatches(editor, document.GetEnclosingElement(), selection.GetEnclosingElement(),
+            // Chromium can report a static text leaf for both owners. It must span
+            // the entire editor and have no independent input surface on its path.
+            var owner = document.GetEnclosingElement();
+            return ScopeMatches(editor, owner, selection.GetEnclosingElement(),
                 Allowed, Id, automation.TreeWalkerFactory.GetRawViewWalker().GetParent,
                 () => selection.CompareEndpoints(TextPatternRangeEndpoint.Start, selection, TextPatternRangeEndpoint.End) == 0 &&
                     selection.CompareEndpoints(TextPatternRangeEndpoint.Start, document, TextPatternRangeEndpoint.Start) >= 0 &&
                     selection.CompareEndpoints(TextPatternRangeEndpoint.End, document, TextPatternRangeEndpoint.End) <= 0,
-                Stable);
+                Stable,
+                () => editor.Properties.ControlType.Value == ControlType.Edit &&
+                    owner.Properties.ControlType.Value == ControlType.Text &&
+                    editor.Patterns.Text.Pattern.RangeFromChild(owner).Compare(document),
+                node => node.Properties.ControlType.Value is ControlType.Text or ControlType.Group or ControlType.Pane &&
+                    !node.Properties.IsKeyboardFocusable.Value && !node.Patterns.Value.IsSupported &&
+                    node.Properties.NativeWindowHandle.ValueOrDefault == 0);
         }
         catch { return false; }
     }
@@ -118,7 +151,10 @@ internal sealed class UiaVoiceEditor(AppIdentity app, string runtimeId) : IVoice
                 caret.CompareEndpoints(TextPatternRangeEndpoint.End, range, TextPatternRangeEndpoint.End) != 0) return null;
         }
         // TextPattern.GetSelection defines a degenerate range as the insertion point when Text2 is absent.
-        var identity = $"{Id(e)}:{pid}:{anchor}";
+        var path = ContainerPath(e, Id, _automation.TreeWalkerFactory.GetRawViewWalker().GetParent,
+            node => node.Properties.NativeWindowHandle.ValueOrDefault, anchor);
+        if (path is null) return null;
+        var identity = $"{path}:{pid}:{anchor}";
         if (_identity is not null && identity != _identity) return null;
         Adapter = pid == app.ProcessId ? "uia-text" : "hosted-uia-text";
         return (e, range, identity, focus, pid);
@@ -155,6 +191,7 @@ internal sealed class UiaVoiceEditor(AppIdentity app, string runtimeId) : IVoice
         // Establish the editor boundary before any text read, including for child range owners.
         Reason = "editor-document-range-unverified";
         if (!VerifyScope(_automation, app, e, document, range, focus)) return null;
+        Reason = "editor-text-split-unverified";
         var before = document.Clone();
         before.MoveEndpointByRange(TextPatternRangeEndpoint.End, range, TextPatternRangeEndpoint.Start);
         var after = document.Clone();
@@ -162,12 +199,18 @@ internal sealed class UiaVoiceEditor(AppIdentity app, string runtimeId) : IVoice
         var left = before.GetText(16001);
         var right = after.GetText(16001);
         if (left.Length + right.Length > 16000 || document.GetText(16001) != left + right) return null;
+        Reason = "editor-range-changed";
         var current = Range();
         if (current is null || current.Value.Identity != identity || current.Value.Focus != focus || current.Value.Pid != pid ||
             range.CompareEndpoints(TextPatternRangeEndpoint.Start, current.Value.Range, TextPatternRangeEndpoint.Start) != 0 ||
             range.CompareEndpoints(TextPatternRangeEndpoint.End, current.Value.Range, TextPatternRangeEndpoint.End) != 0 ||
             !VerifyScope(_automation, app, current.Value.Element, document, current.Value.Range, focus)) return null;
-        if (_identity is null) { _identity = identity; _original = range.Clone(); }
+        if (_identity is null)
+        {
+            _initialOwner = Id(range.GetEnclosingElement());
+            _identity = identity;
+            _original = range.Clone();
+        }
         Reason = "candidate-requires-session-validation";
         return new(identity, focus, pid, EditorSnapshot.Canonical(left), EditorSnapshot.Canonical(right));
     }
@@ -176,6 +219,7 @@ internal sealed class UiaVoiceEditor(AppIdentity app, string runtimeId) : IVoice
     {
         var current = Range();
         return current is not null && _original is not null &&
+            Id(current.Value.Range.GetEnclosingElement()) == _initialOwner &&
             _original.CompareEndpoints(TextPatternRangeEndpoint.Start, current.Value.Range, TextPatternRangeEndpoint.Start) == 0 &&
             _original.CompareEndpoints(TextPatternRangeEndpoint.End, current.Value.Range, TextPatternRangeEndpoint.End) == 0;
     }

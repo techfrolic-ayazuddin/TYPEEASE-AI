@@ -1,10 +1,11 @@
+import { RecoveryControls } from "./RecoveryControls";
 import { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import type { PttState, ReviewText } from "../../shared/voice-ptt";
 import { Button } from "../../shared/ui/Button";
 
 /** Mount once per completed session. Only explicit disclosure brings text across IPC. */
-export function TranscriptReview({ session, processed }: Pick<PttState, "session" | "processed">) {
+export function TranscriptReview({ session, processed, recovery }: Pick<PttState, "session" | "processed" | "recovery">) {
   const [text, setText] = useState<ReviewText | null>(null);
   const [error, setError] = useState("");
   const epoch = useRef(0);
@@ -16,11 +17,13 @@ export function TranscriptReview({ session, processed }: Pick<PttState, "session
       setError("");
     };
     window.addEventListener("blur", conceal);
+    window.addEventListener("conceal-transcript", conceal);
     window.addEventListener("pagehide", conceal);
     document.addEventListener("visibilitychange", conceal);
     return () => {
       invalidate();
       window.removeEventListener("blur", conceal);
+    window.removeEventListener("conceal-transcript", conceal);
       window.removeEventListener("pagehide", conceal);
       document.removeEventListener("visibilitychange", conceal);
     };
@@ -37,29 +40,30 @@ export function TranscriptReview({ session, processed }: Pick<PttState, "session
   }
 
   const copy = (original: boolean) => {
-    void window.typeEaseVoice.copy(session, original).catch(() => setError("Copy unavailable. Check the clipboard."));
+    void window.typeEaseVoice.copy(session, original).then(ok=>{if(!ok)setError("Copy unavailable. Check the clipboard.");else if(recovery)setError("Copied.")}).catch(() => setError("Copy unavailable. Check the clipboard."));
   };
   const warning = "Copy to the Windows clipboard, where other apps may retain text";
   const ToggleIcon = text ? EyeOff : Eye;
   return (
     <section className="voice-review" aria-label="Transcript review">
-      <div className="voice-actions">
+      {(!recovery || (recovery.available && !recovery.busy)) && <div className="voice-actions">
         <Button size="sm" variant="secondary" aria-expanded={!!text} onClick={() => void toggle()}>
           <ToggleIcon aria-hidden="true" />{text ? "Hide" : "Reveal"} transcript
         </Button>
         <Button size="sm" variant={processed ? "secondary" : "primary"} title={warning} onClick={() => copy(true)}>
-          Copy original
+          {recovery?.gaps.length ? "Copy with gaps":"Copy original"}
         </Button>
         {processed && <Button size="sm" title={warning} onClick={() => copy(false)}>Copy result</Button>}
-      </div>
+      </div>}
       {error && <p role="status">{error}</p>}
-      {text ? (
+      {(!recovery || (recovery.available && !recovery.busy)) && (text ? (
         <div className="voice-text" tabIndex={0} role="region" aria-label="Review text">
           <strong>Original transcript</strong>
           <p dir="auto" data-selectable>{text.original}</p>
           {processed && <><strong>{processed}</strong><p dir="auto" data-selectable>{text.result}</p></>}
         </div>
-      ) : <p className="voice-private">Transcript hidden. Revealed text hides when you leave this window.</p>}
+      ) : <p className="voice-private">Transcript hidden. Revealed text hides when you leave this window.</p>)}
+      {recovery && <RecoveryControls session={session} view={recovery}/>}
     </section>
   );
 }

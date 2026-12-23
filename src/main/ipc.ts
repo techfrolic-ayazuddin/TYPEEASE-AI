@@ -10,7 +10,7 @@ import { z } from "zod";
 import { DEFAULT_CAPTURE_SHORTCUT, validateCaptureShortcut } from "../shared/capture-shortcut";
 import { VoiceAudioSchema, VoiceImproveSchema } from "../shared/voice";
 import type { VoiceSession } from "./voice/voice-session";
-import { overlayState, PttEventSchema } from "../shared/voice-ptt";
+import { bindVoiceOverlay } from "./voice/overlay-ipc";
 import type { PttController } from "./voice/ptt-controller";
 import {
   IpcChannels,
@@ -61,26 +61,8 @@ import { getLogsDirectory, logger } from "./utils/logging";
 
 const CURRENT_STAGE = 11;
 
-/** Overlay has a distinct top-frame allowlist and never shares the manual-window authority. */
 export function setupVoiceOverlayIpc(window: BrowserWindow, url: string, controller: PttController): void {
-  for (const channel of [IpcChannels.PTT_STATE, IpcChannels.PTT_REPORT, IpcChannels.PTT_COPY, IpcChannels.PTT_COPY_ORIGINAL, IpcChannels.PTT_REVEAL, IpcChannels.PTT_STOP, IpcChannels.PTT_CANCEL]) {
-    ipcMain.handle(channel, (event, payload: unknown) => {
-      if (isAppQuitting() || window.isDestroyed() || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== url)
-        throw new Error("Voice IPC rejected");
-      if (channel === IpcChannels.PTT_REPORT) return controller.report(PttEventSchema.parse(payload));
-      if (channel === IpcChannels.PTT_STATE) {
-        if (payload !== undefined) throw new Error("Voice IPC rejected");
-        return overlayState(controller.state);
-      }
-      if (typeof payload !== "string" || !payload || payload !== controller.state.session)
-        throw new Error("Voice IPC rejected");
-      if (channel === IpcChannels.PTT_STOP) return controller.stop(payload);
-      if (channel === IpcChannels.PTT_REVEAL) return controller.reveal();
-      if (channel === IpcChannels.PTT_COPY_ORIGINAL) return controller.copy(true);
-      if (channel === IpcChannels.PTT_COPY) return controller.copy();
-      return controller.cancel(false, "", "overlay-cancel");
-    });
-  }
+  bindVoiceOverlay(window,url,controller,isAppQuitting);
 }
 
 let mainWindowRef: BrowserWindow | null = null;
@@ -132,6 +114,7 @@ export interface IpcServices {
   updateState: () => UpdateState;
   updateAction: (action: UpdateAction) => Promise<UpdateState>;
   voice: VoiceSession;
+  extendedManual?: () => Promise<{session:string;overlay:boolean}> | undefined;
   voiceShortcutStatus: () => string;
   helper: HelperSupervisor;
   selection: SelectionCoordinator;
@@ -166,7 +149,7 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
   });
   handle(IpcChannels.VOICE_ARM, () => {
     if (!window.isFocused() || !window.isVisible()) throw new Error("Open voice typing before recording.");
-    return services.voice.arm();
+    return services.extendedManual?.() ?? services.voice.arm();
   });
   handle(IpcChannels.VOICE_TRANSCRIBE, (_e, payload) => {
     const parsed = VoiceAudioSchema.safeParse(payload);

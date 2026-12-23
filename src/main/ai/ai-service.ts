@@ -1,5 +1,6 @@
 import { TRANSLITERATION, TransliterationDirectionSchema } from "../../shared/ai/transliteration";
 import { isContentAction, validContentSubtype } from "../../shared/ai/content-actions";
+import { writingCap, fitsVoiceBudget } from "../voice/smart-format";
 import { MAX_CHARS } from "../../shared/popup/types";
 /**
  * TypeEase AI - AIService: the single AIProvider the popup uses.
@@ -118,10 +119,10 @@ export class AIService implements AIProvider {
 
   async *generate(request: GenerateRequest, signal: AbortSignal): AsyncIterable<GenerateEvent> {
     if (signal.aborted) throw new GenerationCancelledError();
-    if (!request.text.trim() || request.text.length > MAX_CHARS)
+    if (!request.text.trim() || (request.voiceTransform ? !fitsVoiceBudget(request.text, request.outputLanguage, writingCap(this.id)) : request.text.length > MAX_CHARS))
       throw new AIError(
         "bad-request",
-        "Selection must contain 1 to 4,000 characters. Select a shorter passage.",
+        request.voiceTransform ? "Transcript exceeds the single-request writing limit." : "Selection must contain 1 to 4,000 characters. Select a shorter passage.",
       );
     if (
       isContentAction(request.mode) &&
@@ -182,6 +183,7 @@ export class AIService implements AIProvider {
       customInstruction: request.customInstruction,
       writingStyle: request.writingStyle,
       voiceTransform: request.voiceTransform,
+      spokenCommands: request.spokenCommands,
     });
     // Voice conversions are session-only. Each requires a deliberate request.
     const singlePass = !!request.voiceTransform && this.options.voicePolicy !== "offline-reusable";

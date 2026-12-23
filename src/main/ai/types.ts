@@ -13,6 +13,7 @@ import type { WritingStyle } from "../../shared/settings/writing-style";
 
 export interface GenerateRequest {
   /** Main-owned voice intent; original converts only, styled combines conversion and writing. */
+  spokenCommands?: boolean;
   voiceTransform?: "original" | "styled";
   transliterationDirection?: TransliterationDirection;
   contentSubtype?: ContentSubtype;
