@@ -21,4 +21,8 @@ export interface RecoveryView {
   busy: boolean;
   format: boolean;
   waitSeconds: number;
+  /** Nothing has been sent yet: the recording stopped because the editor lost focus. */
+  held?: boolean;
+  /** When the audio and text in memory are wiped (epoch milliseconds). */
+  expiresAt?: number;
 }

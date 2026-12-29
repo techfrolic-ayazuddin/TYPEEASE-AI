@@ -1,5 +1,5 @@
 import { Check, Globe } from "lucide-react";
-import { Badge } from "../../../../../shared/ui/Badge";
+import { OUTPUT_LANGUAGES } from "../../../../../shared/ai/types";
 import { Card } from "../../../../../shared/ui/Card";
 import { SectionIntro, SettingRow, SettingsGroup } from "../SettingsPrimitives";
 
@@ -9,19 +9,21 @@ const WRITING_LANGUAGES = [
   { name: "Hinglish", native: "Hinglish", sample: "Apni baat clearly aur confidently likho.", lang: "en" },
 ];
 
+const MORE = OUTPUT_LANGUAGES.filter((language) => language.group === "more").map((language) => language.label);
+
 export function LanguageSection() {
   return (
     <div className="space-y-7">
       <SectionIntro
         title="Language"
-        description="Choose the interface language and the languages you write in."
+        description="The languages TypeEase AI works with. It detects the language you write in by itself."
       />
 
-      <SettingsGroup title="Interface">
+      <SettingsGroup title="App">
         <SettingRow
           icon={<Globe />}
           title="Display language"
-          description="More interface languages will be added in future updates."
+          description="Menus and messages are in English."
           control={
             <span className="inline-flex h-8 items-center gap-2 rounded-md border border-line bg-surface-2 px-3 text-small text-fg">
               <Check className="size-3.5 text-accent-fg" aria-hidden="true" />
@@ -33,14 +35,9 @@ export function LanguageSection() {
 
       <section className="space-y-2.5">
         <div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-small font-semibold text-fg">Writing languages</h3>
-            <Badge variant="accent" size="sm">
-              With writing tools
-            </Badge>
-          </div>
+          <h3 className="text-small font-semibold text-fg">Writing languages</h3>
           <p className="mt-0.5 text-small text-fg-subtle">
-            The writing assistant is being built for these languages, including mixed Hindi and English.
+            TypeEase AI is made for these languages, also when Hindi and English are mixed.
           </p>
         </div>
         <div className="grid gap-3 md:grid-cols-3">
@@ -60,6 +57,10 @@ export function LanguageSection() {
             </Card>
           ))}
         </div>
+        <p className="text-small text-fg-subtle">
+          You can also translate into {MORE.slice(0, -1).join(", ")} and {MORE[MORE.length - 1]}. Quality depends on the
+          AI model you use.
+        </p>
       </section>
     </div>
   );

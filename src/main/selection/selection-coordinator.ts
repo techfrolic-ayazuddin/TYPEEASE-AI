@@ -59,7 +59,7 @@ export class SelectionCoordinator {
   constructor(private readonly options: SelectionCoordinatorOptions) {
     const { helper } = options;
     helper.on("selection-available", (available) => this.onAvailable(available));
-    // Ctrl+Alt+Space: same floating assistant, anchored at the selection rectangle or the cursor.
+    // Capture shortcut: same floating assistant, anchored at the selection rectangle or the cursor.
     helper.on("selection-detected", (capture) => this.record(capture, true));
     helper.on("selection-probe", (probe) => this.onProbe(probe));
     helper.on("pointer-down", (point) => {
@@ -265,9 +265,11 @@ export class SelectionCoordinator {
     )
       return false;
     // Recheck current policy after native capture: settings can change while RPC is in flight.
+    // Pause only stops automatic detection. Every capture reaching this point was asked for by the user.
+    const enabled = this.options.getSettings().selection.enabled;
     if (
       capture.status === "ok" &&
-      (detectionStatus(this.options.getSettings().selection, Date.now()).status !== "active" ||
+      (!enabled ||
         !capture.app ||
         this.options.policy.resolve(capture.app.processName).mode === "disabled")
     ) {
@@ -308,20 +310,36 @@ export class SelectionCoordinator {
       preview: !app.isPackaged && text ? preview(text) : null,
     });
 
-    if (fromHotkey && capture.status === "ok") {
-      this.options.button.hide();
-      this.options.popup.open(capture, null);
-    } else if (fromHotkey && !this.options.popup.isVisible &&
-        detectionStatus(this.options.getSettings().selection, Date.now()).status === "active") {
-      this.options.button.hide();
-      this.options.popup.openError(captureFeedback(capture.failure?.code).message, null, capture.app?.windowHandle ?? null, null);
-    }
+    if (fromHotkey) this.onHotkeyCapture(capture, enabled);
 
     // The text only reaches the main renderer in development builds, for the Selection Debug panel.
     if (!app.isPackaged && this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send(IpcChannels.SELECTION_DETECTED, this.latest);
     }
     return true;
+  }
+
+  /**
+   * First press: open the popup without taking focus. Pressing again for the same selection moves the keyboard into
+   * the popup (the same when there is nothing new to capture, so its buttons stay reachable).
+   */
+  private onHotkeyCapture(capture: SelectionDetected, enabled: boolean): void {
+    const { button, popup } = this.options;
+    const hint = this.options.getSettings().selection.captureShortcut;
+    if (popup.isVisible && popup.current.keyboard) return; // Already there. Escape leads back.
+    if (capture.status === "ok") {
+      button.hide();
+      if (popup.continues(capture)) void popup.enterKeyboard();
+      else popup.open(capture, null, hint);
+    } else if (popup.isVisible) {
+      void popup.enterKeyboard();
+    } else if (enabled) {
+      button.hide();
+      popup.openError(captureFeedback(capture.failure?.code).message, null, capture.app?.windowHandle ?? null, null, {
+        pid: capture.app?.processId ?? null,
+        keyboardHint: hint,
+      });
+    }
   }
 
   private addAttempt(attempt: DetectionAttempt): void {

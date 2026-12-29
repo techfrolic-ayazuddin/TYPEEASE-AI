@@ -133,6 +133,30 @@ describe("HistoryRepository", () => {
     expect(entry?.mode).toBe("improve");
   });
 
+  it.each([
+    ["Hindi vowel signs", "कल मीटिंग है", "मीटिंग"],
+    ["Hindi prefix", "कल मीटिंग है", "मीटि"],
+    ["Hindi conjunct", "कृपया प्रस्ताव भेजें", "प्रस्ताव"],
+    ["Hindi nukta, typed composed", "मुझे ज़रूरत है", "\u095bरूरत"],
+    ["Bengali", "আগামীকাল বৈঠক আছে", "বৈঠক"],
+    ["Tamil", "நாளை கூட்டம் உள்ளது", "கூட்டம்"],
+    ["Hinglish", "kal meeting hai", "meet"],
+    ["Latin accent", "Un résumé précis", "résumé"],
+  ])("finds %s with full-text search (B10)", async (_name, text, query) => {
+    const repo = await getRepo();
+    const entry = { created_at: Date.now(), app_id: "notepad.exe", app_name: "Notepad", mode: "improve", variation_label: null,
+      input_language: "hi", output_language: "hi", action: "applied" as const };
+    repo.insert({ ...entry, original_text: text, result_text: "first" });
+    repo.insert({ ...entry, original_text: "unrelated words only", result_text: "second" });
+    expect(repo.list({ query, limit: 10, offset: 0 }).entries.map((e) => e.original_text)).toEqual([text]);
+  });
+
+  it("keeps search syntax harmless when marks are allowed", async () => {
+    const repo = await getRepo();
+    for (const query of ['"', "* OR *", "मीटिंग\" OR \"x", "NEAR/2", "-", "original_text:x", "\u0901\u093f"])
+      expect(() => repo.list({ query, limit: 10, offset: 0 })).not.toThrow();
+  });
+
   it("lists entries in descending created_at order", async () => {
     const repo = await getRepo();
     const base = Date.now() - 10_000;
@@ -350,6 +374,26 @@ describe("UsageRepository", () => {
     repo.record({ created_at: Date.now(), app_id: "a.exe", mode: "improve", input_language: "en", action: "shown" });
     const stats = repo.getStats();
     expect(stats.totalImprovements).toBe(1);
+  });
+
+  it("keeps snapshots isolated and expires stats on writes, Monday and retention", async () => {
+    const repo = await getRepo();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 27, 23, 59));
+      expect(repo.getStats().thisWeek).toBe(0);
+      repo.record({ created_at: Date.now(), app_id: "a.exe", mode: "improve", input_language: "hi", action: "applied" });
+      const stats = repo.getStats();
+      expect(stats.thisWeek).toBe(1);
+      stats.languageBreakdown.length = 0;
+      expect(repo.getStats().languageBreakdown).toHaveLength(1);
+      vi.setSystemTime(new Date(2026, 11, 28, 0, 1));
+      expect(repo.getStats()).toMatchObject({ totalImprovements: 1, thisWeek: 0 });
+      repo.pruneOlder(0);
+      expect(repo.getStats().totalImprovements).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("getStats computes top language", async () => {

@@ -4,9 +4,9 @@ flowchart LR
   N1["Run unsigned installer<br/>Windows warning may appear"]:::step
   N2["Per-user install<br/>choose shortcut"]:::step
   N1 --> N2
-  N3["Launch main window<br/>no wizard"]:::step
+  N3["Launch main window<br/>three-step guide"]:::step
   N2 --> N3
-  N4["Open Settings<br/>configure provider"]:::step
+  N4["Use offline demo or connect<br/>API key and model"]:::step
   N3 --> N4
   N5["If install is blocked<br/>stop / review artifact"]:::step
   N4 -.-> N5

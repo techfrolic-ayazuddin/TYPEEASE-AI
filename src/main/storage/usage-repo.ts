@@ -10,6 +10,7 @@ import type { DashboardRecentActivity, DashboardStats, UsageEvent } from "../../
 import type { TypeEaseDb } from "./db";
 
 export class UsageRepository {
+  private cached?: { week: number; stats: DashboardStats };
   constructor(private readonly store: TypeEaseDb) {}
 
   private get db(): Database {
@@ -36,6 +37,7 @@ export class UsageRepository {
         event.word_count ?? null,
       ],
     );
+    this.cached = undefined;
     this.store.markDirty();
   }
 
@@ -47,6 +49,8 @@ export class UsageRepository {
     const weekStart = new Date(now);
     weekStart.setDate(now.getDate() - dayOfWeek);
     weekStart.setHours(0, 0, 0, 0);
+    const week = weekStart.getTime();
+    if (this.cached?.week === week) return structuredClone(this.cached.stats);
     const totals = this.db.exec(
       `SELECT count(*), count(CASE WHEN created_at >= ? THEN 1 END), coalesce(sum(word_count),0)
        FROM usage_events WHERE action='applied'`,
@@ -65,7 +69,9 @@ export class UsageRepository {
       })) ?? [];
 
     const topLanguage = languageBreakdown[0]?.language ?? null;
-    return { totalImprovements, thisWeek, wordsImproved, topLanguage, languageBreakdown };
+    const stats = { totalImprovements, thisWeek, wordsImproved, topLanguage, languageBreakdown };
+    this.cached = { week, stats };
+    return structuredClone(stats);
   }
 
   /**
@@ -122,6 +128,9 @@ export class UsageRepository {
     const cutoff = Date.now() - days * 86_400_000;
     this.db.run("DELETE FROM usage_events WHERE created_at < ?", [cutoff]);
     const deleted = (this.db.exec("SELECT changes()")[0]?.values[0]?.[0] as number | undefined) ?? 0;
-    if (deleted > 0) this.store.markDirty();
+    if (deleted > 0) {
+      this.cached = undefined;
+      this.store.markDirty();
+    }
   }
 }

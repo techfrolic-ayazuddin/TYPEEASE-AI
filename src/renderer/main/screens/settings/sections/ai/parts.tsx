@@ -18,8 +18,8 @@ import type { ConnectionState, ModelMeta } from "../../../../../../shared/ai/pro
 import {
   CONNECTION_BADGE,
   MODEL_FILTERS,
+  FILTER_LABEL,
   PRICING_BADGE,
-  PROTOCOL_LABEL,
   type ModelFilter,
   type ProviderGroup,
   type ProviderView,
@@ -98,7 +98,7 @@ export function DefaultProviderCard({
       <div className="flex flex-wrap items-start gap-4 p-5">
         <ProviderGlyph name={view.name} size="lg" />
         <div className="min-w-0 flex-1">
-          <p className="text-label font-medium text-fg-subtle">Default AI provider</p>
+          <p className="text-label font-medium text-fg-subtle">Default API-key provider</p>
           <div className="mt-0.5 flex flex-wrap items-center gap-2">
             <span className="text-title font-semibold text-fg" data-testid="default-provider-name">
               {view.name}
@@ -107,7 +107,9 @@ export function DefaultProviderCard({
           </div>
           <p className="mt-1 text-small text-fg-muted">{view.provider.description}</p>
           {status.configured && (
-            <p role="status" className="mt-2 text-small text-fg">{accessSummary(status)}</p>
+            <p role="status" className="mt-2 text-small text-fg">
+              {accessSummary(status)}
+            </p>
           )}
         </div>
       </div>
@@ -170,9 +172,9 @@ export function ConnectedProviders({
           <Plug className="size-4" aria-hidden="true" />
         </span>
         <div className="min-w-0">
-          <p className="text-small font-medium text-fg">No provider keys saved yet</p>
+          <p className="text-small font-medium text-fg">No API key saved yet</p>
           <p className="text-caption text-fg-subtle">
-            Configure a provider below with your own API key. Keys are encrypted with Windows.
+            Choose a provider below and add your own API key. Windows encrypts it.
           </p>
         </div>
       </Card>
@@ -192,7 +194,7 @@ export function ConnectedProviders({
               <span className="text-small font-medium text-fg">{view.name}</span>
               {view.isDefault && (
                 <Badge variant="accent" size="sm">
-                  Default
+                  In use
                 </Badge>
               )}
             </div>
@@ -207,11 +209,11 @@ export function ConnectedProviders({
           <div className="flex items-center gap-1.5">
             {!view.isDefault && (
               <Button variant="ghost" size="sm" onClick={() => onSetDefault(view.provider.id)}>
-                Make default
+                Use for writing
               </Button>
             )}
             <Button variant="secondary" size="sm" onClick={() => onConfigure(view.provider.id)}>
-              Configure
+              Settings
             </Button>
           </div>
         </div>
@@ -275,12 +277,9 @@ export function AvailableProviderCard({
         <div className="min-w-0 flex-1">
           <h5 className="text-small font-semibold text-fg">{view.name}</h5>
           <div className="mt-1 flex flex-wrap gap-1">
-            <Badge variant="outline" size="sm">
-              {PROTOCOL_LABEL[provider.protocol]}
-            </Badge>
             {provider.hasFreeOption && (
-              <Badge variant="success" size="sm">
-                Check plan
+              <Badge variant="neutral" size="sm">
+                May offer free use
               </Badge>
             )}
           </div>
@@ -290,7 +289,7 @@ export function AvailableProviderCard({
       <p className="flex-1 text-small text-fg-muted">{provider.description}</p>
       <div>
         <Button variant="secondary" size="sm" onClick={() => onConfigure(provider.id)}>
-          Configure
+          Set up
         </Button>
       </div>
     </Card>
@@ -322,12 +321,12 @@ export function ModelFilters({
           aria-checked={filter === option}
           onClick={() => onChange(option)}
           className={cn(
-            "h-7 rounded-md px-2.5 text-label font-medium capitalize transition-colors duration-150",
+            "h-7 rounded-md px-2.5 text-label font-medium transition-colors duration-150",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
             filter === option ? "bg-surface-3 text-fg shadow-sm" : "text-fg-muted hover:text-fg",
           )}
         >
-          {option} <span className="text-fg-subtle">{counts[option]}</span>
+          {FILTER_LABEL[option]} <span className="text-fg-subtle">{counts[option]}</span>
         </button>
       ))}
     </div>
@@ -416,10 +415,10 @@ export function ModelRow({
           </span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-caption text-fg-subtle">
             <span>{modelVendor(model, providerName)}</span>
-            {context && <span>· {context} context</span>}
+            {context && <span>· reads up to {context} tokens</span>}
             {priceLine && <span>· {priceLine}</span>}
             <span>
-              · {model.source === "discovery" ? "Listed by provider" : "Suggested (not verified)"}
+              · {model.source === "discovery" ? "In your account's list" : "Suggested, not checked"}
             </span>
           </span>
         </span>

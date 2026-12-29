@@ -14,6 +14,8 @@ export interface DefaultAppRule {
   locked?: boolean;
   lockReason?: string;
   note?: string;
+  /** Another program of an app that is already listed. Settings shows and changes them together. */
+  sameAppAs?: string;
 }
 
 /** Applications without a rule: UI Automation only, never the clipboard. */
@@ -21,6 +23,7 @@ export const UNKNOWN_APP_MODE: AppMode = "uia-auto";
 
 const TERMINAL = "Terminals are always excluded for safety";
 const SECRETS = "Password managers are always excluded";
+const UNTESTED = "Not tested yet";
 
 export const DEFAULT_APP_RULES: readonly DefaultAppRule[] = [
   { process: "notepad.exe", name: "Notepad", mode: "uia-auto" },
@@ -28,27 +31,22 @@ export const DEFAULT_APP_RULES: readonly DefaultAppRule[] = [
     process: "winword.exe",
     name: "Microsoft Word",
     mode: "clipboard-auto",
-    note: "UI Automation first; Word 2010 needs the protected clipboard fallback (verified).",
+    note: "Tested with Word 2010. TypeEase may copy your selection for a moment, then restores your clipboard.",
   },
   { process: "chrome.exe", name: "Google Chrome", mode: "uia-auto" },
-  { process: "msedge.exe", name: "Microsoft Edge", mode: "uia-auto", note: "Not yet verified." },
-  { process: "outlook.exe", name: "Outlook (classic)", mode: "uia-auto", note: "Not yet verified." },
-  { process: "olk.exe", name: "Outlook (new)", mode: "uia-auto", note: "Not yet verified." },
-  { process: "whatsapp.exe", name: "WhatsApp", mode: "uia-auto", note: "Not yet verified." },
-  { process: "whatsapp.root.exe", name: "WhatsApp", mode: "uia-auto", note: "Not yet verified." },
-  {
-    process: "ms-teams.exe",
-    name: "Microsoft Teams",
-    mode: "uia-auto",
-    note: "Composer runs in WebView2 (hosted-content support added); live check pending.",
-  },
-  { process: "teams.exe", name: "Microsoft Teams (classic)", mode: "uia-auto", note: "Not yet verified." },
-  { process: "code.exe", name: "Visual Studio Code", mode: "disabled", note: "Code editor: off by default." },
+  { process: "msedge.exe", name: "Microsoft Edge", mode: "uia-auto", note: UNTESTED },
+  { process: "outlook.exe", name: "Outlook (classic)", mode: "uia-auto", note: UNTESTED },
+  { process: "olk.exe", name: "Outlook (new)", mode: "uia-auto", note: UNTESTED },
+  { process: "whatsapp.exe", name: "WhatsApp", mode: "uia-auto", note: UNTESTED },
+  { process: "whatsapp.root.exe", name: "WhatsApp", mode: "uia-auto", note: UNTESTED, sameAppAs: "whatsapp.exe" },
+  { process: "ms-teams.exe", name: "Microsoft Teams", mode: "uia-auto", note: UNTESTED },
+  { process: "teams.exe", name: "Microsoft Teams (classic)", mode: "uia-auto", note: UNTESTED },
+  { process: "code.exe", name: "Visual Studio Code", mode: "disabled", note: "Code editor, off by default" },
   {
     process: "excel.exe",
     name: "Microsoft Excel",
     mode: "disabled",
-    note: "Spreadsheet cells: off by default.",
+    note: "Spreadsheet cells, off by default",
   },
   {
     process: "windowsterminal.exe",

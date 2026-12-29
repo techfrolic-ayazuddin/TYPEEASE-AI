@@ -10,7 +10,6 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  Download,
   HardDrive,
   History as HistoryIcon,
   Search,
@@ -31,6 +30,7 @@ import { useStore } from "../../stores/uiStore";
 import { useToast } from "../../../../shared/ui/Toast";
 import { cn } from "../../../../shared/ui/cn";
 import type { HistoryEntry, HistoryListParams } from "../../../../shared/types/history";
+import { actionName, languageName, modeName } from "../../../../shared/ai/labels";
 
 const PAGE_SIZE = 50;
 
@@ -97,7 +97,7 @@ export function HistoryScreen() {
       setTotal(result.total);
     } catch (cause) {
       if (id === requestId.current) setError(String(cause).includes("DATABASE_UNAVAILABLE")
-        ? "Local database unavailable" : "Could not load writing history");
+        ? "Your saved history is not available" : "Your history could not be loaded");
     } finally {
       if (id === requestId.current) setLoading(false);
     }
@@ -125,12 +125,12 @@ export function HistoryScreen() {
     }
   }
 
-  async function handleCopy(text: string) {
+  async function handleCopy(id: string, field: "original" | "result") {
     try {
-      await navigator.clipboard.writeText(text);
-      toast({ title: "Copied to clipboard." });
+      if (!await window.electronAPI.history.copy(id, field)) throw new Error("Not copied");
+      toast({ title: "Copied to clipboard.", variant: "success" });
     } catch {
-      toast({ title: "Could not copy.", variant: "danger" });
+      toast({ title: "Could not copy.", description: "The clipboard may be busy. Try again.", variant: "danger" });
     }
   }
 
@@ -150,13 +150,7 @@ export function HistoryScreen() {
     <div className="space-y-6">
       <PageHeader
         title="History"
-        description="Search eligible edits saved after Copy or Apply in the writing popup."
-        actions={
-          <Button variant="secondary" disabled title="Export coming soon">
-            <Download />
-            Export
-          </Button>
-        }
+        description="Your edits, saved on this PC when you choose Copy or Apply."
       />
 
       <div className="space-y-3">
@@ -190,13 +184,13 @@ export function HistoryScreen() {
         />
 
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="History filters">
-          <select className="rounded-md border border-line bg-surface-1 px-2 py-1 text-small text-fg" aria-label="Mode" value={filterMode} onChange={(e) => setFilterMode(e.target.value)}>
-            <option value="">All modes</option>
-            {options?.distinctModes.map((v) => <option key={v}>{v}</option>)}
+          <select className="rounded-md border border-line bg-surface-1 px-2 py-1 text-small text-fg" aria-label="Action" value={filterMode} onChange={(e) => setFilterMode(e.target.value)}>
+            <option value="">All actions</option>
+            {options?.distinctModes.map((v) => <option key={v} value={v}>{modeName(v)}</option>)}
           </select>
           <select className="rounded-md border border-line bg-surface-1 px-2 py-1 text-small text-fg" aria-label="Language" value={language} onChange={(e) => setLanguage(e.target.value)}>
             <option value="">All languages</option>
-            {options?.distinctLanguages.map((v) => <option key={v}>{v}</option>)}
+            {options?.distinctLanguages.map((v) => <option key={v} value={v}>{languageName(v)}</option>)}
           </select>
           <select className="rounded-md border border-line bg-surface-1 px-2 py-1 text-small text-fg" aria-label="Application" value={app} onChange={(e) => setApp(e.target.value)}>
             <option value="">All apps</option>
@@ -218,7 +212,7 @@ export function HistoryScreen() {
       <Card padding="none">
         <div className="flex items-center justify-between border-b border-line-subtle px-5 py-3">
           <p className="text-small text-fg-muted">
-            <span className="font-medium tabular-nums text-fg">{keepHistory && !error && !loading ? total + " entries" : ""}</span>
+            <span className="font-medium tabular-nums text-fg">{keepHistory && !error && !loading ? total + (total === 1 ? " entry" : " entries") : ""}</span>
           </p>
           <p className="text-label text-fg-subtle">Newest first</p>
         </div>
@@ -227,7 +221,7 @@ export function HistoryScreen() {
           <EmptyState
             icon={<ShieldCheck />}
             title="History is turned off"
-            description="New edits are not saved here. Earlier entries stay hidden until you re-enable history and still follow retention. You can clear them in Privacy."
+            description="New edits are not saved. Earlier entries are hidden until you turn history on again. You can delete them in Privacy."
             action={
               <Button variant="secondary" size="sm" onClick={() => openSettings("privacy")}>
                 <ShieldCheck />
@@ -236,7 +230,7 @@ export function HistoryScreen() {
             }
           />
         ) : error ? (
-          <EmptyState icon={<HardDrive />} title={error} description="Retry to read the local history database."
+          <EmptyState icon={<HardDrive />} title={error} description="Try again. If it keeps happening, restart TypeEase AI."
             action={<Button onClick={() => void fetchEntries()}>Retry</Button>} />
         ) : loading && entries.length === 0 ? (
           <p role="status" className="p-5 text-fg-muted">Loading history…</p>
@@ -256,7 +250,7 @@ export function HistoryScreen() {
             <EmptyState
               icon={<HistoryIcon />}
               title="No writing history yet"
-              description="When you copy or apply an eligible edit, its original and result will appear here."
+              description="When you copy or apply an edit, the original and the result appear here."
             />
           )
         ) : (
@@ -290,18 +284,18 @@ export function HistoryScreen() {
         <div className="grid gap-3 md:grid-cols-3">
           <InfoCard
             icon={HardDrive}
-            title="Stored on this device"
-            body="History is unencrypted on this PC. Generating text sends it to your writing provider."
+            title="Stored on this PC"
+            body="History is saved without encryption. When you improve text, it is also sent to your AI provider."
           />
           <InfoCard
             icon={Copy}
             title="Search and reuse"
-            body="Copy puts text on the Windows clipboard. Clipboard history and other apps may keep it."
+            body="Copy puts text on the Windows clipboard, where clipboard history and other apps may keep it."
           />
           <InfoCard
             icon={ShieldCheck}
             title="You stay in control"
-            body="Delete individual entries here. Change retention or clear writing history in Privacy."
+            body="Delete single entries here. In Privacy you choose how long history is kept, or clear all of it."
           />
         </div>
       </section>
@@ -313,11 +307,15 @@ interface HistoryRowProps {
   entry: HistoryEntry;
   expanded: boolean;
   onToggle: () => void;
-  onCopy: (text: string) => void;
+  onCopy: (id: string, field: "original" | "result") => void;
   onDelete: (id: string) => void;
 }
 
 function HistoryRow({ entry, expanded, onToggle, onCopy, onDelete }: HistoryRowProps) {
+  // "same" means that the language was kept, so there is no translation to report.
+  const translatedTo = entry.output_language !== "same" && entry.output_language !== entry.input_language
+    ? languageName(entry.output_language)
+    : null;
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -326,10 +324,6 @@ function HistoryRow({ entry, expanded, onToggle, onCopy, onDelete }: HistoryRowP
     await onDelete(entry.id);
     setDeleting(false);
   }
-
-  const modeLabel = entry.variation_label
-    ? `${entry.mode} · ${entry.variation_label}`
-    : entry.mode;
 
   return (
     <li className="border-b border-line-subtle last:border-0">
@@ -344,9 +338,9 @@ function HistoryRow({ entry, expanded, onToggle, onCopy, onDelete }: HistoryRowP
       >
         <div className="min-w-0 flex-1">
           <div className="mb-1 flex flex-wrap items-center gap-2">
-            <span className="text-label font-medium capitalize text-accent-fg">{modeLabel}</span>
+            <span className="text-label font-medium text-accent-fg">{actionName(entry.mode, entry.variation_label)}</span>
             {entry.input_language && (
-              <span className="text-label text-fg-subtle">{entry.input_language}</span>
+              <span className="text-label text-fg-subtle">{languageName(entry.input_language)}</span>
             )}
             <span className="text-label text-fg-subtle">{entry.app_name}</span>
             <span className="ml-auto text-label text-fg-subtle">{formatDate(entry.created_at)}</span>
@@ -374,7 +368,7 @@ function HistoryRow({ entry, expanded, onToggle, onCopy, onDelete }: HistoryRowP
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => onCopy(entry.original_text)}
+                  onClick={() => onCopy(entry.id, "original")}
                 >
                   <Copy />
                   Copy original
@@ -390,7 +384,7 @@ function HistoryRow({ entry, expanded, onToggle, onCopy, onDelete }: HistoryRowP
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => onCopy(entry.result_text)}
+                  onClick={() => onCopy(entry.id, "result")}
                 >
                   <Copy />
                   Copy improved
@@ -400,10 +394,8 @@ function HistoryRow({ entry, expanded, onToggle, onCopy, onDelete }: HistoryRowP
           </div>
           <div className="mt-4 flex items-center justify-between border-t border-line-subtle pt-3">
             <div className="flex flex-wrap gap-3 text-label text-fg-subtle">
-              <span>Action: <span className="text-fg capitalize">{entry.action}</span></span>
-              {entry.output_language && entry.output_language !== entry.input_language && (
-                <span>Translated to: <span className="text-fg">{entry.output_language}</span></span>
-              )}
+              <span>Used with: <span className="text-fg">{entry.action === "applied" ? "Apply" : "Copy"}</span></span>
+              {translatedTo && <span>Translated to: <span className="text-fg">{translatedTo}</span></span>}
             </div>
             <Button
               variant="danger"
@@ -414,7 +406,7 @@ function HistoryRow({ entry, expanded, onToggle, onCopy, onDelete }: HistoryRowP
               <Trash2 />
               Delete
             </Button>
-            {confirming && <HistoryConfirmation title="Delete this entry?" detail="This removes the original and result from local history. You cannot undo this." confirm="Confirm delete" close={ok => {setConfirming(false); if(ok) void handleDelete();}}/>}
+            {confirming && <HistoryConfirmation title="Delete this entry?" detail="This deletes the original and the result from this PC. You cannot undo this." confirm="Delete" close={ok => {setConfirming(false); if(ok) void handleDelete();}}/>}
           </div>
         </div>
       )}

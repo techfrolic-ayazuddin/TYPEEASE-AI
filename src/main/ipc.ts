@@ -8,7 +8,7 @@ import { app, globalShortcut, ipcMain, shell, type BrowserWindow, type IpcMainIn
 import { SettingsUpdateSchema } from "../shared/settings/settings";
 import { z } from "zod";
 import { DEFAULT_CAPTURE_SHORTCUT, validateCaptureShortcut } from "../shared/capture-shortcut";
-import { VoiceAudioSchema, VoiceImproveSchema } from "../shared/voice";
+import { VoiceAudioSchema, VoiceImproveSchema, VoiceRetrySchema } from "../shared/voice";
 import type { VoiceSession } from "./voice/voice-session";
 import { bindVoiceOverlay } from "./voice/overlay-ipc";
 import type { PttController } from "./voice/ptt-controller";
@@ -38,12 +38,15 @@ import {
   type SetConfigResult,
   HistoryListParamsSchema,
   HistoryDeleteParamsSchema,
+  HistoryCopyParamsSchema,
   HistoryGetParamsSchema,
 } from "../shared/types/ipc";
 import type { HistoryRepository } from "./storage/history-repo";
 import type { UsageRepository } from "./storage/usage-repo";
 import type { AIState, ModelCatalog, ProviderStatus, SaveKeyResult } from "../shared/ai/providers";
 import type { AIManager } from "./ai/ai-manager";
+import type { ChatGptAccount } from "./chatgpt/account";
+import { bindChatGptIpc } from "./chatgpt/ipc";
 import {
   getSettings,
   resetSettings,
@@ -59,7 +62,6 @@ import { hideMainWindow, quitApp, isAppQuitting } from "./app/lifecycle";
 import type { StartupStatus, UpdateState, UpdateAction } from "../shared/distribution";
 import { getLogsDirectory, logger } from "./utils/logging";
 
-const CURRENT_STAGE = 11;
 
 export function setupVoiceOverlayIpc(window: BrowserWindow, url: string, controller: PttController): void {
   bindVoiceOverlay(window,url,controller,isAppQuitting);
@@ -114,7 +116,7 @@ export interface IpcServices {
   updateState: () => UpdateState;
   updateAction: (action: UpdateAction) => Promise<UpdateState>;
   voice: VoiceSession;
-  extendedManual?: () => Promise<{session:string;overlay:boolean}> | undefined;
+  extendedManual?: () => Promise<{ session: string; overlay: boolean }> | undefined;
   voiceShortcutStatus: () => string;
   helper: HelperSupervisor;
   selection: SelectionCoordinator;
@@ -124,6 +126,10 @@ export interface IpcServices {
   reconfigureHelper: () => Promise<void>;
   /** Stage 5: OpenAI key, status and connection test. */
   ai: AIManager;
+  /** Stage 15K.1C, development only. Null when Sign in with ChatGPT is switched off. */
+  chatgpt: ChatGptAccount | null;
+  guard?: ReturnType<typeof import("./ai/plan-preferences").disabledRoutes>;
+  planPanel?: import("./chatgpt/plan-panel").PlanPanel;
   /** Stage 9: history and usage repos (null until async DB init completes). */
   getHistoryRepo: () => HistoryRepository | null;
   getUsageRepo: () => UsageRepository | null;
@@ -153,17 +159,25 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
   });
   handle(IpcChannels.VOICE_TRANSCRIBE, (_e, payload) => {
     const parsed = VoiceAudioSchema.safeParse(payload);
-    if (!parsed.success) return { ok: false, error: "Invalid audio payload. Record again." };
-    if (!window.isFocused() || !window.isVisible()) {
-      parsed.data.audio.fill(0);
-      return { ok: false, error: "Focus voice typing before transcribing." };
-    }
+    if (!parsed.success) return { ok: false, error: "The recording could not be used. Record again." };
+    // The user switched windows while the recorder was finishing. Hold the clip in memory; send nothing.
+    if (!window.isFocused() || !window.isVisible()) return services.voice.keep(parsed.data);
     return services.voice.transcribe(parsed.data);
+  });
+  handle(IpcChannels.VOICE_RETRY, (_e, payload) => {
+    const { session, confirmCharge } = VoiceRetrySchema.parse(payload);
+    if (!window.isFocused() || !window.isVisible())
+      return { ok: false, error: "Go back to the TypeEase AI window, then try again.", recovery: services.voice.recovery };
+    return services.voice.retry(session, confirmCharge);
+  });
+  handle(IpcChannels.VOICE_RECOVERY, (_e, payload) => {
+    z.undefined().parse(payload);
+    return services.voice.recovery ?? null;
   });
   handle(IpcChannels.VOICE_IMPROVE, (_e, payload) => {
     const parsed = VoiceImproveSchema.safeParse(payload);
-    if (!parsed.success) return { ok: false, error: "Check the voice output instructions." };
-    if (!window.isFocused() || !window.isVisible()) return { ok: false, error: "Focus voice typing before improving." };
+    if (!parsed.success) return { ok: false, error: "Check your custom instructions." };
+    if (!window.isFocused() || !window.isVisible()) return { ok: false, error: "Go back to the TypeEase AI window, then try again." };
     return services.voice.improve(parsed.data);
   });
   handle(IpcChannels.VOICE_CANCEL, () => services.voice.cancel());
@@ -212,6 +226,30 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
   ai.on("state", (state) => {
     if (!window.isDestroyed()) window.webContents.send(IpcChannels.AI_STATE_CHANGED, state);
   });
+  bindChatGptIpc(
+    handle,
+    {
+      inFront: () => window.isFocused() && window.isVisible(),
+      send: (channel, state) => {
+        if (!window.isDestroyed()) window.webContents.send(channel, state);
+      },
+    },
+    services.chatgpt,
+    !!services.guard,
+  );
+  const panel = services.planPanel;
+  if (services.guard)
+    handle(IpcChannels.PLAN_COMMAND, (_event, payload) =>
+      services.guard?.(payload, window.isFocused() && window.isVisible()),
+    );
+  if (services.chatgpt && panel) {
+    panel.subscribe(event => {
+      if (!window.isDestroyed()) window.webContents.send(IpcChannels.PLAN_EVENT, event);
+    });
+    handle(IpcChannels.PLAN_COMMAND, (_event, payload) => panel.run(
+      payload, window.isFocused() && window.isVisible(), () => shell.openExternal("https://chatgpt.com/settings/usage"),
+    ));
+  }
 
   // ---- Application -------------------------------------------------------
   handle(IpcChannels.APP_GET_INFO, (): AppInfo => ({
@@ -223,7 +261,6 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
     platform: process.platform,
     arch: process.arch,
     isPackaged: app.isPackaged,
-    stage: CURRENT_STAGE,
     devTools: !app.isPackaged,
   }));
 
@@ -342,6 +379,11 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
     assertDevelopment();
     services.selection.clear();
   });
+  handle(IpcChannels.SELECTION_COPY, async (): Promise<boolean> => {
+    assertDevelopment();
+    const text = services.selection.debugState().latest?.text;
+    return text ? services.helper.copyText(text).catch(() => false) : false;
+  });
   handle(IpcChannels.SELECTION_SET_STRATEGY, async (_event, payload) => {
     assertDevelopment();
     const parsed = CaptureStrategySchema.safeParse(payload);
@@ -374,6 +416,15 @@ export function setupIpcHandlers(window: BrowserWindow, services: IpcServices): 
     const parsed = HistoryDeleteParamsSchema.safeParse(payload);
     if (!parsed.success) throw new Error("Invalid history delete params");
     return repo.deleteById(parsed.data.id);
+  });
+
+  // Main looks the text up by entry, so the renderer can never choose what reaches the clipboard.
+  handle(IpcChannels.HISTORY_COPY, async (_event, payload): Promise<boolean> => {
+    const { id, field } = HistoryCopyParamsSchema.parse(payload);
+    if (!window.isFocused() || !window.isVisible()) return false;
+    const entry = services.getHistoryRepo()?.getById(id);
+    const text = field === "original" ? entry?.original_text : entry?.result_text;
+    return text ? services.helper.copyText(text).catch(() => false) : false;
   });
 
   handle(IpcChannels.HISTORY_CLEAR, () => {

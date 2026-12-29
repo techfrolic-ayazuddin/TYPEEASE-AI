@@ -161,8 +161,8 @@ export function SelectionDebugScreen() {
             capture={latest}
             onCopy={() => {
               if (latest.text) {
-                void navigator.clipboard.writeText(latest.text).then(
-                  () => toast({ variant: "success", title: "Copied to clipboard" }),
+                void window.electronAPI.selection.copy().then(
+                  (copied) => toast(copied ? { variant: "success", title: "Copied to clipboard" } : { variant: "danger", title: "Copy failed" }),
                   () => toast({ variant: "danger", title: "Copy failed" }),
                 );
               }

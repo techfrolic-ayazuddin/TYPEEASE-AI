@@ -35,6 +35,8 @@ import {
   TextReplaceResultSchema,
   type TextReplaceRequest,
   type TextReplaceResult,
+  WindowFocusResultSchema,
+  type WindowFocusResult,
 } from "./protocol";
 import { RpcClient } from "./rpc-client";
 import { helperExecutableCandidates, restartDelayMs } from "./helper-paths";
@@ -106,7 +108,7 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
       this.update({
         state: "unavailable",
         lastError: app.isPackaged
-          ? "The native helper is missing from this installation."
+          ? "A part of TypeEase AI is missing. Install TypeEase AI again."
           : "Native helper not built. Run `npm run native:build`.",
       });
       logger.warn("Native helper executable not found");
@@ -202,7 +204,7 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
     return this.writes.track(this.queueConfig(async () => {
       const rpc = this.rpc;
       if (this.stopping || !rpc || this.current.state !== "connected") {
-        return "The TypeEase AI helper is unavailable. Try again when it is connected.";
+        return "TypeEase AI is still starting. Try again in a moment.";
       }
       const enabled = this.config.hotkey.enabled;
       const probe = !enabled;
@@ -212,7 +214,7 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
       } catch (error) {
         logger.warn("Capture shortcut check failed", { error: String(error) });
         await this.restoreCaptureConfig(rpc);
-        return "The TypeEase AI helper could not check the shortcut. Try again.";
+        return "The shortcut could not be checked. Try again.";
       }
       if (!status.registered || status.accelerator !== accelerator) {
         return status.error ?? "Windows could not register this shortcut. Choose another combination.";
@@ -220,7 +222,7 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
 
       if (this.stopping || rpc !== this.rpc || enabled !== this.config.hotkey.enabled) {
         await this.restoreCaptureConfig(rpc);
-        return "Capture availability changed while saving. Try again.";
+        return "Something changed while saving. Try again.";
       }
       try {
         commit();
@@ -283,6 +285,12 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
   async insertVoice(session: string, text: string) {
     if (this.stopping || !this.rpc || this.current.state !== "connected") return { inserted: false, reason: "helper-unavailable" };
     return this.writes.track(this.rpc.request("voice.insert", { session, text }, NativeVoiceInsertSchema, 5000));
+  }
+
+  /** Give keyboard focus to `to`. The helper refuses unless `from` has it now and one of the two is our own window. */
+  async moveFocus(from: string, to: string, toPid: number): Promise<WindowFocusResult> {
+    if (this.stopping || !this.rpc || this.current.state !== "connected") return { moved: false, reason: "helper-unavailable" };
+    return this.rpc.request(HelperMethods.WINDOW_FOCUS, { from, to, toPid }, WindowFocusResultSchema, 4_000);
   }
 
   async replaceText(request: TextReplaceRequest): Promise<TextReplaceResult> {

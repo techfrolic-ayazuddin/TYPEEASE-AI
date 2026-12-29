@@ -7,7 +7,7 @@
 import type { ModelMeta, PricingTier } from "../../../shared/ai/providers";
 import type { ProviderDef } from "../providers/registry";
 import { authHeaders } from "../providers/transport";
-import { aiErrorFromStatus } from "../errors";
+import { AIError, aiErrorFromStatus } from "../errors";
 
 export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
 
@@ -20,7 +20,7 @@ export interface DiscoveryContext {
   extraHeaders?: Record<string, string>;
 }
 
-function isTextModel(id: string): boolean {
+export function isTextModel(id: string): boolean {
   // The empty alternation above always matches, so test explicitly instead.
   return !/whisper|tts|text-to-speech|\bembed|embedding|-image|image-|dall|rerank|guard|moderation|video|imagine|audio|speech|transcrib|bge-|kokoro|chatterbox/i.test(
     id,
@@ -125,13 +125,30 @@ export function modelsUrl(def: ProviderDef, baseURL: string): string | null {
   }
 }
 
+/** Providers that page their list: ask for one full page, so a model is not reported missing by accident. */
+const LIST_QUERY: Partial<Record<ProviderDef["discovery"], string>> = { anthropic: "?limit=1000", gemini: "?pageSize=1000" };
+
+/** Read a JSON answer. A sign-in page or an unrelated body is an error, not an empty list. */
+export async function readAnswer(response: Response, key: "data" | "models"): Promise<Record<string, unknown>> {
+  let json: unknown;
+  try {
+    json = await response.json();
+  } catch {
+    json = null;
+  }
+  if (Array.isArray(json)) json = { [key]: json }; // Some OpenAI-compatible servers return the bare list.
+  const value = json && typeof json === "object" ? (json as Record<string, unknown>)[key] : null;
+  if (!value || typeof value !== "object") throw new AIError("bad-response", "Unexpected answer");
+  return json as Record<string, unknown>;
+}
+
 /** Fetch and normalize a provider's models. Throws AIError on failure. */
 export async function discoverModels(def: ProviderDef, ctx: DiscoveryContext): Promise<ModelMeta[]> {
   const url = modelsUrl(def, ctx.baseURL);
   if (!url) return [];
   let response: Response;
   try {
-    response = await ctx.fetchFn(url, {
+    response = await ctx.fetchFn(url + (LIST_QUERY[def.discovery] ?? ""), {
       method: "GET",
       // Auth last: a custom header can never replace the provider's own authorization header.
       headers: { ...ctx.extraHeaders, ...authHeaders(def, ctx.apiKey) },
@@ -143,7 +160,7 @@ export async function discoverModels(def: ProviderDef, ctx: DiscoveryContext): P
     const body = await response.text().catch(() => "");
     throw aiErrorFromStatus(response.status, body.slice(0, 500), ctx.online?.() ?? true);
   }
-  const json: unknown = await response.json();
+  const json = await readAnswer(response, def.discovery === "gemini" ? "models" : "data");
   switch (def.discovery) {
     case "openrouter":
       return parseOpenRouter(json);

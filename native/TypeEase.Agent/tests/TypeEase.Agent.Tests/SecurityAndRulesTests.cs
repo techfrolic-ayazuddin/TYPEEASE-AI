@@ -65,6 +65,7 @@ public class SecurityFilterTests
         Assert.Equal(4000, SecurityFilter.DefaultMaxLength);
         Assert.Equal(new string('x', 4000), SecurityFilter.CheckText(new string('x', 4000), 2, 4000).Text);
         Assert.Equal(FailureCodes.SelectionTooLong, SecurityFilter.CheckText(new string('x', 4001), 2, 4000).Failure);
+        Assert.Equal("a", SecurityFilter.CheckText("a", 1, 4000).Text); // A capture the user asked for accepts one letter.
     }
 }
 

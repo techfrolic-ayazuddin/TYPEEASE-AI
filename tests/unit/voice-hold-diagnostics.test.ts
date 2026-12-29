@@ -29,6 +29,15 @@ describe("opt-in voice hold trace", () => {
     expect(text).not.toContain("Control");
     expect(text.trim().split("\n").slice(1).map(line => JSON.parse(line).step)).toEqual(events);
   });
+  it("records the phase of a recorder fault and nothing else", () => {
+    const trace = createVoiceDiagnostics(optIn, build, directory);
+    trace?.("recorder-started", "clock-restarted");
+    trace?.("capture-fault", "gap");
+    trace?.("capture-fault", "Error: private at C:/x.js:1:2");
+    const text = readFileSync(path, "utf8");
+    expect(text).not.toContain("private");
+    expect(text.trim().split("\n").slice(1).map((line) => JSON.parse(line).code)).toEqual(["clock-restarted", "gap", "unknown"]);
+  });
   it("keeps segment accounting content-free",()=>{
     const trace=createVoiceDiagnostics(optIn,build,directory);
     const context={sequence:2,durationMs:10.125,byteLength:368,finalizedUs:31,bufferedBytes:814,continuity:"contiguous" as const,audio:"private"};

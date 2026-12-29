@@ -452,11 +452,11 @@ public class VoiceTests
         public bool Valid = true;
         public int Writes, Pastes, Restores, Validations;
         public RestoreOutcome Outcome = RestoreOutcome.Restored;
-        public bool PasteResult = true, ThrowOnPaste;
+        public bool PasteResult = true, ThrowOnPaste, Free = true;
         public Action<PasteFixture>? OnWrite;
         public ClipboardSnapshot Snapshot = new([new(13, null, ClipboardItemKind.HGlobal, [1, 0])], [1, 7, 16], 10);
         public VoiceInsertResult Run() => VoicePaste.Execute(() => { Validations++; return Valid; }, () => Snapshot,
-            () => Sequence, _ => { Writes++; Sequence = 11; OnWrite?.Invoke(this); return 11; },
+            () => Sequence, _ => { Writes++; Sequence = 11; OnWrite?.Invoke(this); return 11; }, () => Free,
             (_, expected) => { Restores++; return Sequence == expected ? Outcome : RestoreOutcome.SkippedUserChanged; },
             () => { Pastes++; if (ThrowOnPaste) throw new InvalidOperationException(); return PasteResult; });
     }
@@ -479,6 +479,11 @@ public class VoiceTests
     {
         var f = new PasteFixture { OnWrite = x => x.Valid = false }; Assert.False(f.Run().Inserted);
         Assert.Equal(0, f.Pastes); Assert.Equal(1, f.Restores);
+    }
+    [Fact] public void ClipboardHeldByAnotherProgramRestoresWithoutPaste()
+    {
+        var f = new PasteFixture { Free = false }; Assert.Equal(new(false, "clipboard-or-target-changed"), f.Run());
+        Assert.Equal(1, f.Writes); Assert.Equal(0, f.Pastes); Assert.Equal(1, f.Restores);
     }
     [Fact] public void NewUserCopyIsNeverOverwritten()
     {

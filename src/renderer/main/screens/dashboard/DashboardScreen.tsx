@@ -1,5 +1,6 @@
+import { usePlan } from "../settings/sections/usePlan";
 import { SetupGuide } from "./SetupGuide";
-import { isContentAction, contentLabel } from "../../../../shared/ai/content-actions";
+import { languageName, modeName } from "../../../../shared/ai/labels";
 /**
  * TypeEase AI - Dashboard (Stage 9).
  *
@@ -84,7 +85,7 @@ export function DashboardScreen() {
       setRecentItems(r.items);
     } catch (cause) {
       if (id === requestId.current) setError(String(cause).includes("DATABASE_UNAVAILABLE")
-        ? "Local database unavailable" : "Could not load dashboard activity");
+        ? "Your saved activity is not available" : "Your activity could not be loaded");
     }
   }, []);
 
@@ -101,7 +102,7 @@ export function DashboardScreen() {
       <PageHeader
         eyebrow={greetingFor(new Date())}
         title="Welcome to TypeEase AI"
-        description="Improve sends selected text and applicable preferences to your writing provider. Check Privacy for history and data use."
+        description="Select text in any supported app, improve it, and put it back. TypeEase sends the text you choose to your AI provider."
         actions={
           <Button variant="secondary" onClick={() => openSettings("general")}>
             <Settings2 />
@@ -146,11 +147,11 @@ export function DashboardScreen() {
           <MetricCard
             icon={Clock3}
             label="Top language"
-            value={stats?.topLanguage ?? "—"}
+            value={stats?.topLanguage ? languageName(stats.topLanguage) : "—"}
           />
           <MetricCard
             icon={Languages}
-            label="Languages"
+            label="Languages used"
             value={stats ? String(stats.languageBreakdown.length) : "—"}
           />
         </div>
@@ -174,7 +175,7 @@ export function DashboardScreen() {
                 compact
                 icon={<History />}
                 title="No activity yet"
-                description="Local activity can include app, time and action even when writing history is off."
+                description="TypeEase notes the app, time and action on this PC, even when writing history is off."
               />
             ) : (
               <ul role="list" aria-label="Recent activity">
@@ -250,9 +251,9 @@ function RecentRow({ item, historyEnabled }: { item: RecentActivityItem; history
   return (
     <li className="border-b border-line-subtle px-5 py-3.5 last:border-0">
       <div className="mb-1 flex items-center gap-2">
-        <span className="text-label font-medium capitalize text-accent-fg">{isContentAction(item.mode) ? contentLabel(item.mode, null) : item.mode}</span>
+        <span className="text-label font-medium text-accent-fg">{modeName(item.mode)}</span>
         {item.input_language && (
-          <span className="text-label text-fg-subtle">{item.input_language}</span>
+          <span className="text-label text-fg-subtle">{languageName(item.input_language)}</span>
         )}
         <span className="ml-auto text-label text-fg-subtle">{formatDate(item.created_at)}</span>
       </div>
@@ -260,7 +261,7 @@ function RecentRow({ item, historyEnabled }: { item: RecentActivityItem; history
         <p className="line-clamp-2 text-small text-fg-muted">{item.result_preview}</p>
       ) : (
         <p className="text-small text-fg-subtle italic">
-          {historyEnabled ? item.app_name : "History off · activity only"}
+          {historyEnabled ? item.app_name : "Text not saved, history is off"}
         </p>
       )}
     </li>
@@ -282,7 +283,7 @@ function LanguageChart({
         return (
           <div key={language} className="space-y-1">
             <div className="flex items-center justify-between text-label">
-              <span className="text-fg">{language || "Unknown"}</span>
+              <span className="text-fg">{languageName(language)}</span>
               <span className="tabular-nums text-fg-muted">{count}</span>
             </div>
             <div className="h-1.5 overflow-hidden rounded-full bg-surface-3">
@@ -332,7 +333,7 @@ function StatusPanel({ status }: { status: AppStatus }) {
           </h2>
           <p className="text-small text-fg-muted">
             {active
-              ? "Select text in a supported field to see the Improve button. Apply requires a separate check."
+              ? "Select text in an app. The Improve button appears next to it."
               : status.status === "paused"
                 ? `${statusDetail(status)}. You can still use the capture shortcut.`
                 : "Turn it back on from the tray or Settings → General."}
@@ -373,7 +374,7 @@ function HelperStatusItem() {
   const tone = helperTone(state);
   return (
     <StatusItem
-      label="Selection helper"
+      label="Text selection"
       value={state ? HELPER_STATE_LABEL[state] : "Checking"}
       tone={
         tone === "success"
@@ -389,6 +390,7 @@ function HelperStatusItem() {
 }
 
 function AssistantStatusItem() {
+  const { plan, state: account } = usePlan();
   const [state, setState] = useState<AIState | null>(null);
   useEffect(() => {
     let active = true;
@@ -403,14 +405,24 @@ function AssistantStatusItem() {
   const [value, tone]: [string, "success" | "accent" | "warning" | "danger"] = !status
     ? ["…", "accent"]
     : status.connection === "connected"
-      ? status.verifiedModel ? ["Model verified", "success"] : ["Checked", "accent"]
+      ? status.verifiedModel ? ["Ready", "success"] : ["Key accepted", "accent"]
       : status.connection === "not-configured"
         ? ["Add API key", "warning"]
         : status.connection === "invalid"
-          ? ["Key invalid", "danger"]
+          ? ["Key rejected", "danger"]
           : status.connection === "offline"
             ? ["Offline", "warning"]
-            : ["Key saved", "accent"];
+            : ["Key saved, not tested", "accent"];
+  if (plan.writing) {
+    const ready = account.status === "connected" && !!plan.model && !plan.problem;
+    return (
+      <StatusItem
+        label="Writing assistant"
+        value={ready ? "ChatGPT" : "Check ChatGPT"}
+        tone={ready ? "success" : "warning"}
+      />
+    );
+  }
   return <StatusItem label="Writing assistant" value={value} tone={tone} />;
 }
 
@@ -503,24 +515,24 @@ const STEPS: Array<{ icon: LucideIcon; title: string; body: string }> = [
   {
     icon: MousePointerClick,
     title: "Select text",
-    body: "Select at least 3 words and 12 characters in a supported field.",
+    body: "Select a word, a sentence or a paragraph in the app you are writing in.",
   },
   {
     icon: PanelBottom,
     title: "Pick an action",
-    body: "Improve, fix grammar, change tone or translate in a small panel.",
+    body: "Improve, fix grammar, change the tone or translate in a small window.",
   },
   {
     icon: Replace,
     title: "Review and use",
-    body: "Apply checks the original selection again. If unavailable, copy the result.",
+    body: "Apply replaces your selected text. Where that is not possible, copy the result.",
   },
 ];
 
 function HowItWorks() {
   return (
     <section aria-labelledby="how-heading">
-      <SectionTitle action={<Badge variant="accent">How it works</Badge>}>
+      <SectionTitle>
         <span id="how-heading" className="flex items-center gap-2">
           <Sparkles className="size-4 text-accent-fg" aria-hidden="true" />
           How TypeEase AI works

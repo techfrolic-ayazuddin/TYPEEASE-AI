@@ -5,7 +5,9 @@ const assert = require("node:assert/strict");
 const { setTimeout: wait } = require("node:timers/promises");
 const electron = require("electron");
 const smoke = process.argv.includes("--smoke");
-const seconds = smoke ? 15 : 28800;
+const short = process.argv.includes("--minutes=30");
+assert(smoke || short || process.argv.includes("--hours=8"), "Choose --smoke, --minutes=30 or --hours=8");
+const seconds = smoke ? 15 : short ? 1800 : 28800;
 const label = "soak" + Date.now();
 const env = {
   ...process.env,
@@ -13,7 +15,7 @@ const env = {
   PERF_SECONDS: String(seconds),
   PERF_START: String(Date.now()),
 };
-for (const k of ["ELECTRON_RUN_AS_NODE", "PERF_BASE", "PERF_REUSE", "PERF_DEV"]) delete env[k];
+for (const k of ["ELECTRON_RUN_AS_NODE", "PERF_BASE", "PERF_REUSE", "PERF_DEV", "PERF_CYCLES", "TYPEEASE_CHATGPT_SIGN_IN"]) delete env[k];
 function run(id, exe, args, timeout) {
   const file = "out/" + label + "-" + id + ".log";
   const fd = fs.openSync(file, "wx");
@@ -29,10 +31,10 @@ function run(id, exe, args, timeout) {
 }
 async function exercise() {
   if (smoke) return;
-  for (let hour = 0; hour < 8; hour++) {
-    await wait(Math.max(0, Number(env.PERF_START) + hour * 3600000 + 30000 - Date.now()));
+  for (let hour = 0; hour < Math.ceil(seconds / 3600); hour++) {
+    await wait(Math.max(0, Number(env.PERF_START) + hour * 3600000 + (short ? 480000 : 30000) - Date.now()));
     assert.match(
-      await run("audio" + hour, electron, ["out/perf-audio.cjs", "--stress"], 1200000),
+      await run("audio" + hour, electron, ["out/perf-audio.cjs", "--stress", "--unseen"], 1200000),
       /\["completed"\]/,
     );
     assert.match(await run("windows" + hour, electron, ["out/main/windows.cjs"], 130000), /completed/);
@@ -56,7 +58,11 @@ async function desktop() {
   assert(rows.some((r) => r.phase === "helperExit" && r.code === 0));
   assert.equal(rows.at(-1).phase, "exit");
   assert(idle.at(-1).ms - rows.find((r) => r.phase === "tray").ms >= seconds * 1000);
-  assert(idle.every((r) => r.windows === 2 && r.counters.length === r.metrics.length + 1));
+  assert(idle.every((r) => r.windows === 1 && r.counters.length === r.metrics.length + 1));
+  const paints = rows.filter((r) => r.phase === "paint" || r.phase === "paintTimeout");
+  assert(paints.length && paints.every((r) => r.responded), "Missing dashboard response");
+  if (paints.some((r) => r.phase === "paintTimeout"))
+    console.warn("Frame deadline missed. Check visibility and latency in", label);
   console.log(label, idle.length, "idle samples. Review trends before acceptance.");
 }
 Promise.all([desktop(), exercise()]).catch((err) => {

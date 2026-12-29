@@ -31,6 +31,7 @@ internal sealed class AgentHost : IDisposable
     private readonly CaptureWorker _worker;
     private readonly ClipboardVault _vault;
     private readonly TextReplacer _replacer;
+    private readonly FocusMover _focus;
     private readonly Voice.VoiceHold _voice;
     private AutoDetectStatus _autoDetect = new(false, false, null);
     private Timer? _probeTimer;
@@ -54,6 +55,7 @@ internal sealed class AgentHost : IDisposable
         _reader = new SelectionReader(_uia, clipboardProvider, options.ParentProcessId ?? -1);
         _replacer = new TextReplacer(_uia, clipboardProvider, _vault,
             app => _reader.Rules.Resolve(app.ProcessName) is { Mode: not AppMode.Disabled, BlockedReason: null });
+        _focus = new FocusMover(options.ParentProcessId ?? -1, new FocusWindows(() => _reader.Rules, () => _hotkey.ActiveKey));
         _worker = new CaptureWorker();
         _voice = new Voice.VoiceHold(_uia, _vault, () => _reader.Rules, options.ParentProcessId ?? -1,
             value => _server.Notify("voice.phase", value), _window);
@@ -211,6 +213,20 @@ internal sealed class AgentHost : IDisposable
                 ["reason"] = result.Reason,
                 ["replacementLength"] = request.Replacement.Length,
                 ["sessionId"] = request.SessionId,
+            });
+            return result;
+        });
+
+        _server.Register(Methods.WindowFocus, async (parameters, _) =>
+        {
+            var request = ParamsReader.ReadWindowFocus(parameters);
+            // On the capture worker, so it never overlaps a capture or an Apply.
+            var result = await _worker.RunCapture(() => _focus.Move(request), () => new WindowFocusResult(false, FailureCodes.Busy))
+                .ConfigureAwait(false);
+            Log(result.Moved ? "info" : "warn", "Keyboard focus", new Dictionary<string, object?>
+            {
+                ["moved"] = result.Moved,
+                ["reason"] = result.Reason,
             });
             return result;
         });

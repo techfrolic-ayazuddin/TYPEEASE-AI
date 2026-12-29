@@ -11,6 +11,8 @@ export const IpcChannels = {
   UPDATE_CHANGED: "update:changed",
   VOICE_ARM: "voice:arm",
   VOICE_TRANSCRIBE: "voice:transcribe",
+  VOICE_RETRY: "voice:retry",
+  VOICE_RECOVERY: "voice:recovery",
   VOICE_IMPROVE: "voice:improve",
   VOICE_CANCEL: "voice:cancel",
   VOICE_COPY: "voice:copy",
@@ -53,6 +55,19 @@ export const IpcChannels = {
   /** main -> renderer event */
   AI_STATE_CHANGED: "ai:state-changed",
 
+  // Sign in with ChatGPT (Stage 15K.1C): development only, see src/main/chatgpt/flag.ts.
+  // Every answer is a ChatGptState. No channel returns or accepts a token.
+  PLAN_COMMAND: "plan:command",
+  PLAN_EVENT: "plan:event",
+  CHATGPT_GET_STATE: "chatgpt:get-state",
+  CHATGPT_CONNECT: "chatgpt:connect",
+  CHATGPT_CANCEL: "chatgpt:cancel",
+  CHATGPT_REFRESH: "chatgpt:refresh",
+  CHATGPT_DISCONNECT: "chatgpt:disconnect",
+  CHATGPT_FORGET: "chatgpt:forget",
+  /** main -> renderer event */
+  CHATGPT_STATE_CHANGED: "chatgpt:state-changed",
+
   // Settings
   SETTINGS_GET: "settings:get",
   SETTINGS_SET: "settings:set",
@@ -72,6 +87,7 @@ export const IpcChannels = {
   /** main -> renderer event (development builds only) */
   SELECTION_DETECTED: "selection:detected",
   SELECTION_CLEAR: "selection:clear",
+  SELECTION_COPY: "selection:copy",
   SELECTION_SET_STRATEGY: "selection:set-strategy",
 
   // Floating selection button window (its own preload)
@@ -86,6 +102,7 @@ export const IpcChannels = {
   HISTORY_SEARCH: "history:search",
   HISTORY_GET: "history:get",
   HISTORY_DELETE: "history:delete",
+  HISTORY_COPY: "history:copy",
   HISTORY_CLEAR: "history:clear",
   HISTORY_STATS: "history:stats",
   // Dashboard (Stage 9)

@@ -67,7 +67,8 @@ describe("provider registry", () => {
     expect(
       resolveBaseURL(PROVIDERS.qwen, { baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1/" }),
     ).toBe("https://dashscope.aliyuncs.com/compatible-mode/v1");
-    expect(resolveBaseURL(PROVIDERS.openai, {})).toBeNull();
+    // B02: null became the relative address "/models" in the connection test.
+    expect(resolveBaseURL(PROVIDERS.openai, {})).toBe("https://api.openai.com/v1");
   });
 
   it("descriptor hides internals and reports discovery availability", () => {

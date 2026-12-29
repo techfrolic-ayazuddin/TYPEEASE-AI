@@ -13,17 +13,17 @@ export function selectedAppCandidate(
     !parsed.success ||
     Array.from(input).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
   )
-    return { process: "", allowed: false, reason: "Choose an app or enter a valid executable name." };
+    return { process: "", allowed: false, reason: "Choose an app or type its program name." };
   const process = parsed.data;
   const row = rows.find((item) => item.process === process);
   const reason = row?.locked
     ? "Blocked for safety."
     : overrides[process] === "disabled"
-      ? "Turn on this app's detection rule before adding it."
+      ? "This app is set to Off below. Turn it on first."
       : selected.includes(process)
-        ? "Already selected."
+        ? "Already in the list."
         : selected.length >= 100
-          ? "The selected list is full."
+          ? "The list is full."
           : "";
   return { process, allowed: !reason, reason };
 }

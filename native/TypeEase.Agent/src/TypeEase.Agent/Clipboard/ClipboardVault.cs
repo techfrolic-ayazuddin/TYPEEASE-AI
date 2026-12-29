@@ -30,6 +30,32 @@ internal sealed unsafe class ClipboardVault(HWND owner)
 
     public static uint SequenceNumber => PInvoke.GetClipboardSequenceNumber();
 
+    // Windows opens the clipboard itself about 20-55 ms after every change (Explorer, clipboard history). An editor
+    // that handles Ctrl+V in that moment cannot open it and drops the paste without any error.
+    internal static readonly TimeSpan SettleTime = TimeSpan.FromMilliseconds(100);
+    internal static readonly TimeSpan SettleLimit = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan SettlePause = TimeSpan.FromMilliseconds(10);
+
+    /// <summary>
+    /// Call right after staging text and before the final target check. Only waits and looks: it never opens the
+    /// clipboard. False means another program kept it open, so the caller must not paste.
+    /// </summary>
+    public static bool WaitUntilFree()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        return WaitUntilFree(() => PInvoke.GetOpenClipboardWindow() != default, Thread.Sleep, () => clock.Elapsed);
+    }
+
+    internal static bool WaitUntilFree(Func<bool> open, Action<TimeSpan> wait, Func<TimeSpan> elapsed)
+    {
+        while (elapsed() < SettleTime || open())
+        {
+            if (elapsed() >= SettleLimit) return false;
+            wait(SettlePause);
+        }
+        return true;
+    }
+
     /// <summary>Copy every preservable format. Throws <see cref="ClipboardException"/> on failure.</summary>
     public ClipboardSnapshot Snapshot(long maxBytes = MaxSnapshotBytes)
     {

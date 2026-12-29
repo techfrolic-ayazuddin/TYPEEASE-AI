@@ -218,7 +218,7 @@ public class VoiceEditorTests
     {
         uint sequence = 1; var validations = 0; var pasted = false; var restored = false;
         var result = VoicePaste.Execute(() => { if (++validations == 3) sequence = 3; return true; },
-            () => new ClipboardSnapshot([], [], 1), () => sequence, _ => sequence = 2,
+            () => new ClipboardSnapshot([], [], 1), () => sequence, _ => sequence = 2, () => true,
             (_, staged) => { restored = ClipboardPolicy.ShouldRestore(staged, sequence); return RestoreOutcome.SkippedUserChanged; },
             () => pasted = true);
         Assert.False(result.Inserted); Assert.False(pasted); Assert.False(restored); Assert.Equal(3u, sequence);

@@ -64,7 +64,7 @@ export async function formatVoice(
   }
   if (
     !text.trim() ||
-    !validateSpeech(request.text, text, writingStyle, p.output === "preserve") ||
+    !validateSpeech(request.text, text, writingStyle, p.output === "preserve", request.spokenCommands) ||
     !checkScript({
       voiceOutput: true,
       input: request.text,

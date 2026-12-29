@@ -73,6 +73,7 @@ internal static class Methods
     public const string Shutdown = "shutdown";
     public const string ClipboardCopy = "clipboard.copy";
     public const string TextReplace = "text.replace";
+    public const string WindowFocus = "window.focus";
 
     // Helper -> Electron (notifications)
     public const string Ready = "ready";
@@ -93,9 +94,9 @@ internal static class Protocol
 {
     /// <summary>
     /// 2 = Stage 3 (per-app rules, detection limits, probe diagnostics). 3 = Stage 4 (clipboard.copy).
-    /// 4 = Stage 6 (text.replace; selection.detected carries runtimeId).
+    /// 4 = Stage 6 (text.replace; selection.detected carries runtimeId). 5 = keyboard use of the popup (window.focus).
     /// </summary>
-    public const int Version = 4;
+    public const int Version = 5;
 }
 
 // ---------------------------------------------------------------------------
@@ -160,5 +161,11 @@ internal sealed record TextReplaceParams(
 /// elevated-target, unsupported, failed, cancelled. <c>Reason</c> is a stable, text-free code.
 /// </summary>
 internal sealed record TextReplaceResult(string Outcome, string? Method, string? ClipboardRestore, string? Reason);
+
+/// <summary>Validated <c>window.focus</c> parameters: the window that has focus now and the one that should get it.</summary>
+internal sealed record WindowFocusParams(nint From, nint To, uint ToPid);
+
+/// <summary>Result of <c>window.focus</c>. <c>Reason</c> is a stable code when the move was refused.</summary>
+internal sealed record WindowFocusResult(bool Moved, string? Reason);
 
 internal sealed record PointerDownParams(int X, int Y, string Button);

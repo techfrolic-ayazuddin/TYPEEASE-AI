@@ -8,6 +8,8 @@ import { KeyCombo } from "../../../../shared/ui/Kbd";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useStore } from "../../stores/uiStore";
 import { useAIState } from "../../voice/useAIState";
+import { usePlan } from "../settings/sections/usePlan";
+import { AccountPanel } from "../settings/sections/ChatGptDevPanel";
 import { PrivacySection } from "../settings/sections/PrivacySection";
 import { viewFor } from "../settings/sections/ai/model";
 import { ProviderDrawer } from "../settings/sections/AiSection";
@@ -51,7 +53,7 @@ const titles = [
 ];
 
 function binding(keys: string) {
-  return keys ? <KeyCombo keys={keys.replace(/^Control/, "Ctrl").split("+")} /> : "Unassigned";
+  return keys ? <KeyCombo keys={keys.replace(/^Control/, "Ctrl").split("+")} /> : "Not set";
 }
 
 function priorProfile() {
@@ -65,10 +67,12 @@ const prior = priorProfile();
 
 export function SetupGuide({ activity, children }: { activity: boolean | null; children: ReactNode }) {
   const ai = useAIState();
+  const { plan, state: account } = usePlan();
   const { settings, loaded, error } = useSettingsStore();
   const { selection, voice, privacy } = settings;
   const openSettings = useStore((s) => s.openSettings);
   const [progress, setProgress] = useState(() => readGuide());
+  const advanced = progress?.detailed ?? false;
   const [storageError, setStorageError] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [revealed, setRevealed] = useState(false);
@@ -101,7 +105,7 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
     moveFocus.current = false;
     document.getElementById("main-content")?.scrollTo({ top: 0 });
     heading.current?.focus({ preventScroll: true });
-  }, [progress?.state, progress?.step]);
+  }, [progress?.state, progress?.step, advanced]);
 
   if (!ai || !loaded || !progress) return <>{children}</>;
   const g = progress;
@@ -131,8 +135,22 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
                   Capture selected text {capture}
                 </div>
               </div>
-              {!activity && <Button onClick={() => go(2)}>Try a sample</Button>}
-              <Button variant="secondary" onClick={() => go(g.state === "finished" ? 1 : step)}>
+              {!activity && (
+                <Button
+                  onClick={() => {
+                    change({ state: "open", step: 2, detailed: false });
+                  }}
+                >
+                  Try a sample
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  if (g.state === "finished") change({ state: "open", step: 1, detailed: false });
+                  else go(step);
+                }}
+              >
                 {g.state === "finished" ? "Reopen guide" : step === 1 ? "Open guide" : "Resume guide"}
               </Button>
             </div>
@@ -142,7 +160,7 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
                   {ready ? "Improve your first sentence" : "Connect an AI provider"} <ArrowRight />
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => openSettings("shortcuts")}>
-                  <Keyboard /> Configure shortcuts
+                  <Keyboard /> Change shortcuts
                 </Button>
               </div>
             )}
@@ -153,13 +171,191 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
       </>
     );
 
+  const page = step <= 2 ? 1 : step <= 5 ? 2 : 3;
+  const sample = (
+    <div className="space-y-2 rounded-lg bg-surface-2 p-4 text-fg">
+      <div className="flex items-center justify-between text-small font-medium text-fg-muted">
+        Offline demo <span>No text is sent</span>
+      </div>
+      <p className={step === 2 ? "text-fg-muted" : ""}>Yesterday I have send the updated design to client.</p>
+      {step === 2 && (
+        <p role="status" className="border-t border-line pt-2 font-medium text-accent-fg">
+          Yesterday, I sent the updated design to the client.
+        </p>
+      )}
+    </div>
+  );
+  if (!advanced)
+    return (
+      <section
+        aria-labelledby="guide-title"
+        className="mx-auto max-w-2xl space-y-4 pt-3 text-body leading-relaxed text-fg-muted [overflow-wrap:anywhere]"
+      >
+        <div className="flex items-center gap-3 text-small font-medium text-accent-fg">
+          <span>Welcome to TypeEase AI</span>
+          <span className="flex gap-1" aria-hidden="true">
+            {[1, 2, 3].map((i) => (
+              <span
+                key={i}
+                className={"h-1 w-6 rounded-full " + (i <= page ? "bg-accent" : "bg-surface-3")}
+              />
+            ))}
+          </span>
+          {page} of 3
+        </div>
+        <h1
+          id="guide-title"
+          tabIndex={-1}
+          ref={heading}
+          className="text-2xl font-semibold tracking-tight text-fg focus-visible:outline-accent"
+        >
+          {page === 1
+            ? "Write better. Anywhere."
+            : page === 2
+              ? "Choose how you want to connect."
+              : "You’re ready to write."}
+        </h1>
+        {page === 1 ? (
+          <>
+            <p>
+              Improve a draft, translate text or turn speech into a clear message in supported Windows apps.
+            </p>
+            {sample}
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => go(4)}>
+                Get Started <ArrowRight />
+              </Button>
+              <Button variant="secondary" onClick={() => go(step === 2 ? 1 : 2)}>
+                {step === 2 ? "Show original" : "Try Offline Demo"}
+              </Button>
+              <Button variant="ghost" onClick={() => change({ state: "skipped" })}>
+                Set Up Later
+              </Button>
+            </div>
+          </>
+        ) : page === 2 ? (
+          <>
+            <div className="divide-y divide-line-subtle rounded-lg border border-line bg-surface-1 px-4 [&>*]:py-4">
+              <AccountPanel provider={current?.name ?? "provider"} setup />
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    change({ state: "open", step: 4, detailed: true });
+                  }}
+                >
+                  Connect with API Key
+                </Button>
+                <p className="min-w-48 flex-1 text-small">
+                  Use OpenAI, OpenRouter, Groq or another provider. API charges may apply.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button variant="secondary" onClick={() => go(2)}>
+                  Explore Offline
+                </Button>
+                <p className="min-w-48 flex-1 text-small">See a sample edit without an account.</p>
+              </div>
+            </div>
+            <p className="text-small">
+              When you request an edit, your selected text and instructions go to the chosen provider. You can
+              change this in Settings → AI.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => go(8)}>
+                Continue <ArrowRight />
+              </Button>
+              <Button variant="secondary" onClick={() => go(1)}>
+                Back
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <ol className="list-decimal space-y-3 pl-5 text-fg marker:text-fg-muted">
+              <li>Select a piece of text in a supported editor.</li>
+              <li>
+                {selection.hotkeyEnabled ? (
+                  <>Press {capture} to open TypeEase AI.</>
+                ) : (
+                  "Turn on Capture selected text in Shortcuts."
+                )}
+              </li>
+              <li>Choose Improve Writing, Translate or another action.</li>
+              <li>Review the result before choosing Apply.</li>
+            </ol>
+            <p className="text-small">
+              {plan.writing
+                ? plan.model && !plan.problem && account.status === "connected"
+                  ? "Using ChatGPT plan. Usage limits apply."
+                  : "Check your ChatGPT connection in Settings → AI before writing."
+                : ready
+                  ? "Writing with " + current?.name + " using an API key. Charges may apply."
+                  : "Try the offline demo now. Connect a provider in Settings → AI for your own text."}
+            </p>
+            <details className="text-small">
+              <summary className="cursor-pointer font-medium text-fg">Optional Voice Typing</summary>Voice
+              Typing needs a separate transcription provider and API key. Set it up in Voice Typing.
+            </details>
+            {revealed && (
+              <div role="status" className="rounded-lg bg-surface-2 p-4">
+                Offline demo · No text is sent<p>Yesterday I have send the updated design to client.</p>
+                <p className="font-medium text-accent-fg">
+                  Yesterday, I sent the updated design to the client.
+                </p>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => change({ state: "finished" })}>Open TypeEase AI</Button>
+              <Button variant="secondary" onClick={() => setRevealed(!revealed)}>
+                {revealed ? "Hide demo" : "Try It Now"}
+              </Button>
+              <Button variant="ghost" onClick={() => openSettings("shortcuts")}>
+                Customize Shortcuts
+              </Button>
+            </div>
+          </>
+        )}
+        {warning}
+        <div className="flex flex-wrap items-center gap-2 border-t border-line-subtle pt-3">
+          {page === 3 && (
+            <Button size="sm" variant="ghost" onClick={() => go(4)}>
+              Back
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              change({ detailed: true });
+            }}
+          >
+            Detailed setup guide
+          </Button>
+          {page !== 1 && (
+            <Button size="sm" variant="ghost" className="ml-auto" onClick={() => change({ state: "paused" })}>
+              Resume later
+            </Button>
+          )}
+        </div>
+      </section>
+    );
   return (
     <section
       aria-labelledby="guide-title"
       className="mx-auto max-w-3xl space-y-5 pt-3 [overflow-wrap:anywhere]"
     >
       <div className="flex items-center justify-between gap-4">
-        <span className="text-small font-medium text-accent-fg">Setup guide · {step} of 8</span>
+        <span className="text-small font-medium text-accent-fg">Detailed setup · {step} of 8</span>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            change({ detailed: false });
+          }}
+        >
+          Quick setup
+        </Button>
         {step > 1 && (
           <Button variant="ghost" size="sm" onClick={() => change({ state: "paused" })}>
             Resume later
@@ -185,8 +381,8 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
             <>
               <p className="font-medium text-accent-fg">Write Anywhere. Improve Everywhere.</p>
               <p>
-                Select text in a Windows editor. Review the changes, then copy them or apply them where
-                supported.
+                Select text in any Windows app. Check the suggestion, then copy it or put it in place of your
+                text.
               </p>
               <div className="grid gap-3 sm:grid-cols-3">
                 {(
@@ -212,7 +408,7 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
           )}
           {step === 2 && (
             <>
-              <p>Prepared offline example — no AI request is made.</p>
+              <p>This example is built in. Nothing is sent to an AI service.</p>
               <div className="rounded-lg bg-surface-2 p-4">
                 <p className="mb-1 text-label">Original</p>
                 <p className="text-lg text-fg">The files is ready for review.</p>
@@ -244,15 +440,14 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
             <>
               <div className="space-y-2 text-small">
                 <p>
-                  <strong className="text-fg">On this PC.</strong> Windows encrypts saved keys. Preferences
-                  and activity details such as app, time and action can remain locally even with history off.
-                  Copied text may enter Windows clipboard history or sync.
+                  <strong className="text-fg">Stays on this PC.</strong> Windows encrypts your API keys. Your
+                  settings and activity details such as app, time and action are saved here, even with history
+                  off. Text you copy may also appear in Windows clipboard history or sync.
                 </p>
                 <p>
-                  <strong className="text-fg">Sent for processing.</strong> Writing sends the selection,
-                  instructions, preferences and all enabled Personal Dictionary entries. Optional
-                  transcription sends audio to your voice provider. Providers may retain data and charge for
-                  requests and retries.
+                  <strong className="text-fg">Sent to your AI provider.</strong> Your selected text,
+                  instructions, writing style and personal dictionary (when it is on). Voice typing, if you
+                  use it, sends your recording. Providers may keep this data and charge for each request.
                 </p>
               </div>
               <PrivacySection guide />
@@ -262,8 +457,8 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
             <>
               <p>TypeEase AI connects to an AI provider using your own API key.</p>
               <p className="text-small">
-                A key is a private code that lets TypeEase use your account. Edits may cost money. Keep your
-                key secret.
+                A key is a private code that lets TypeEase AI use your account. Requests may cost money. Keep
+                your key secret.
               </p>
               <label className="block space-y-2">
                 <span className="block text-small font-medium text-fg">
@@ -292,44 +487,45 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
                   target="_blank"
                   rel="noreferrer"
                 >
-                  {chosen.provider.id === "custom" ? "API format guide" : chosen.provider.name + " setup"}{" "}
+                  {chosen.provider.id === "custom"
+                    ? "What is needed"
+                    : "Get a key from " + chosen.provider.name}{" "}
                   <ExternalLink className="size-4" aria-hidden="true" />
                 </a>
               </div>
               <p className="text-small">
-                Check API prices and available credits first. A ChatGPT subscription does not include API
-                usage. Choosing here leaves your default unchanged.
+                Check the prices first. A ChatGPT subscription does not include API usage.
               </p>
             </>
           )}
           {step === 5 && chosen && (
             <>
-              <p>
-                Set up {chosen.name} in the secure connection panel. The model is the AI that edits your text.
-              </p>
+              <p>Add your {chosen.name} key and choose a model. The model is the AI that edits your text.</p>
               <ol className="list-decimal space-y-2 pl-5 text-small">
                 <li>
                   {chosen.provider.id === "custom"
-                    ? "Verify your endpoint and obtain a key from its operator."
-                    : "Use Get a key to open the provider’s site and create an API key."}
+                    ? "Check the address of your server and get a key from the people who run it."
+                    : "Use Get a key to open the provider’s website and create an API key."}
                 </li>
-                <li>Enter it in API key and save. Windows encrypts the key locally.</li>
+                <li>Paste it into API key and save. Windows encrypts it on this PC.</li>
                 <li>
-                  Test connection, then Refresh models. Both send credentials to the provider without your
-                  writing. Check pricing before connecting.
+                  Choose Test connection, then Refresh models. Both send your key to the provider, but none of
+                  your text.
                 </li>
-                <li>Choose a text model your plan covers. Select Make default if needed.</li>
+                <li>Choose a model your account can use, then Use for writing.</li>
               </ol>
               <div role="status" className="space-y-1 rounded-lg bg-surface-2 p-4 text-small">
                 <p className="font-medium text-fg">
                   {chosen.name} · {chosen.status.selectedModel || "No model selected"}
-                  {chosen.isDefault && " · Default"}
+                  {chosen.isDefault && " · In use"}
                 </p>
                 <p>{accessSummary(chosen.status)}</p>
-                {!ai.encryptionAvailable && <p>Windows encryption unavailable. Key saving is disabled.</p>}
+                {!ai.encryptionAvailable && (
+                  <p>Windows cannot encrypt your key right now, so it cannot be saved.</p>
+                )}
               </div>
               <Button variant="secondary" onClick={() => setDrawer(true)}>
-                Configure {chosen.name}
+                Set up {chosen.name}
               </Button>
               {drawer && (
                 <ProviderDrawer
@@ -349,7 +545,7 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
                   {current?.name} · {current?.status.selectedModel || "No model selected"}
                 </p>
                 <p>{current && accessSummary(current.status)}</p>
-                {g.practiced && <p className="font-medium text-accent-fg">Notepad edit completed</p>}
+                {g.practiced && <p className="font-medium text-accent-fg">You have done this exercise</p>}
               </div>
               {!ready && (
                 <Button variant="secondary" onClick={() => go(4)}>
@@ -357,9 +553,8 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
                 </Button>
               )}
               <p className="text-small">
-                Only proceed with a valid key if you agree to send this selection, instructions, preferences
-                and enabled dictionary to {current?.name}. Opening the popup can start a paid edit. Changing
-                modes or retries may cost extra.
+                This exercise sends the sentence, your writing style and your personal dictionary (when it is
+                on) to {current?.name}. The request, and every new version, may cost money.
               </p>
               <ol className="list-decimal space-y-3 pl-5 text-small">
                 <li>
@@ -368,62 +563,61 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
                 </li>
                 <li>
                   {selection.hotkeyEnabled ? (
-                    <>Press {capture} to capture the selection.</>
+                    <>Press {capture}.</>
                   ) : (
-                    "Capture shortcut is off. Check Settings → Shortcuts."
+                    "The shortcut is off. Turn it on in Settings → General."
                   )}
                   {selection.showButton && " You can also click Improve if it appears."}
                 </li>
                 <li>
-                  Choose Fix Grammar and review the result. Use Apply if the selection still passes
-                  verification, or Copy and paste manually.
+                  Choose Fix Grammar and check the result. Then use Apply, or Copy and paste it yourself.
                 </li>
               </ol>
               <p className="text-small">
-                Try the same steps in other supported editors. Permissions and replacement can vary by field.
+                The same steps work in many other apps. Where Apply is not possible, use Copy.
               </p>
             </>
           )}
           {step === 7 && (
             <>
-              <dl className="divide-y divide-line-subtle text-small">
+              <ul className="divide-y divide-line-subtle text-small">
                 {[
                   {
                     name: "Capture selected text",
                     keys: capture,
-                    detail: "Open writing tools for a selection.",
+                    detail: "Opens the writing tools. Press it again to use them with the keyboard.",
                   },
                   {
                     name: "Push-to-Talk",
                     keys: binding(voice.shortcut),
-                    detail: "Hold to dictate. Release to stop.",
+                    detail: "Hold while you speak, then release.",
                   },
                   {
                     name: "Hands-free",
                     keys: binding(voice.handsFreeShortcut ?? ""),
-                    detail: "Opt in by assigning keys. Press once to start, again to stop.",
+                    detail: "Press once to start and again to stop. Choose the keys in Settings.",
                   },
                   {
-                    name: "Manual Voice typing",
-                    keys: "Title bar",
-                    detail: "Open Voice typing, then start recording yourself.",
+                    name: "Voice typing button",
+                    keys: "Top of this window",
+                    detail: "Record, check the text, then copy it.",
                   },
                 ].map((row) => (
-                  <div key={row.name} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <li key={row.name} className="flex flex-wrap items-center justify-between gap-3 py-3">
                     <div className="min-w-0 flex-1">
-                      <dt className="font-medium text-fg">{row.name}</dt>
-                      <dd>{row.detail}</dd>
+                      <p className="font-medium text-fg">{row.name}</p>
+                      <p>{row.detail}</p>
                     </div>
-                    <dd>{row.keys}</dd>
-                  </div>
+                    <span>{row.keys}</span>
+                  </li>
                 ))}
-              </dl>
+              </ul>
               <p className="text-small">
-                Voice typing is optional and still under physical evaluation. Voice shortcuts are{" "}
-                {voice.enabled ? "enabled" : "off"}. Check availability in Settings, then return to Dashboard.
+                Voice typing is optional and still in testing, so check the text before you use it. Voice
+                shortcuts are {voice.enabled ? "on" : "off"}.
               </p>
               <Button variant="secondary" onClick={() => openSettings("shortcuts")}>
-                <Keyboard /> Configure shortcuts
+                <Keyboard /> Change shortcuts
               </Button>
             </>
           )}
@@ -431,13 +625,13 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
             <>
               <div role="status" className="divide-y divide-line-subtle text-small">
                 {[
-                  ["Offline grammar example", taskStatus(g, 2, !!g.sample)],
+                  ["Grammar example", taskStatus(g, 2, !!g.sample)],
                   [
                     "Writing history",
-                    privacy.reviewRequired ? "Review required" : privacy.keepHistory ? "On" : "Off",
+                    privacy.reviewRequired ? "Check your choices" : privacy.keepHistory ? "On" : "Off",
                   ],
-                  ["Default provider key", taskStatus(g, 5, !!current?.status.configured)],
-                  ["Notepad grammar edit", taskStatus(g, 6, !!g.practiced)],
+                  ["API key", taskStatus(g, 5, !!current?.status.configured)],
+                  ["First sentence in Notepad", taskStatus(g, 6, !!g.practiced)],
                   ["Capture selected text", capture],
                 ].map(([label, value]) => (
                   <div key={String(label)} className="flex flex-wrap items-center justify-between gap-2 py-2">
@@ -460,7 +654,7 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
                   {ready ? "Improve your first sentence" : "Connect an AI provider"}
                 </Button>
                 <Button variant="secondary" size="sm" onClick={() => openSettings("writing-style")}>
-                  Explore writing tools
+                  Set your writing style
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => openSettings("general")}>
                   Open settings

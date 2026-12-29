@@ -318,9 +318,11 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
         lock (_gate)
         {
             if (_session != s) return;
-            var veto = s.Invalidation ?? s.Input.Veto ?? ForegroundVeto(s);
+            // A secure desktop (UAC, lock) also changes the foreground. Report it as such: the app then discards audio
+            // instead of keeping it for review.
+            var veto = !OnInputDesktop() ? "target-unavailable" : s.Invalidation ?? s.Input.Veto ?? ForegroundVeto(s);
             if (Expired(s.Clock.ElapsedMilliseconds, s.Released, s.StoppedAt, s.Minutes)) veto ??= "lifetime-expired";
-            if (s.HandsFree && (!OnInputDesktop() || ExtraModifier(s.Keys))) veto ??= "target-unavailable";
+            if (s.HandsFree && ExtraModifier(s.Keys)) veto ??= "target-unavailable";
             var release = s.Released ? null : s.Input.PollRelease(Down);
             if (release is not (null or "primary-released" or "modifier-released")) veto ??= release;
             if (veto is not null)
@@ -393,7 +395,7 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
                 }
                 uint stagedSequence = 0;
                 var result = VoicePaste.Execute(Valid, () => vault.Snapshot(), () => ClipboardVault.SequenceNumber,
-                    snapshot => stagedSequence = vault.WriteReplacementText(text, snapshot), (snapshot, sequence) => vault.Restore(snapshot, sequence),
+                    snapshot => stagedSequence = vault.WriteReplacementText(text, snapshot), ClipboardVault.WaitUntilFree, (snapshot, sequence) => vault.Restore(snapshot, sequence),
                     () => s.Target is { } rich
                         ? Live() && Released() && VoiceTarget.Focus(s.App) == rich.Control &&
                             ClipboardVault.SequenceNumber == stagedSequence && rich.Paste() &&

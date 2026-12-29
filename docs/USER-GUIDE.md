@@ -1,50 +1,33 @@
 # TypeEase AI user guide
 
-## Capture shortcut and release checks
-
-Open **Settings > Shortcuts** and click the key combination beside **Capture selected text**. Press the new combination, then choose **Save**. Choose **Cancel** to keep your current shortcut. **Reset to Default** selects `Ctrl+Alt+Space`, which you can then save. A successful change takes effect immediately and survives an app restart. If Windows rejects the combination, TypeEase keeps the previous shortcut. TypeEase also rejects unsupported combinations and overlap with Push-to-Talk. An app's local shortcuts may only apply while it is focused.
-
-Push-to-Talk requires a verified writable target before Listening starts. When recording is allowed and automatic insertion cannot be verified, the transcript can be copied for manual use. The overlay closes after Copy succeeds. See the editor-by-editor evidence before relying on automatic insertion. [Compatibility matrix](compatibility-matrix.md).
-
-## Stage 13B.4 Teams and Word acceptance
-
-Development builds now contain guarded UIA/hosted-editor and Word NativeOM voice adapters. Teams and Word are not yet verified as fixed. The latest Teams report identified a descendant range owner; the updated adapter checks that it belongs inside the exact composer. A failed verification keeps Copy available when recording was safely allowed; unknown writability still blocks recording. The installer had not been rebuilt at the Stage 13B.4 checkpoint. Use the [Stage 13B.4 checklist](stages/STAGE-13B.4.md#15-owner-acceptance-checklist) for schema 3 diagnostics and the optional fixed-transcript development test. That fixture avoids paid requests for held dictation, but still records microphone audio; the manual Voice drawer remains the normal provider path. Copy shows Copied and dismisses after 500 ms only after confirmed success.
-
-## Stage 13B.3 diagnostic and Copy update
-
-The diagnostic now prints JSON reliably through Windows terminal pipes and reports an error instead of silently exiting when no valid report is returned. The owner has supplied Teams and Word reports; their recording/insertion limitations remain under investigation. After Copy succeeds, the voice overlay shows Copied and closes after about half a second. Failed copying keeps the transcript available for retry. Restart the development app to load the Copy change; the existing installer has not been rebuilt. See [Stage 13B.3](stages/STAGE-13B.3.md).
-
-## Stage 13B.2 diagnostic handoff
-
-Development startup has been recovered and tested with an isolated profile. Teams, Word, Notepad and Chrome/Edge voice acceptance still needs the [owner checklist](stages/STAGE-13B.2.md#16-owner-assisted-manual-test-checklist). The existing installer has not been rebuilt with these changes.
-
-To collect a diagnostic without recording, run `npm run voice:diagnose` from the project after building the native helper, then focus an empty disposable editor within eight seconds. It prints sanitized control metadata and a reason code; it does not read text, window titles, field values, clipboard or credentials, insert text, or change settings. It prints one report; a read-only Chrome Document or a Pane lacking focus or text support can trigger bounded additional focus observations. Return the full `focusEvidence`, including any per-sample `rangeEvidence`. Keep the editor focused for seven seconds beyond the countdown. For Teams, use `npm.cmd run voice:diagnose -- --teams` instead of a countdown. Within 45 seconds, click the empty authorized self-chat composer and keep its blinking caret focused for 10 seconds. The report includes `targetWait` explaining whether Teams was observed. Return `editorRangeScopeVerified` and `rangeEvidence` too; exact `editorOwnsDocumentRange: false` can coexist with verified descendant containment. The range evidence compares enclosing-element relationships without reading content. These observations cannot authorize insertion. `insertionAuthorized: false` is deliberate; an adapter candidate cannot establish safe automatic insertion. The [browser fixture](fixtures/voice-editors.html) has empty writable controls plus read-only and password controls. Leave the password field empty. See the checklist before any live recording or provider call.
-
-## Stage 13B.1 voice and selected-app changes
-
-Teams and Word currently use explicit Copy when automatic insertion cannot be verified. A writable Word-style Document may record only if accessibility exposes a verified writable range. Read-only/protected documents remain blocked. Focus your writable field, then hold the shortcut again after a veto. There is no automatic Retry action or automatic recording.
-
-Review and error overlays have a larger readable surface with Copy transcript (when text exists) and Close. Listening keeps the compact waveform. If verification fails after a paste attempt, check the editor before copying to avoid duplicate text.
-
-In Settings > Apps, Choose an app opens a themed searchable menu. Search friendly names or executable names, or enter a valid executable ending in .exe. Choose a result, then Add app. Duplicates and safety-blocked or explicitly disabled apps cannot be added. Adding to the list does not override per-app safety rules. Removing an app applies immediately; clearing the list requires confirmation. An empty restricted list blocks all external capture and Push-to-Talk.
-
-Actual Teams/Word/browser insertion was not verified in this stage. See [compatibility](compatibility-matrix.md) and [the stage report](stages/STAGE-13B.1.md).
-
-
-This guide covers the Windows x64 [v1.0.0 prerelease](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.0.0). The installer is unsigned and production updates are disabled.
+This guide covers the Windows x64 v1.1.1 experimental prerelease. The [earlier 1.1.0 release](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.1.0) has a shorter recording path. Stop well before two minutes on that version.
 
 ## Install and open the app
 
-Exit TypeEase from the tray before upgrading. Verify the 180,137,013-byte installer against SHA-256 `d956cdb87263b7c85204733c3202a8d56cfeae42ed572c426767d44c2db72fe3`. Run it, choose a per-user install folder and optional desktop shortcut, then open TypeEase AI from the Start Menu. Windows may show a publisher or SmartScreen warning for this unsigned build. A clean-VM installation is still pending.
+Check that the installer name and SHA-256 match the checksum for the same version. Exit TypeEase AI from its tray menu before upgrading. The unsigned installer uses your Windows account, offers a folder and desktop shortcut, and creates a Start menu entry. If Windows blocks the file, stop and check its origin. Keep your existing profile backed up before testing an upgrade. Uninstall retains app data.
 
-The app opens a dashboard rather than a separate onboarding wizard. Open Settings → AI to configure writing. The default OpenAI/model selection is only a preference, not a working connection. New users receive no API key. Reinstalling on the same Windows account retains that account's configuration under `%APPDATA%\typeease-ai`.
+Start TypeEase AI and follow the setup guide. Configure providers in Settings. Try a sentence in a disposable Notepad document first.
 
-![Actual General and About settings; not an installer recording](media/installation-policy.gif)
+## Follow the three-step setup guide
+
+![First launch of the packaged app](images/v1.1.1-setup.png)
+
+1. Open the guide on Dashboard. Choose how to connect and configure your writing provider when you are ready.
+2. Choose **Try Offline Demo** to compare a sample correction without an API key or a provider request.
+3. Follow the first-edit instructions in a blank Notepad document. You can close the guide and return to its steps from Dashboard.
+
+![Earlier v1.1 setup guide showing an offline grammar example](media/grammar.webp)
+
+Standard v1.1.1 uses API keys. Open **Settings → AI** to connect or change providers at any time.
+
+## Shortcuts
+
+Click Capture selected text under Settings → Shortcuts, press a new combination and choose Save. Cancel keeps your current choice. Reset restores Ctrl + Alt + Space. Choose separate voice combinations for Push-to-Talk and Hands-free. If another app owns a combination, pick another. The Windows key is unnecessary.
 
 ## Add your own key and choose a model
 
 1. Open Settings → AI. Choose your provider and open its configuration drawer.
-2. Enter your own provider key and save it. Enter any required region, endpoint or model fields for that provider. Keep the key private.
+2. Enter your own provider key and choose Save key. Enter the region, server address or model if the provider asks for it. Keep the key private.
 3. Use Test connection. It makes a provider request and may use account quota.
 4. Use Change provider for your default provider and Change model for its model. Search the list, use its pricing filters or refresh discovery where available. If necessary, enter a supported model ID manually. A “free” filter is not a billing guarantee.
 5. Try a short synthetic passage before using a real document.
@@ -57,13 +40,26 @@ Keys are encrypted through Windows safeStorage and kept out of renderer state. I
 
 ## Improve selected text
 
-Select text in a supported app and click the floating Improve button or press your Capture selected text shortcut. The normal capture range is at least three words and 12 characters, up to 4,000 characters. Password controls, excluded apps and unsafe selections are rejected.
+![Writing popup with a mock provider](images/v1.1.1-writing.png)
+
+Select text in a supported app and click the floating Improve button or press your Capture selected text shortcut. You can select anything from one word to 4,000 characters. For a single word or a very short phrase, the popup waits until you choose to check the spelling or translate it. Numbers and symbols alone are not accepted. The floating button appears from a length you choose in Settings → General; the shortcut can capture eligible short selections. Password controls, excluded apps and unsafe selections are rejected.
 
 Choose Improve, read the result and use Show changes to compare it with the source. Use Apply only while the original target remains valid. If you change focus, selection or source text, Copy may be the only safe option. Copy places the reviewed result on your clipboard; paste it yourself where appropriate. Never assume a preview has changed your document.
 
 ![Improve and output language in the real popup with an offline mock provider](media/improve-writing.gif)
 
 Eight writing clips run the development popup controller with synthetic selections and an offline mock provider. The other eight writing clips show illustrative result states. Settings clips use an isolated profile. These clips demonstrate the interface. Live AI quality, real microphone use and editor insertion require separate tests. Two silent WebM walkthroughs are also available. [Improve and switch output language](media/improve-writing.webm) · [Select an AI provider](media/ai-providers.webm)
+
+If the provider needs longer than eight seconds, the popup says that it is still working. Cancel stops waiting and brings back your last result. A cancelled request can still be billed by the provider. Nothing is sent again until you choose it.
+
+## Use the popup with the keyboard
+
+1. Select text and press your capture shortcut. The popup opens and your editor keeps the focus.
+2. Press the same shortcut again. The focus moves into the popup. No second request is sent.
+3. Tab and Shift + Tab move between the controls. Arrow keys move inside a group, a menu or the language list. Enter or Space chooses.
+4. Apply returns to your editor first and replaces the text only if it is still selected. Esc goes back one step, then closes the popup and returns to your editor.
+
+If you hold a key down for too long, nothing is changed. Let go and choose Apply again.
 
 ## Grammar, style and tone
 
@@ -125,31 +121,23 @@ For read-only content, select accessible text and press your capture shortcut to
 
 ## Configure Voice Typing
 
-1. Open the Voice typing drawer in the main window and enable Voice typing.
-2. Choose OpenAI or Groq transcription and an available transcription model. Save that provider's key in Settings → AI.
-3. Choose a Spoken language hint, or Auto detect. This helps recognition; it does not decide the final output language.
-4. Choose Preferred output language. Keep original transcript with Original mode returns the transcription without a writing conversion. An explicit output language or an improvement mode uses the configured writing provider.
-5. In the manual drawer, press Record to request microphone access, speak a synthetic sentence, then Stop & transcribe. Review the result and Copy. Cancel or closing the drawer stops recording. Recording is limited to two minutes and 8 MB.
+Open Voice typing in the main window and turn it on. Choose the spoken language and the language of the text. The provider, model, microphone and longest recording are under Recording and transcription. Smart Formatting is under Formatting. Output conversion or rewriting can use your writing provider and incur additional charges.
 
-![Actual shortcut, spoken-English and output-Hindi settings; no audio recording](media/voice-settings.gif)
+- **Push-to-Talk** — Focus the editor, hold Ctrl + Space past the delay (300 ms by default), wait for Listening and speak. Release to finish. A short tap can cancel preparation.
+- **Hands-free** — Assign an available key such as Ctrl + F9. Press once to start and again to stop. You can also use Stop in the overlay.
+- **Lock** — While holding, click Lock before releasing the keys. Continue dictating and click Stop when finished.
+- **Cancel** — Use Cancel to discard the active session. Requests already sent may still be billed. If the overlay disappears unexpectedly, check the editor and any review before starting again.
+- **Switching windows** — Recording stops at once. What you said so far is kept for five minutes and nothing is sent. Press Transcribe to turn it into text for review and Copy, or Discard to delete it. TypeEase does not insert this text by itself.
 
-The audio is sent to the chosen transcription provider. The app does not save recordings to disk. Use an empty test document for your first recording. A visible recording indicator is required; this stage has no real waveform or microphone demonstration.
+## Long recordings and review
 
-## Hold to dictate
+![Transcript review with sample text](images/v1.1.1-review.png)
 
-In Settings → Shortcuts, choose Ctrl+Space, Ctrl+F9, Ctrl+F10 or Ctrl+F11. Existing legacy shortcuts remain until you change them. Choose a 200–350 ms activation threshold; the default is 300 ms. Modifier-only shortcuts are unsupported.
+Two minutes is the default. Change it with Longest recording. Five, ten and fifteen minutes are experimental. Stop before the limit. A full fifteen minutes can end in the middle of a sentence, so capped results require review. Extended audio is split into minute-sized pieces. Each can incur a separate transcription charge after Stop.
 
-Hide the main TypeEase window, focus a safe empty editor, hold your configured shortcut past the threshold and speak. Release either key to stop and transcribe. The floating indicator shows the recording session. Push-to-Talk is paused while TypeEase's main window has focus, including while you configure shortcuts. A third key or target change can cancel a session. Ctrl+Space can conflict with an IME; try another approved preset.
+Check names, numbers and punctuation against the original before using Smart Formatting. If pieces are missing, review what survived. Confirm Retry only if you want failed pieces sent again. Recovery is temporary, in memory, and can expire after five minutes. This applies to every length, including the two-minute default. If the service may already have processed the audio, TypeEase asks before it sends it again. Copy useful text before closing, discarding or leaving the app. Quitting, sleep and lock delete a kept recording. An interrupted recorder may have no recoverable result.
 
-The physical shortcut, waveform, hold/release and live transcription recording remain pending. The settings GIF shows configuration only.
-
-## Output languages and automatic insertion
-
-Spoken Hindi → preferred Hinglish requests Roman Hindi output. Spoken English → preferred Hindi requests Devanagari. Urdu requests Perso-Arabic output. Explicit conversion requires a configured writing provider as well as the transcription provider. Review Unicode, script and meaning before using the result; live multilingual quality is unverified in this stage.
-
-Automatic insertion is off by default. Enable it in Settings → Shortcuts → Push to Talk Voice Typing if you want insertion into supported controls. Native Edit/Notepad, verified UIA/hosted editors and a restricted Word NativeOM adapter are implemented. All require the original target, text, caret and selection to remain verifiable. The owner previously reported Notepad working; new physical regression checks and Teams/Word insertion, clipboard restoration and Undo still need acceptance.
-
-Teams, browsers, Word, Outlook, VS Code and other unsupported voice targets remain Copy-only. Enabling automatic insertion cannot add an adapter. TypeEase never presses Enter or Send for a dictated message.
+Automatic insertion starts off. Only enable it for editors you trust. The original app, focus, identity, caret and content must still qualify. Partial results, limits, large text and unsupported editors may require Copy and manual paste. Check the destination before pasting. Never repeat an uncertain insertion without checking the document.
 
 ## App restrictions and defaults
 
@@ -163,7 +151,7 @@ Enable Restrict to selected apps and add the processes where you want capture an
 
 ## History, Dashboard and privacy
 
-History is on by default and retention is Forever. Settings → Privacy can disable saving future writing text or choose 7, 30 or 90 days. Expired entries are removed on startup. Turning history off does not delete earlier entries; Clear history requires explicit confirmation and deletes saved entries. Local history is not encrypted. Usage metadata can remain when text history is disabled.
+New profiles start with history off and a seven-day retention preference. Check existing profiles separately. Settings → Privacy can disable saving future writing text or choose 7, 30 or 90 days. Expired entries are removed on startup. Turning history off does not delete earlier entries; Clear history requires explicit confirmation and deletes saved entries. Local history is not encrypted. Usage metadata can remain when text history is disabled.
 
 ![Actual privacy and retention settings](media/privacy.gif)
 
@@ -188,13 +176,19 @@ Closing the main window hides it to the tray. Use its tray menu to reopen or exi
 | A new installation has no connected provider | Expected for a fresh Windows user/profile. Enter your own provider key. Choosing a provider/model alone supplies no credential. |
 | Reinstalling kept earlier connections | Development and installed builds normally use the same `%APPDATA%\typeease-ai` folder. NSIS retains user data. This is the existing user's data, not evidence that a key was bundled. Stage 13B verified a fresh extracted-installer profile separately. |
 | A provider connection fails | Confirm the key belongs to that provider/account, the endpoint/region and model are correct, billing/quota is available and the network works. Save a corrected key and retry explicitly. Do not post the key in a bug report. |
-| “Cannot verify safe insertion. Use Copy.” | Transcription can succeed while target/caret verification fails. Review and Copy. Teams and browser composers have no safe voice insertion adapter in this build. |
+| “TypeEase cannot replace text here.” or a similar note about Copy | Transcription can succeed while target/caret verification fails. Review and Copy. Teams and browser composers vary by control. Automatic insertion has not been physically accepted for the current build. |
 | Automatic insertion never runs | It is off by default. Check Settings → Shortcuts, allowed-app rules and the supported target. A preference change cannot enable insertion in an unsupported editor. |
 | Push-to-Talk does not start | Enable voice, configure a transcription key/model, hide the main window, check app restrictions and hold an approved shortcut past its threshold. Another app/IME may own the shortcut. |
-| Voice output uses the wrong script | Check Spoken language separately from Preferred output language and the writing provider used for conversion. Preserve/original makes no conversion. Review the returned text; known-invalid output should stay out of automatic insertion. |
+| Voice output uses the wrong script | Check Spoken language separately from Language of the text and the writing provider used for conversion. Preserve/original makes no conversion. Review the returned text; known-invalid output should stay out of automatic insertion. |
 | Apply is unavailable | The selection may have changed or the action is Copy-only. Capture a fresh supported selection, or copy the reviewed result manually. |
 | No text is captured | Check selection length, app policy and accessibility. Verify the capture combination in Settings > Shortcuts. Password fields, scans and inaccessible editors remain unsupported. |
 | Installer warns about an unknown publisher | The prerelease installer is unsigned. Verify its source and checksum; there is no signed production release in this stage. |
 | Update controls are disabled | Production updates are intentionally disabled until a trusted release source and signing publisher are configured. No automatic update is promised. |
 
-See the [compatibility matrix](compatibility-matrix.md), [stage report](stages/STAGE-13B.md) and [exact pending recording steps](MEDIA-RECORDING-PLAN.md). The [SDD PDF](TYPEEASE-AI-SOFTWARE-DESIGN-DOCUMENT.pdf) explains the implementation.
+See the [compatibility matrix](compatibility-matrix.md) for editor limitations.
+
+## Uninstall
+
+Exit TypeEase AI from its tray menu. Open Windows Settings → Apps → Installed apps, select TypeEase AI and choose Uninstall. Setup retains your TypeEase profile, including saved connections and history. If you want to remove your data, first disconnect connections and clear History inside TypeEase. Back up anything you want to keep before removing the remaining TypeEase profile.
+
+[Full media library](media) · [v1.1.1 release notes](RELEASE-NOTES-v1.1.1.md)

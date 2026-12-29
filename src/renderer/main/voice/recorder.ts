@@ -2,15 +2,19 @@
 import { liveCapture } from "../../../shared/capture-policy";
 import { MAX_VOICE_BYTES, MAX_VOICE_MS } from "../../../shared/voice";
 
+/** The overlay recognises these two messages, so they are named. */
+export const MICROPHONE_MUTED = "The microphone is muted. Unmute it and record again.";
+export const MICROPHONE_ENDED = "The microphone stopped. Check that it is connected and record again.";
+
 export function microphoneError(error: unknown): string {
   const name = error instanceof Error ? error.name : "";
   if (name === "NotAllowedError" || name === "SecurityError")
-    return "Microphone permission denied. Allow microphone access in Windows privacy settings, then retry.";
+    return "Windows does not let TypeEase AI use the microphone. Allow it in Windows privacy settings, then try again.";
   if (name === "NotFoundError" || name === "OverconstrainedError")
-    return "Microphone unavailable. Connect a microphone or choose another device.";
+    return "No microphone found. Connect one or choose another one.";
   if (name === "NotReadableError" || name === "AbortError")
-    return "Microphone is busy or disconnected. Close other recording apps and retry.";
-  return "Could not record audio. Check your microphone and retry.";
+    return "The microphone is busy or not connected. Close other apps that record, then try again.";
+  return "Recording failed. Check your microphone and try again.";
 }
 export class VoiceRecorder {
   private stream: MediaStream | null = null;
@@ -78,14 +82,14 @@ export class VoiceRecorder {
         if (!this.complete && this.bytes >= MAX_VOICE_BYTES - 65536) this.reachLimit("size");
       };
       recorder.onerror = () => {
-        if (generation === this.generation) this.reject("Microphone recording failed. Record again.");
+        if (generation === this.generation) this.reject("Recording failed. Record again.");
       };
       for (const track of stream.getAudioTracks()) {
         track.onmute = () => {
-          if (generation === this.generation) this.reject("Microphone unavailable. Input muted.");
+          if (generation === this.generation) this.reject(MICROPHONE_MUTED);
         };
         track.onended = () => {
-          if (generation === this.generation) this.reject("Microphone unavailable. Stream ended.");
+          if (generation === this.generation) this.reject(MICROPHONE_ENDED);
         };
       }
       recorder.onstop = () => {
@@ -134,7 +138,7 @@ export class VoiceRecorder {
       this.abortStart = null;
       this.timer = setInterval(() => {
         if (generation !== this.generation || this.complete) return;
-        if (!live()) return this.reject("Microphone unavailable. Check your microphone and record again.");
+        if (!live()) return this.reject("The microphone is not available. Check it and record again.");
         analyser.getFloatTimeDomainData(samples);
         const level = Math.sqrt(samples.reduce((sum, n) => sum + n * n, 0) / samples.length);
         // Quiet input is advisory. Only digital zero throughout lacks signal.

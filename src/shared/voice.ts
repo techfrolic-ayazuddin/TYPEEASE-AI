@@ -65,14 +65,44 @@ export const VoiceImproveSchema = z
   .refine((p) => p.mode !== "custom" || p.instruction.length > 0);
 export type VoiceAudio = z.infer<typeof VoiceAudioSchema>;
 export type VoiceImprove = z.infer<typeof VoiceImproveSchema>;
-export type VoiceResult = { ok: true; text: string; warning?: string } | { ok: false; error: string };
+/** A finished recording held in main-process memory. Its audio never goes back to a renderer. */
+export interface VoiceRecovery {
+  session: string;
+  seconds: number;
+  /** Nothing has been sent yet: recording ended because the user switched windows. */
+  held: boolean;
+  /** An earlier request may have been billed. Retry needs an explicit confirmation. */
+  uncertain: boolean;
+  waitSeconds: number;
+  expiresAt: number;
+}
+export const VoiceRetrySchema = z.object({ session: z.string().uuid(), confirmCharge: z.boolean() }).strict();
+export type VoiceRetry = z.infer<typeof VoiceRetrySchema>;
+/** "focus" ends capture and keeps the clip for a decision. "discard" (lock, sleep, shutdown) wipes it. */
+export type VoiceSuspendReason = "focus" | "discard";
+/** Fixed start failures the panel may show as they are. Anything else is a microphone problem. */
+export const voiceStartErrors = [
+  "Finish the active recording first.",
+  "Finish the active dictation first.",
+  "Copy or discard the finished dictation first.",
+  "Retry or discard the kept recording first.",
+  "Enable voice typing first.",
+  "Open voice typing before recording.",
+  "Voice overlay unavailable.",
+] as const;
+export type VoiceResult =
+  | { ok: true; text: string; warning?: string }
+  | { ok: false; error: string; recovery?: VoiceRecovery };
 export interface VoiceAPI {
   arm(): Promise<{ session: string; overlay?: boolean }>;
   transcribe(payload: VoiceAudio): Promise<VoiceResult>;
+  /** Send the kept recording again. Only ever called from an explicit click. */
+  retry(payload: VoiceRetry): Promise<VoiceResult>;
+  recovery(): Promise<VoiceRecovery | null>;
   improve(payload: VoiceImprove): Promise<VoiceResult>;
   cancel(): Promise<void>;
   copy(which: "original" | "result"): Promise<boolean>;
   shortcutStatus(): Promise<string>;
   onOpen(callback: () => void): () => void;
-  onSuspend(callback: () => void): () => void;
+  onSuspend(callback: (reason: VoiceSuspendReason) => void): () => void;
 }

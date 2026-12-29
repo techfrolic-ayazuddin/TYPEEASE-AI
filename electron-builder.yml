@@ -5,7 +5,9 @@ directories:
   buildResources: build
 files:
   - package.json
-  - out/**/*
+  - out/main/**/*
+  - out/preload/**/*
+  - out/renderer/**/*
   - resources/*.png
   - LICENSE
   - "!**/*.map"

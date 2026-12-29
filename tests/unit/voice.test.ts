@@ -156,7 +156,7 @@ describe("file transcription adapters", () => {
         VoiceSettingsSchema.parse({}),
         new AbortController().signal,
       ),
-    ).rejects.toThrow("Could not read the transcription response");
+    ).rejects.toThrow("could not be read");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it("fails before upload for missing keys or invalid audio", async () => {
@@ -168,7 +168,7 @@ describe("file transcription adapters", () => {
         new AbortController().signal,
       ),
     ).rejects.toThrow("API key");
-    expect(() => validateWebm(new Uint8Array(128))).toThrow("Invalid");
+    expect(() => validateWebm(new Uint8Array(128))).toThrow("could not be used");
     expect(fetcher).not.toHaveBeenCalled();
   });
   it("maps offline and pre-aborted uploads without exposing network detail", async () => {

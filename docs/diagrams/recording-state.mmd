@@ -1,9 +1,12 @@
 %% Recording lifecycle, including terminal cleanup paths
 stateDiagram-v2
   [*] --> Idle
-  Idle --> Preparing: explicit start or hold
+  Idle --> Preparing: manual, hold or toggle
   Preparing --> Listening: permission and target valid
-  Listening --> Stopping: release or stop
+  Listening --> Listening: Lock changes release behavior
+  Listening --> Stopping: held release, Stop, second toggle or cap
+  Listening --> Error: device or processor fault
+  Listening --> Cancelled: explicit Cancel
   Stopping --> Transcribing: bounded audio available
   Transcribing --> Improving: optional conversion
   Transcribing --> Inserting: original output, authorized
@@ -16,7 +19,10 @@ stateDiagram-v2
   Preparing --> Cancelled: denied or short tap
   Listening --> Cancelled: policy or target changes
   Stopping --> Cancelled: empty audio
-  Transcribing --> Error: provider failure
+  Transcribing --> Review: partial result or limit
+  Review --> Transcribing: confirmed retry of eligible gaps
+  Review --> Cancelled: discard or expiry
+  Transcribing --> Error: unrecoverable provider failure
   Improving --> Error: provider or validation failure
   Cancelled --> Idle: cleanup
   Error --> Idle: cleanup

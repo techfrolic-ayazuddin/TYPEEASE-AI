@@ -26,6 +26,7 @@ internal sealed class SelectionReader(UiaSelectionProvider uia, ClipboardSelecti
 
     private static readonly bool SelfElevated = AppIdentity.IsCurrentProcessElevated();
     private readonly DuplicateFilter _duplicates = new(DuplicateFilter.DefaultWindow);
+    private readonly HashSet<uint> _warmBrowsers = [];
     private long _captureId;
     private long _probeId;
 
@@ -71,7 +72,10 @@ internal sealed class SelectionReader(UiaSelectionProvider uia, ClipboardSelecti
         }
 
         var allowReadOnly = trigger == "hotkey";
-        var result = uia.Read(app, CaptureUiaTimeout, allowReadOnly: allowReadOnly);
+        // One process needs this once. After that, a missing text pattern is a real answer and is reported at once.
+        var cold = ColdBrowser.IsChromium(app.WindowClass) && _warmBrowsers.Add(app.ProcessId);
+        var result = ColdBrowser.Read(cold, () => uia.Read(app, CaptureUiaTimeout, allowReadOnly: allowReadOnly),
+            () => AppIdentity.FromForegroundWindow() is { } now && now.Hwnd == app.Hwnd && now.ProcessId == app.ProcessId, Thread.Sleep);
         switch (result.Status)
         {
             case UiaStatus.PasswordField:
@@ -268,7 +272,8 @@ internal sealed class SelectionReader(UiaSelectionProvider uia, ClipboardSelecti
         SelectionMethod method, SelectionRect? rect, bool? isEditable, ClipboardInfo? clipboardInfo, SelectionFailure? warning = null,
         string? runtimeId = null)
     {
-        var (cleaned, failure) = SecurityFilter.CheckText(text, Detection.MinLength, Detection.MaxLength);
+        // The user asked for this capture, so one word is enough. Detection.MinLength is only for the Improve button.
+        var (cleaned, failure) = SecurityFilter.CheckText(text, 1, Detection.MaxLength);
         if (cleaned is null)
         {
             return Failed(id, trigger, sw, app, failure!, isEditable, clipboardInfo);

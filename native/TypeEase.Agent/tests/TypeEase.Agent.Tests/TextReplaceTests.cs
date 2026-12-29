@@ -62,6 +62,44 @@ public class TextReplaceParamsTests
 
 public class PasteVerificationTests
 {
+    private static readonly TimeSpan Start = TimeSpan.Zero;
+
+    [Theory]
+    [InlineData(1, 0, true, 1)]     // Shown at once: one read.
+    [InlineData(4, 0, true, 4)]     // A busy editor shows the paste a little later.
+    [InlineData(99, 0, false, 8)]   // Never shown: fails closed when the time is used up.
+    [InlineData(99, 900, false, 1)] // One slow read uses the whole budget.
+    public void ConfirmationIsBoundedByTime(int shownAt, int readMs, bool expected, int expectedReads)
+    {
+        var now = Start;
+        var reads = 0;
+        bool Applied() { now += TimeSpan.FromMilliseconds(readMs); return ++reads >= shownAt; }
+        Assert.Equal(expected, TextReplacer.Confirm(Applied, () => true, pause => now += pause, () => now));
+        Assert.Equal(expectedReads, reads);
+    }
+
+    // Times measured in Windows 11: Explorer opens the clipboard 20-55 ms after a change and closes it again.
+    [Theory]
+    [InlineData(-1, -1, true, 100)]   // Nobody else: only the settle time.
+    [InlineData(20, 55, true, 100)]   // The usual listener is finished before the paste.
+    [InlineData(20, 230, true, 230)]  // A slow listener delays the paste.
+    [InlineData(0, 5000, false, 400)] // Held for good: no paste at all.
+    public void PasteWaitsUntilOtherProgramsHaveReadTheClipboard(int from, int to, bool free, int finishedAt)
+    {
+        var now = Start;
+        bool Open() => now.TotalMilliseconds >= from && now.TotalMilliseconds < to;
+        Assert.Equal(free, ClipboardVault.WaitUntilFree(Open, pause => now += pause, () => now));
+        Assert.Equal(finishedAt, now.TotalMilliseconds);
+    }
+
+    [Fact]
+    public void ConfirmationStopsWhenTheTargetChanges()
+    {
+        var reads = 0;
+        Assert.False(TextReplacer.Confirm(() => { reads++; return false; }, () => false, _ => { }, () => Start));
+        Assert.Equal(1, reads);
+    }
+
     [Fact]
     public void RequiresPositiveIdentityAndAnUnchangedEditableSelectionBeforePaste()
     {

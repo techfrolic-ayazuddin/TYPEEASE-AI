@@ -40,8 +40,12 @@ function fixture() {
   });
   const button = { setState: vi.fn(), hide: vi.fn(), handlePointerDown: vi.fn() };
   const popup = {
+    isVisible: false,
+    current: { keyboard: false },
     open: vi.fn(),
     openError: vi.fn(),
+    continues: vi.fn(() => false),
+    enterKeyboard: vi.fn(async () => undefined),
     handlePointerDown: vi.fn(),
     handleForegroundChange: vi.fn(),
   };
@@ -69,6 +73,52 @@ describe("selection policy changes during capture", () => {
     f.coordinator.invalidatePolicy();
     f.complete();
     await pending;
+    expect(f.popup.open).not.toHaveBeenCalled();
+    expect(f.coordinator.debugState().latest).toBeNull();
+  });
+  it("opens the popup for the shortcut while automatic detection is paused, as Settings promises (B11)", () => {
+    const f = fixture();
+    for (const pause of [{ mode: "manual" as const, until: null }, { mode: "timed" as const, until: Date.now() + 60_000 }]) {
+      f.settings.selection.pause = pause;
+      f.helper.emit("selection-detected", { ...capture, trigger: "hotkey", timestamp: new Date().toISOString() });
+    }
+    expect(f.popup.open).toHaveBeenCalledTimes(2);
+    const failed = { ...capture, status: "failed", text: undefined, trigger: "hotkey", failure: { code: "no-selection", message: "x" } };
+    f.helper.emit("selection-detected", { ...failed, timestamp: new Date().toISOString() });
+    expect(f.popup.openError).toHaveBeenCalledOnce();
+  });
+  it("moves the keyboard into the open popup on a second press instead of starting over (B09)", () => {
+    const f = fixture();
+    const press = (extra: object = {}) =>
+      f.helper.emit("selection-detected", { ...capture, trigger: "hotkey", timestamp: new Date().toISOString(), ...extra });
+    press();
+    expect(f.popup.open).toHaveBeenCalledWith(expect.anything(), null, "Ctrl+Alt+Space");
+    f.popup.isVisible = true;
+    f.popup.continues.mockReturnValue(true);
+    press();
+    expect(f.popup.enterKeyboard).toHaveBeenCalledTimes(1);
+    expect(f.popup.open).toHaveBeenCalledTimes(1); // No second request.
+    // Nothing selected any more: the open popup still becomes reachable.
+    press({ status: "failed", text: undefined, failure: { code: "no-selection", message: "x" } });
+    expect(f.popup.enterKeyboard).toHaveBeenCalledTimes(2);
+    // Another selection opens as usual.
+    f.popup.continues.mockReturnValue(false);
+    press({ text: "another selection here" });
+    expect(f.popup.open).toHaveBeenCalledTimes(2);
+    // While the popup has the keyboard, the shortcut does nothing more.
+    f.popup.current.keyboard = true;
+    press({ text: "text inside the popup" });
+    expect(f.popup.open).toHaveBeenCalledTimes(2);
+    expect(f.popup.enterKeyboard).toHaveBeenCalledTimes(2);
+    expect(f.popup.openError).not.toHaveBeenCalled();
+  });
+  it("stays silent for the shortcut when TypeEase is turned off, paused or not (B11)", () => {
+    const f = fixture();
+    f.settings.selection.enabled = false;
+    for (const pause of [{ mode: "none" as const, until: null }, { mode: "manual" as const, until: null }]) {
+      f.settings.selection.pause = pause;
+      f.helper.emit("selection-detected", { ...capture, trigger: "hotkey", timestamp: new Date().toISOString() });
+    }
     expect(f.popup.open).not.toHaveBeenCalled();
     expect(f.coordinator.debugState().latest).toBeNull();
   });

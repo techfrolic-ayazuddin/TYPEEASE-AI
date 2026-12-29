@@ -19,6 +19,7 @@ export interface PolicyDecision {
   locked: boolean;
 }
 
+const UNTESTED_NOTE = "Not tested yet. TypeEase never uses the clipboard by itself here.";
 const DEFAULTS = new Map<string, DefaultAppRule>(DEFAULT_APP_RULES.map((rule) => [rule.process, rule]));
 
 export function normalizeProcess(process: string): string {
@@ -86,19 +87,24 @@ export class PolicyEngine {
       ...DEFAULT_APP_RULES.map((r) => r.process),
       ...Object.keys(this.overrides()),
     ]);
-    const rows = [...processes].map((process): AppRuleRow => {
+    const listed = [...processes].filter((process) => !DEFAULTS.get(process)?.sameAppAs);
+    const rows = listed.map((process): AppRuleRow => {
       const rule = DEFAULTS.get(process);
-      const decision = this.resolve(process);
+      const also = DEFAULT_APP_RULES.filter((r) => r.sameAppAs === process).map((r) => r.process);
+      const lastSeen = Math.max(0, ...[process, ...also].map((p) => seen.get(p)?.lastSeen ?? 0)) || null;
+      // Show the setting of the program that is really in use.
+      const decision = this.resolve([process, ...also].find((p) => lastSeen && seen.get(p)?.lastSeen === lastSeen) ?? process);
       return {
         process,
+        also,
         name: seen.get(process)?.name || rule?.name || process.replace(/\.exe$/, ""),
         mode: decision.mode,
         defaultMode: rule?.mode ?? UNKNOWN_APP_MODE,
         source: decision.source,
         locked: decision.locked,
         lockReason: rule?.lockReason ?? null,
-        note: rule?.note ?? (rule ? null : "No built-in rule: UI Automation only, never the clipboard."),
-        lastSeen: seen.get(process)?.lastSeen ?? null,
+        note: rule?.note ?? (rule ? null : UNTESTED_NOTE),
+        lastSeen,
       };
     });
     return rows.sort((a, b) => (b.lastSeen ?? 0) - (a.lastSeen ?? 0) || a.name.localeCompare(b.name));

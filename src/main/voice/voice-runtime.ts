@@ -2,6 +2,8 @@
 import { app, globalShortcut, type BrowserWindow } from "electron";
 import { IpcChannels } from "../../shared/types/channels";
 import type { Settings } from "../../shared/settings/settings";
+import { grantMicrophone } from "../windows/session-permissions";
+import type { VoiceSuspendReason } from "../../shared/voice";
 import type { VoiceSession } from "./voice-session";
 import type { VoiceDiagnosticTrace } from "./hold-diagnostics";
 
@@ -17,39 +19,24 @@ export function installVoiceRuntime(
 ): () => string {
   let stopped = false;
   const registered = new Map<string, { handsFree: boolean }>();
-  let status = "Disabled";
+  let status = "Off";
   let callbacks = 0;
   let lastEnabled: boolean | undefined;
   let lastInactive: string | undefined;
-  const trusted = (id: number | undefined, url: string) =>
+  const trusted = (url: string) =>
     !window.isDestroyed() &&
     window.isFocused() &&
     window.isVisible() &&
-    id === window.webContents.id &&
     url === window.webContents.getURL() &&
     voice.permissionArmed() &&
     getSettings().voice.enabled;
-  const session = window.webContents.session;
-  session.setPermissionCheckHandler(
-    (wc, permission, _origin, details) =>
-      permission === "media" && details.mediaType === "audio" && trusted(wc?.id, details.requestingUrl ?? ""),
-  );
-  session.setPermissionRequestHandler((wc, permission, callback, details) => {
-    callback(
-      permission === "media" &&
-        details.isMainFrame &&
-        "mediaTypes" in details &&
-        details.mediaTypes?.length === 1 &&
-        details.mediaTypes[0] === "audio" &&
-        trusted(wc.id, details.requestingUrl),
-    );
-  });
+  grantMicrophone(window.webContents, trusted);
   const configure = () => {
     if (stopped || isQuitting()) return;
     const next = getSettings().voice;
     const paused = next.enabled && window.isFocused();
     const waiting = next.enabled && helper && !helper.ready();
-    const inactiveStatus = waiting ? "Waiting for native helper" : paused ? "Paused while this window is focused" : "Disabled";
+    const inactiveStatus = waiting ? "Starting…" : paused ? "Paused while you use this window" : "Off";
     const desired = new Map<string, boolean>();
     if (next.enabled && !paused && !waiting) {
       if (next.shortcut) desired.set(next.shortcut, false);
@@ -92,10 +79,10 @@ export function installVoiceRuntime(
           }
         });
         if (ok) registered.set(key, binding);
-        else status = (handsFree ? "Hands-free: " : "") + "Shortcut is already in use. Choose another.";
+        else status = (handsFree ? "Hands-free: " : "") + "Another program already uses this shortcut. Choose another one.";
         trace?.("shortcut-registration", ok ? "registered" : "unavailable");
       } catch {
-        status = "Could not register this shortcut. Choose another.";
+        status = "Windows did not accept this shortcut. Choose another one.";
         trace?.("shortcut-registration", "register-error");
       }
     }
@@ -104,21 +91,29 @@ export function installVoiceRuntime(
   configure();
   const unsubscribe = subscribe(configure);
   const unsubscribeHelper = helper?.subscribe(configure);
-  const cancel = () => {
+  const send = (reason: VoiceSuspendReason) => {
+    if (!window.isDestroyed()) window.webContents.send(IpcChannels.VOICE_SUSPEND, reason);
+  };
+  // Leaving the window ends capture. The recorded part waits in memory; lock, sleep and quit wipe it.
+  const interrupt = () => {
+    voice.interrupt();
+    send("focus");
+  };
+  const discard = () => {
     voice.suspend();
-    if (!window.isDestroyed()) window.webContents.send(IpcChannels.VOICE_SUSPEND);
+    send("discard");
   };
   window.on("focus", configure);
   window.on("blur", () => {
-    cancel();
+    interrupt();
     configure();
   });
-  window.on("hide", cancel);
+  window.on("hide", interrupt);
   window.webContents.on("render-process-gone", () => voice.cancel());
   window.webContents.on("did-start-navigation", () => voice.cancel());
   app.once("before-quit", () => {
     stopped = true;
-    cancel();
+    discard();
     voice.cancel();
     for (const key of registered.keys()) globalShortcut.unregister(key);
     registered.clear();

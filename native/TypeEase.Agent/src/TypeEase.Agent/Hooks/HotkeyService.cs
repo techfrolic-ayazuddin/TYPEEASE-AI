@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using TypeEase.Agent.Input;
 using TypeEase.Agent.Ipc;
 using TypeEase.Agent.Windowing;
 using Windows.Win32;
@@ -17,6 +18,9 @@ internal sealed class HotkeyService : IDisposable
 
     public HotkeyStatus Status => _registration.Status;
 
+    /// <summary>The main key of the working shortcut, such as Space in Ctrl+Alt+Space.</summary>
+    public VIRTUAL_KEY? ActiveKey => _registration.ActiveKey;
+
     public event Action? Pressed;
 
     public HotkeyService(MessageWindow window)
@@ -31,6 +35,7 @@ internal sealed class HotkeyService : IDisposable
         {
             if (_registration.ActiveId == id)
             {
+                MenuMask.Apply(_registration.ActiveModifiers, KeyboardInput.IsAltDown, KeyboardInput.SendUnassignedKey);
                 Pressed?.Invoke();
             }
         };
@@ -64,6 +69,18 @@ internal sealed class HotkeyService : IDisposable
     }
 }
 
+/// <summary>
+/// Windows swallows the main key of a registered hotkey. The focused app then sees Alt go down and up alone and moves
+/// focus to its menu bar, so the captured editor no longer matches and Apply refuses. One unassigned key while Alt is
+/// still held tells the app that Alt belonged to a combination. Sent only for our own Alt shortcut, once per press.
+/// Alt used for anything else is untouched, and the unassigned key types nothing.
+/// </summary>
+internal static class MenuMask
+{
+    internal static bool Apply(HOT_KEY_MODIFIERS modifiers, Func<bool> altDown, Func<bool> sendUnassignedKey) =>
+        modifiers.HasFlag(HOT_KEY_MODIFIERS.MOD_ALT) && altDown() && sendUnassignedKey();
+}
+
 /// <summary>Registers a candidate before releasing the active binding. Called on the message-window thread.</summary>
 internal sealed class HotkeyRegistration(Func<int, HotkeyDefinition, int> register, Func<int, bool> unregister)
 {
@@ -73,6 +90,8 @@ internal sealed class HotkeyRegistration(Func<int, HotkeyDefinition, int> regist
     private const int ErrorHotkeyAlreadyRegistered = 1409;
 
     public int? ActiveId { get; private set; }
+    public HOT_KEY_MODIFIERS ActiveModifiers { get; private set; }
+    public VIRTUAL_KEY? ActiveKey { get; private set; }
     public HotkeyStatus Status { get; private set; } = new(false, "Ctrl+Alt+Space", false, null, null);
 
     public HotkeyStatus Apply(HotkeyConfig config, bool probe)
@@ -111,6 +130,8 @@ internal sealed class HotkeyRegistration(Func<int, HotkeyDefinition, int> regist
         }
 
         ActiveId = candidateId;
+        ActiveModifiers = definition.Modifiers;
+        ActiveKey = definition.Key;
         return Status = accepted;
     }
 
@@ -118,6 +139,8 @@ internal sealed class HotkeyRegistration(Func<int, HotkeyDefinition, int> regist
     {
         if (ActiveId is int id && !unregister(id)) return false;
         ActiveId = null;
+        ActiveModifiers = 0;
+        ActiveKey = null;
         return true;
     }
 

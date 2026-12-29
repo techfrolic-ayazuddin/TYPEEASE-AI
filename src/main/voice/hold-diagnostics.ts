@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { captureFaults } from "../../shared/capture-policy";
 import type { PttPhase } from "../../shared/voice-ptt";
 
 const steps = [
@@ -24,6 +25,7 @@ const steps = [
   "overlay-preparing", "overlay-shown", "overlay-renderer", "microphone-request", "microphone-ready",
   "native-cancelled", "session-cancelled", "released", "listening", "failed",
   "target-adapter", "delivery", "audio-received", "transcript-available", "inserted", "copy-available",
+  "capture-fault",
   "released-before-listening", "processing", "copied", "copy-failed", "overlay-dismissed",
 ] as const;
 export type VoiceDiagnosticStep = (typeof steps)[number];
@@ -56,8 +58,10 @@ export type VoiceDiagnosticTrace = (
 
 // Keep the disk format independent of electron-log formatting and rotation. The vocabulary is closed
 // even when diagnostics receive a code from an IPC result.
-const codes = new Set([
+const codes = new Set<string>([
   ...failures,
+  ...captureFaults,
+  "clock-restarted", "microphone-muted", "microphone-ended",
   "none", "native-edit", "notepad-rich-edit", "uia-text", "hosted-uia-text", "word-nativeom",
   "editor-limits", "target-changed", "copy-only", "clipboard-or-target-changed", "helper-unavailable", "insertion-unverified-check-target", "clipboard-restore-failed", "inserted", "review-only",
   "partial",

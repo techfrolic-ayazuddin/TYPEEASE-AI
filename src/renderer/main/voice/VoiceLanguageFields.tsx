@@ -25,8 +25,8 @@ export function VoiceLanguageFields({
   const id = useId();
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-4">
-      <legend className="mb-3 text-small font-medium text-fg">Voice languages</legend>
-      <div className="grid gap-4">
+      <legend className="mb-3 text-small font-medium text-fg">Languages</legend>
+      <div className="grid gap-4 sm:grid-cols-2">
         <div className="min-w-0 space-y-1.5">
           <label htmlFor={`${id}-spoken`} className="text-small text-fg-muted">
             Spoken language
@@ -45,7 +45,7 @@ export function VoiceLanguageFields({
                 </option>
               ))}
             </optgroup>
-            <optgroup label="More spoken languages">
+            <optgroup label="More languages">
               {VoiceSpokenSchema.options.slice(5).map((key) => (
                 <option key={key} value={key}>
                   {VOICE_SPOKEN_LABELS[key]}
@@ -54,13 +54,12 @@ export function VoiceLanguageFields({
             </optgroup>
           </select>
           <p id={`${id}-spoken-help`} className="text-caption text-fg-subtle">
-            Helps recognize your speech. Auto detect also works for mixed speech; it does not choose the final
-            script.
+            The language you speak. Auto detect also works when you mix languages.
           </p>
         </div>
         <div className="min-w-0 space-y-1.5">
           <label htmlFor={`${id}-output`} className="text-small text-fg-muted">
-            Preferred output language
+            Language of the text
           </label>
           <select
             id={`${id}-output`}
@@ -76,7 +75,7 @@ export function VoiceLanguageFields({
                 </option>
               ))}
             </optgroup>
-            <optgroup label="More output languages">
+            <optgroup label="More languages">
               {VoiceOutputSchema.options.slice(5).map((key) => (
                 <option key={key} value={key}>
                   {VOICE_OUTPUT_LABELS[key]}
@@ -85,14 +84,13 @@ export function VoiceLanguageFields({
             </optgroup>
           </select>
           <p id={`${id}-output-help`} className="text-caption text-fg-subtle">
-            Controls the final text, even in Original mode. Conversion uses your selected writing AI provider
-            and may incur charges.
+            Any choice other than Keep original sends the text to your writing AI, which may cost extra.
           </p>
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-caption text-fg-subtle">
-          Saved for the drawer and push-to-talk. Original + Keep original skips writing AI.
+          Used for the voice typing panel and both voice shortcuts.
         </p>
         <Button type="button" size="sm" variant="ghost" onClick={() => save(VOICE_LANGUAGE_DEFAULTS)}>
           Reset languages

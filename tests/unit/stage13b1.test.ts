@@ -42,11 +42,11 @@ describe("Stage 13B.1 target and app picker regressions", () => {
     expect(voiceTargetMessage(reason)).not.toContain("Retry");
   });
   it("distinguishes unverified editor ownership from a focus change or release", () => {
-    expect(voiceTargetMessage("target-changed")).toContain("could not verify that the focused text box");
-    expect(voiceTargetMessage("released-or-target-changed")).toContain("Focus changed or the shortcut was released");
+    expect(voiceTargetMessage("target-changed")).toContain("could not confirm which text field");
+    expect(voiceTargetMessage("released-or-target-changed")).toContain("released too early, or you moved to another field");
   });
   it("distinguishes an unreadable password flag from an explicit password field", () => {
-    expect(voiceTargetMessage("password-status-unverified")).toContain("could not verify");
+    expect(voiceTargetMessage("password-status-unverified")).toContain("could not check whether this is a password field");
     expect(voiceTargetMessage("password-field")).toContain("is blocked in password fields");
   });
 });

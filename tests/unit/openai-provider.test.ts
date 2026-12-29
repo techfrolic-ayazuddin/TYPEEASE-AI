@@ -343,9 +343,9 @@ describe("error mapper", () => {
     expect(mapError(new Error("weird")).kind).toBe("unknown");
   });
 
-  it("marks only server and timeout errors as transient", () => {
+  it("marks only server errors as transient (B19: a timed-out request may have been billed)", () => {
     expect(new AIError("server", "x").transient).toBe(true);
-    expect(new AIError("timeout", "x").transient).toBe(true);
+    expect(new AIError("timeout", "x").transient).toBe(false);
     for (const kind of ["auth", "quota", "rate-limit", "offline", "bad-request"] as const) {
       expect(new AIError(kind, "x").transient).toBe(false);
     }

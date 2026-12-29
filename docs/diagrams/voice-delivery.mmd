@@ -1,0 +1,14 @@
+%% Automatic insertion gates
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Complete result<br/>Exclude capped or partial"]:::step
+  N2["Authorization<br/>Opt-in and allowed app"]:::step
+  N1 --> N2
+  N3["Capacity<br/>Check output length"]:::step
+  N2 --> N3
+  N4["Identity<br/>Recheck app and focus"]:::step
+  N3 --> N4
+  N5["Caret<br/>Verify writable target"]:::step
+  N4 --> N5
+  N6["Single write<br/>Review on failed checks"]:::step
+  N5 --> N6

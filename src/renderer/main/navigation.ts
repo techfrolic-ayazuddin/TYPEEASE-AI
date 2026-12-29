@@ -11,6 +11,7 @@ import {
   Languages,
   LayoutDashboard,
   Palette,
+  PenLine,
   ScanText,
   Settings2,
   ShieldCheck,
@@ -56,7 +57,7 @@ export const NAV_ITEMS: NavItem[] = [
   {
     id: "selection-debug",
     label: "Selection Debug",
-    description: "Native helper captures",
+    description: "Text detection, development only",
     icon: ScanText,
     devOnly: true,
   },
@@ -89,12 +90,12 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "general", label: "General", description: "Startup and window behavior", icon: SlidersHorizontal },
   { id: "language", label: "Language", description: "Interface and writing languages", icon: Languages },
   { id: "ai", label: "AI", description: "Writing providers, keys and models", icon: Brain },
-  { id: "writing-style", label: "Writing Style", description: "Personal writing preferences", icon: SlidersHorizontal },
+  { id: "writing-style", label: "Writing Style", description: "Personal writing preferences", icon: PenLine },
   { id: "shortcuts", label: "Shortcuts", description: "Keyboard shortcuts", icon: Keyboard },
   { id: "apps", label: "Apps", description: "Where TypeEase AI appears", icon: Blocks },
   { id: "appearance", label: "Appearance", description: "Theme, scale and motion", icon: Palette },
   { id: "privacy", label: "Privacy", description: "Your data and history", icon: ShieldCheck },
-  { id: "advanced", label: "Advanced", description: "Logs, reset and diagnostics", icon: Wrench },
+  { id: "advanced", label: "Advanced", description: "Troubleshooting and reset", icon: Wrench },
   { id: "about", label: "About", description: "Version and information", icon: Info },
 ];
 

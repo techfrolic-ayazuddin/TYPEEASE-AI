@@ -5,6 +5,7 @@ export const GUIDE_KEY = "typeease-setup-v1";
 export const guideSchema = z.object({
   step: z.number().int().min(1).max(8),
   state: z.enum(["open", "paused", "skipped", "finished"]),
+  detailed: z.boolean().optional(),
   provider: z.enum(PROVIDER_IDS).optional(),
   sample: z.boolean().optional(),
   practiced: z.boolean().optional(),

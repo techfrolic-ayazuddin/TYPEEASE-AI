@@ -4,40 +4,28 @@ import type { VoiceSettings } from "../../../shared/voice";
 import { displayNameOf } from "../screens/settings/sections/ai/model";
 
 export function writingDestination(state: AIState | null) {
-  if (state?.providerMode === "mock") return "local writing simulation";
+  if (state?.providerMode === "mock") return "the built-in example, not to an AI service";
   const def = state?.providers.find((p) => p.id === state.activeProvider);
   const status = state?.statuses.find((s) => s.id === state.activeProvider);
-  if (!def || !status) return "writing provider unavailable";
-  return [
-    displayNameOf(def, status),
-    status.selectedModel || "choose a writing model",
-    !status.configured && "key required",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  if (!def || !status) return "your AI provider";
+  const missing = [!status.selectedModel && "no model chosen yet", !status.configured && "no API key saved yet"];
+  const details = [status.selectedModel, ...missing].filter(Boolean).join(", ");
+  return `${displayNameOf(def, status)} (${details})`;
 }
 
-export function voiceRoute(voice: VoiceSettings, state: AIState | null) {
+export function voiceRoute(voice: VoiceSettings, state: AIState | null, plan = false) {
   const name = state?.providers.find((p) => p.id === voice.provider)?.name ?? voice.provider;
   const needsKey = state?.statuses.find((s) => s.id === voice.provider)?.configured === false;
   const first =
-    "Audio → " +
-    name +
-    " transcription · " +
-    voice.model +
-    (needsKey ? " · key required" : "") +
-    " → transcript";
-  if (voice.mode === "original" && voice.output === "preserve") return first + ". No writing request.";
-  return (
-    first +
-    " → Writing · " +
-    writingDestination(state) +
-    " → final text. The writing step handles " +
-    (voice.mode === "original"
-      ? "language conversion"
+    `Your recording goes to ${name} (${voice.model}${needsKey ? ", no API key saved yet" : ""}), ` +
+    "which turns it into text.";
+  if (voice.mode === "original" && voice.output === "preserve")
+    return first + " No other AI request is made.";
+  const task =
+    voice.mode === "original"
+      ? "translate it"
       : voice.output === "preserve"
-        ? "enhancement"
-        : "enhancement and language conversion") +
-    "."
-  );
+        ? "format it"
+        : "format and translate it";
+  return `${first} The text then goes to ${plan ? "your ChatGPT plan" : writingDestination(state)} to ${task}. That is a second request.`;
 }

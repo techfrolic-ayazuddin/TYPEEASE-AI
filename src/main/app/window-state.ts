@@ -3,7 +3,7 @@
  */
 import { screen, type BrowserWindow } from "electron";
 import Store from "electron-store";
-import { resolveInitialBounds, type Rect } from "./bounds";
+import { resolveInitialBounds, unchangedBounds, type Rect } from "./bounds";
 
 interface WindowStateData {
   bounds?: Rect;
@@ -29,7 +29,12 @@ export function getInitialWindowState(): { bounds: Rect; isMaximized: boolean } 
 }
 
 /** Persist bounds (debounced) and maximized state while the window lives. */
-export function trackWindowState(window: BrowserWindow): void {
+export function trackWindowState(window: BrowserWindow, wanted: Rect): void {
+  // A window with a hidden title bar opens a few pixels larger than requested on scaled displays. Saving what Windows
+  // reports made it grow on every start, so a side the user did not change keeps its requested value.
+  window.setBounds(wanted);
+  const opened = window.getNormalBounds();
+  const current = () => unchangedBounds(wanted, opened, window.getNormalBounds());
   let timer: NodeJS.Timeout | undefined;
   const save = () => {
     clearTimeout(timer);
@@ -37,7 +42,7 @@ export function trackWindowState(window: BrowserWindow): void {
       if (window.isDestroyed()) return;
       store().set("isMaximized", window.isMaximized());
       if (!window.isMaximized() && !window.isMinimized() && !window.isFullScreen()) {
-        store().set("bounds", window.getNormalBounds());
+        store().set("bounds", current());
       }
     }, 400);
   };
@@ -49,7 +54,7 @@ export function trackWindowState(window: BrowserWindow): void {
     clearTimeout(timer);
     if (!window.isDestroyed()) {
       store().set("isMaximized", window.isMaximized());
-      if (!window.isMaximized() && !window.isMinimized()) store().set("bounds", window.getNormalBounds());
+      if (!window.isMaximized() && !window.isMinimized()) store().set("bounds", current());
     }
   });
 }

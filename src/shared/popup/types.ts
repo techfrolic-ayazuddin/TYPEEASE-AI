@@ -38,6 +38,15 @@ export interface PopupState {
   contentSubtype: ContentSubtype | null;
   customReply: boolean;
   readOnly: boolean;
+  /** One or two words: the user picks the action, so no request is sent for them automatically. */
+  shortText: boolean;
+  /** The popup window has keyboard focus. */
+  keyboard: boolean;
+  /** The capture shortcut that opened this popup. Pressing it again gives the popup keyboard focus. */
+  keyboardHint: string | null;
+  /** The current request is taking longer than usual. */
+  slow: boolean;
+  alternativesSlow: boolean;
   editingInstructions: boolean;
   customInstruction: string;
   preferredLanguage: OutputLanguage;
@@ -69,9 +78,12 @@ export interface PopupState {
   /** Error category (copy in shared/ai/errors.ts). */
   errorKind: AIErrorKind | null;
   /** Display name of the provider the failed request used, for provider-specific error copy. */
+  planUsage?: "active" | "disabled";
   providerName: string | null;
   canRetry: boolean;
-  /** Rate limit: Retry is disabled until this time (epoch ms). */
+  /** A result from this session was on screen before the failure, and can be shown again. */
+  canRestore: boolean;
+  /** Rate limit or rejected key: Retry is disabled until this time (epoch ms). */
   retryAt: number | null;
   /** Shown with a result, e.g. "Language may have changed". */
   warning: string | null;
@@ -107,6 +119,11 @@ export const INITIAL_POPUP_STATE: PopupState = {
   contentSubtype: null,
   customReply: false,
   readOnly: false,
+  shortText: false,
+  keyboard: false,
+  keyboardHint: null,
+  slow: false,
+  alternativesSlow: false,
   editingInstructions: false,
   customInstruction: "",
   preferredLanguage: "same",
@@ -132,6 +149,7 @@ export const INITIAL_POPUP_STATE: PopupState = {
   errorKind: null,
   providerName: null,
   canRetry: false,
+  canRestore: false,
   retryAt: null,
   warning: null,
   variationsAvailable: true,
@@ -192,8 +210,11 @@ export const PopupActionSchema = z
     z.object({ type: z.literal("copy") }).strict(),
     z.object({ type: z.literal("apply") }).strict(),
     z.object({ type: z.literal("retry") }).strict(),
+    z.object({ type: z.literal("cancel") }).strict(),
+    z.object({ type: z.literal("restore-result") }).strict(),
     z.object({ type: z.literal("close") }).strict(),
     z.object({ type: z.literal("open-app") }).strict(),
+    z.object({ type: z.literal("manage-usage") }).strict(),
     z.object({ type: z.literal("open-settings") }).strict(),
     z.object({ type: z.literal("resize"), height: z.number().finite().min(40).max(2000) }).strict(),
     z
@@ -221,16 +242,29 @@ export const POPUP_MIN_HEIGHT = 180;
 export const POPUP_MAX_HEIGHT = 420;
 export const POPUP_INSETS = { top: 8, right: 16, bottom: 24, left: 16 } as const;
 
-/** Selection length rules for generation (product plan): ≥ 3 words and ≥ 12 characters; ≤ 4,000 characters. */
-export const MIN_WORDS = 3;
-export const MIN_CHARS = 12;
+/**
+ * The one length rule for writing: at least one word and at most 4,000 characters. Detection, the popup, its
+ * messages and the native helper all follow it. Settings only choose when the Improve button appears by itself.
+ */
 export const MAX_CHARS = 4_000;
+/** Below either limit there is too little context to rewrite, so the user chooses what to do with the text. */
+export const SHORT_TEXT_WORDS = 3;
+export const SHORT_TEXT_CHARS = 12;
+const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 
 export function validateLength(text: string): "ok" | "too-short" | "too-long" {
   const trimmed = text.trim();
   if (trimmed.length > MAX_CHARS) return "too-long";
-  const words = trimmed.split(/\s+/).filter(Boolean).length;
-  return words < MIN_WORDS || trimmed.length < MIN_CHARS ? "too-short" : "ok";
+  return /\p{L}/u.test(trimmed) ? "ok" : "too-short"; // Numbers or symbols alone leave nothing to write.
+}
+
+/** A single word or a very short phrase: spelling and translation make sense, rewriting does not. */
+export function isShortText(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length < SHORT_TEXT_CHARS) return true;
+  let words = 0; // Counted by the segmenter: Chinese, Japanese and Thai have no spaces between words.
+  for (const part of wordSegmenter.segment(trimmed)) if (part.isWordLike && ++words >= SHORT_TEXT_WORDS) return false;
+  return true;
 }
 
 export type { Language, OutputLanguage, Script, Variation, WritingMode };

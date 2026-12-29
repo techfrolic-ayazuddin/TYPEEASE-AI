@@ -12,7 +12,6 @@ import type {
   ModelMeta,
   PricingTier,
   ProviderDescriptor,
-  ProviderProtocol,
   ProviderStatus,
 } from "../../../../../../shared/ai/providers";
 
@@ -45,28 +44,20 @@ export interface OrganizedProviders {
 
 export const CATEGORY_META: Record<ProviderCategory, { title: string; description: string }> = {
   compatible: {
-    title: "OpenAI-compatible providers",
-    description: "One key per provider, speaking the OpenAI Chat Completions API.",
+    title: "More providers",
+    description: "Many of them offer open models.",
   },
   native: {
-    title: "Native API providers",
-    description: "Connected through each provider's own API.",
+    title: "OpenAI, Google and Anthropic",
+    description: "The makers of GPT, Gemini and Claude.",
   },
   custom: {
-    title: "Custom provider",
-    description: "Your own OpenAI-compatible endpoint, such as a local server.",
+    title: "For experts",
+    description: "Connect a server you run or trust.",
   },
 };
 
-const CATEGORY_ORDER: ProviderCategory[] = ["compatible", "native", "custom"];
-
-export const PROTOCOL_LABEL: Record<ProviderProtocol, string> = {
-  "openai-responses": "Responses API",
-  "openai-chat": "OpenAI-compatible",
-  gemini: "Gemini API",
-  anthropic: "Messages API",
-  mock: "Mock",
-};
+const CATEGORY_ORDER: ProviderCategory[] = ["native", "compatible", "custom"];
 
 export function viewFor(state: AIState, id: string): ProviderView | null {
   const provider = state.providers.find((p) => p.id === id);
@@ -130,11 +121,11 @@ function notConfigured(provider: ProviderDescriptor): ProviderStatus {
 export type BadgeVariant = "neutral" | "accent" | "success" | "warning" | "danger";
 
 export const CONNECTION_BADGE: Record<ConnectionState, { label: string; variant: BadgeVariant }> = {
-  "not-configured": { label: "Not configured", variant: "neutral" },
-  untested: { label: "Key saved", variant: "accent" },
+  "not-configured": { label: "Not set up", variant: "neutral" },
+  untested: { label: "Key saved, not tested", variant: "accent" },
   testing: { label: "Testing…", variant: "accent" },
-  connected: { label: "Checked", variant: "success" },
-  invalid: { label: "Invalid key", variant: "danger" },
+  connected: { label: "Key accepted", variant: "success" },
+  invalid: { label: "Key rejected", variant: "danger" },
   failed: { label: "Connection failed", variant: "warning" },
   offline: { label: "Offline", variant: "warning" },
 };
@@ -144,8 +135,8 @@ export const PRICING_BADGE: Record<
   { label: string; variant: "success" | "warning" | "neutral" }
 > = {
   free: { label: "Listed free", variant: "success" },
-  paid: { label: "PAID", variant: "warning" },
-  unknown: { label: "UNKNOWN", variant: "neutral" },
+  paid: { label: "Paid", variant: "warning" },
+  unknown: { label: "Price not listed", variant: "neutral" },
 };
 
 // ---- models -----------------------------------------------------------------------------------------
@@ -207,6 +198,13 @@ export function formatPrice(model: ModelMeta): string | null {
   const parts = [input != null ? `${usd(input)} in` : null, output != null ? `${usd(output)} out` : null];
   return `${parts.filter(Boolean).join(" · ")} per 1M tokens`;
 }
+
+export const FILTER_LABEL: Record<ModelFilter, string> = {
+  all: "All",
+  free: "Free",
+  paid: "Paid",
+  unknown: "No price",
+};
 
 /** "Updated just now / 5 min ago / at 14:05" for the catalog's last refresh. */
 export function formatRefreshed(refreshedAt: number | null, now = Date.now()): string | null {

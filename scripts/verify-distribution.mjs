@@ -31,12 +31,14 @@ const required = [
   ...["main", "popup", "selection-button", "voice"].map((name) => `out/renderer/${name}/index.html`),
 ];
 for (const name of required) assert(entries.includes(name), `Missing ${name}`);
+for (const name of entries.filter((item) => item.startsWith("out/")))
+  assert(/^out\/(main|renderer|preload)(\/|$)/.test(name), "Non-production output");
 const forbidden =
   /(^|\/)(\.env(?:\..*)?|\.git|docs|tests|test-profile|profiles|secrets\.json|settings\.json|window-state\.json|.*\.(?:db|sqlite|pfx|p12|pem|key|log))($|\/)/i;
 for (const name of entries) assert(!forbidden.test(name), `Unexpected packaged file: ${name}`);
 for (const name of ["typescript", "vitest", "electron-builder", "electron-vite", "eslint"])
   assert(!entries.includes(`node_modules/${name}/package.json`), `Development dependency: ${name}`);
-for (const file of files(join(root, "out"))) {
+for (const file of ["main", "renderer", "preload"].flatMap((dir) => files(join(root, "out", dir)))) {
   const name = relative(root, file).replaceAll("\\", "/");
   if (name.endsWith(".map")) continue;
   assert.equal(
@@ -110,6 +112,6 @@ const report = {
   credentialPatternScan: "passed",
   signing: "unsigned local test build",
 };
-writeFileSync(join(output, "SHA256SUMS.txt"), `${report.sha256}  ${installer}\n`);
+writeFileSync(join(output, `SHA256SUMS-v${version}.txt`), `${report.sha256}  ${installer}\n`);
 writeFileSync(join(output, "distribution-verification.json"), JSON.stringify(report, null, 2) + "\n");
 console.log(JSON.stringify(report, null, 2));

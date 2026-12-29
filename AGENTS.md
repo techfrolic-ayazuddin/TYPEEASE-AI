@@ -5,9 +5,15 @@ Read this file completely before changing anything. Keep it current when the arc
 
 ## 1. Current stage
 
+Version 1.1.1 is an experimental prerelease. Preserve the production ChatGPT gate, the API-key routes, the installer checksum and the previous release assets. See docs/RELEASE-NOTES-v1.1.1.md for limitations. Keep local acceptance records and backups private.
+
 Stage 15J.2 corrected a bounded worklet timestamp fault. Keep unconfirmed audio out of delivery. One short synthetic hold still failed. See docs/future/STAGE-15J.2.md for the open release gates.
 
 Stage 15J.1 tested the local application and fixed stale Copy dismissal. Preserve the same-session regression and generated-audio checks. Two synthetic starts ended early. Physical voice and editor acceptance remain open. See docs/stages/STAGE-15J.1.md and the local QA dashboard in docs/future. Stop for owner review.
+
+Stage 15K.1C.1 adds the sign-in foundation for ChatGPT in src/main/chatgpt. It stays off in every installed build until OpenAI confirms that this app may use it. Write only from OpenAI's public documentation and never copy or install the DevKit (noncommercial licence). Tokens, codes, the client ID and the host ID never leave the main process and never reach a log. Tests use tests/support/chatgpt-standin.ts. Never open the real sign-in page from an automated test: a real sign-in is done by the owner. A failed ChatGPT connection must never switch to an API key.
+
+Stage 15K.1B covers keyboard use of the popup, short text, slow requests and plain wording. Never call setFocusable on the visible popup while another app is in front. Keep focus moves inside the helper's window.focus rules. New interface text must pass tests/unit/readable-interface.test.ts. Automated checks must not reach the real Windows clipboard, not even for a moment: run ClipboardVaultTests and ReplacementClipboardTests only on a separate window station.
 
 Stage 15I defers the writing popup and selection button. Keep voice preloaded and preserve session and recovery guards. Profile only with isolated synthetic fixtures in tests/performance. Keep private traces out of Git. See docs/stages/STAGE-15I.md. Long-run and physical acceptance remain open. Stop for owner review.
 

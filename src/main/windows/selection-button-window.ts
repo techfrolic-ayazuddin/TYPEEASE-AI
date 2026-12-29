@@ -12,6 +12,7 @@ import { IpcChannels } from "../../shared/types/channels";
 import type { SelectionAvailable } from "../../shared/types/helper";
 import type { SelectionButtonState } from "../../shared/types/ipc";
 import { logger } from "../utils/logging";
+import { denySessionPermissions } from "./session-permissions";
 import {
   BUTTON_COLLAPSED_WIDTH,
   BUTTON_MIN_WIDTH,
@@ -68,7 +69,7 @@ export class SelectionButtonWindow {
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     contents.on("will-navigate", (event) => event.preventDefault());
     contents.on("will-attach-webview", (event) => event.preventDefault());
-    contents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+    denySessionPermissions(contents.session);
 
     const devServer = process.env.ELECTRON_RENDERER_URL;
     const load =

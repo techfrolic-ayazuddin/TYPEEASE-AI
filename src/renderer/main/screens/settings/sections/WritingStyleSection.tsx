@@ -9,6 +9,7 @@ import {
   type WritingStyle,
 } from "../../../../../shared/settings/writing-style";
 import { Button } from "../../../../../shared/ui/Button";
+import { Disclosure } from "../../../../../shared/ui/Disclosure";
 import { Input } from "../../../../../shared/ui/Input";
 import { Textarea } from "../../../../../shared/ui/Textarea";
 import { useSettingsStore } from "../../../stores/settingsStore";
@@ -17,8 +18,8 @@ import { SectionIntro, SettingsGroup, SettingRow, ToggleRow } from "../SettingsP
 const FLAGS = [
   ["simpleVocabulary", "Use simple vocabulary"],
   ["avoidRobotic", "Avoid robotic wording"],
-  ["preserveTechnical", "Preserve technical terms"],
-  ["preserveNamesNumbers", "Preserve names and numbers"],
+  ["preserveTechnical", "Keep technical terms"],
+  ["preserveNamesNumbers", "Keep names and numbers"],
   ["avoidEmojis", "Avoid emojis"],
   ["avoidFiller", "Avoid filler words"],
 ] as const;
@@ -50,6 +51,7 @@ export function WritingStyleSection() {
       setBusy(false);
     }
   }
+  const canSaveTerm = !busy && !!term.trim() && (editing !== null || style.dictionary.length < 100);
   async function saveTerm() {
     const dictionary = [...style.dictionary];
     if (editing === null) dictionary.push(term);
@@ -79,7 +81,7 @@ export function WritingStyleSection() {
     <div className="space-y-7">
       <SectionIntro
         title="Writing Style"
-        description="Choose preferences for future writing requests. Nothing is learned from your writing."
+        description="Tell TypeEase AI how you like to write. It does not learn from your texts."
       />
       {error && (
         <p role="alert" className="text-small text-danger">
@@ -87,12 +89,12 @@ export function WritingStyleSection() {
         </p>
       )}
       <SettingsGroup
-        title="Personalization"
-        description="Saved locally without encryption. When enabled, writing requests can include style instructions and your full dictionary, including for voice edits. Keep secrets out."
+        title="My style"
+        description="Saved on this PC without encryption. When on, your style and dictionary go to your AI provider with each request. Do not enter secrets."
       >
         <ToggleRow
-          title="Use my writing preferences"
-          description="Off keeps your saved choices but stops applying them immediately."
+          title="Use my style"
+          description="When off, your choices stay saved but are not used."
           checked={style.enabled}
           disabled={busy}
           onCheckedChange={(enabled) => void save({ ...style, enabled })}
@@ -135,7 +137,7 @@ export function WritingStyleSection() {
         />
         <SettingRow
           title="Preferred language"
-          description="Offered as a popup choice. Never translates automatically."
+          description="Offered as one click in the writing window. Nothing is translated by itself."
           control={
             <select
               aria-label="Preferred language"
@@ -154,6 +156,8 @@ export function WritingStyleSection() {
             </select>
           }
         />
+      </SettingsGroup>
+      <Disclosure title="More style choices" description="Vocabulary, emojis, names and technical terms.">
         {FLAGS.map(([key, title]) => (
           <ToggleRow
             key={key}
@@ -163,14 +167,14 @@ export function WritingStyleSection() {
             onCheckedChange={(value) => void save({ ...style, [key]: value })}
           />
         ))}
-      </SettingsGroup>
+      </Disclosure>
       <SettingsGroup
         title="Personal instructions"
-        description="Saved instructions can accompany translations, replies, summaries and explanations. Grammar omits these instructions, tone and length."
+        description="Used for every action except Fix Grammar, which only corrects mistakes."
       >
         <div className="space-y-2 p-5">
           <label htmlFor="personal-instructions" className="text-small text-fg-muted">
-            Additional writing preferences
+            In your own words
           </label>
           <Textarea
             id="personal-instructions"
@@ -196,9 +200,15 @@ export function WritingStyleSection() {
       </SettingsGroup>
       <SettingsGroup
         title="Personal dictionary"
-        description="Up to 100 terms, 80 characters each. When enabled, even terms absent from your text go to the writing provider. Transliteration and Original voice conversion use only the dictionary from your style."
+        description="Names and terms that TypeEase AI should not change, up to 100. When your style is on, the whole list goes to your AI provider with each request."
       >
-        <div className="space-y-3 p-5">
+        <form
+          className="space-y-3 p-5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canSaveTerm) void saveTerm();
+          }}
+        >
           <label htmlFor="dictionary-term" className="text-small text-fg-muted">
             {editing === null ? "Add a word or phrase" : "Edit word or phrase"}
           </label>
@@ -210,11 +220,7 @@ export function WritingStyleSection() {
               onChange={(e) => setTerm(e.target.value)}
               containerClassName="min-w-0 flex-1"
             />
-            <Button
-              size="sm"
-              disabled={busy || !term.trim() || (editing === null && style.dictionary.length >= 100)}
-              onClick={() => void saveTerm()}
-            >
+            <Button type="submit" size="sm" disabled={!canSaveTerm}>
               {editing === null ? "Add" : "Save"}
             </Button>
             {editing !== null && (
@@ -226,12 +232,13 @@ export function WritingStyleSection() {
                   setTerm("");
                 }}
               >
-                Cancel edit
+                Cancel
               </Button>
             )}
           </div>
-          <p className="text-caption text-fg-subtle">{style.dictionary.length}/100 terms</p>
-          {!style.dictionary.length && <p className="text-small text-fg-muted">No protected words yet.</p>}
+          <p className="text-caption text-fg-subtle">
+            {style.dictionary.length} of 100 terms
+          </p>
           <ul className="space-y-2">
             {style.dictionary.map((value, index) => (
               <li key={value} className="flex items-center gap-2">
@@ -270,17 +277,17 @@ export function WritingStyleSection() {
             disabled={busy || !style.dictionary.length}
             onClick={() => void reset("dictionary")}
           >
-            {confirm === "dictionary" ? "Confirm clear dictionary" : "Clear dictionary"}
+            {confirm === "dictionary" ? "Yes, clear the dictionary" : "Clear dictionary"}
           </Button>
-        </div>
+        </form>
       </SettingsGroup>
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" disabled={busy} onClick={() => void reset("style")}>
-          {confirm === "style" ? "Confirm reset Writing Style" : "Reset Writing Style"}
+          {confirm === "style" ? "Yes, reset my style" : "Reset my style"}
         </Button>
         {confirm && (
           <Button variant="secondary" onClick={() => setConfirm(null)}>
-            Cancel reset
+            Cancel
           </Button>
         )}
       </div>

@@ -7,6 +7,7 @@
 import { app } from "electron";
 import log from "electron-log/main";
 import { join } from "path";
+import { redactSecrets } from "./redact";
 
 log.transports.file.resolvePathFn = () => join(app.getPath("logs"), "typeease-ai.log");
 log.transports.file.format = "[{y}-{m}-{d} {h}:{i}:{s}.{ms}] [{level}] {text}";
@@ -18,7 +19,7 @@ log.transports.console.level = app.isPackaged ? false : "debug";
 type Meta = Record<string, unknown>;
 
 function format(message: string, meta?: Meta): string {
-  return meta ? `${message} ${JSON.stringify(meta)}` : message;
+  return redactSecrets(meta ? `${message} ${JSON.stringify(meta)}` : message);
 }
 
 export const logger = {

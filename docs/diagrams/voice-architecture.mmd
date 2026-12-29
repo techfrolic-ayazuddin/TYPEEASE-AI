@@ -1,13 +1,9 @@
-%% Voice architecture
+%% Voice session and process boundaries
 flowchart LR
   classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
-  N1["Explicit hold or manual start<br/>Ctrl+Space default PTT"]:::step
-  N2["Renderer microphone<br/>MediaRecorder, memory"]:::step
-  N3["Main voice session<br/>limits and cancellation"]:::step
-  N4["Cloud transcription<br/>OpenAI or Groq"]:::step
-  N5["Original transcript<br/>preserve option"]:::step
-  N6["Optional language / style<br/>writing provider"]:::step
-  N7["Output validation<br/>script / target / policy"]:::step
-  N8["Guarded insert or Copy<br/>narrow adapter"]:::step
-  N9["Voice overlay<br/>record / review state"]:::step
-  N10["Cleanup<br/>tracks, buffers, session"]:::step
+  N1["Explicit start<br/>Hold, toggle or manual"]:::step
+  N2["Main process<br/>Check policy and session"]:::step
+  N3["Renderer<br/>WebM or extended PCM"]:::step
+  N4["Stop<br/>Validate finalized audio"]:::step
+  N5["Speech service<br/>OpenAI or Groq"]:::step
+  N6["Delivery<br/>Format or preserve, then guard insertion"]:::step

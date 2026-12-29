@@ -1,8 +1,10 @@
 const { app, BrowserWindow, nativeTheme } = require("electron"),
   path = require("node:path"),
   fs = require("node:fs");
-const out = path.join(__dirname, "../../release/stage14f"),
-  root = path.join(out, "../.."),
+// Build the preload first: rolldown tests/electron/onboarding-fixture.js --platform node --external electron
+//   --format cjs --file <out>/dist/pre.cjs
+const root = path.join(__dirname, "../.."),
+  out = path.resolve(process.env.TYPEEASE_QA_OUT || path.join(root, "out/onboarding-check")),
   saved = [],
   wait = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.mkdirSync(out, { recursive: true });
@@ -112,18 +114,24 @@ app
       nativeTheme.themeSource = theme;
       await reset();
       const take = (name) => shot(theme + "-" + name);
-      await check(theme + " fresh", step(1) + " && " + clear);
+      await check(theme + " fresh", "document.body.innerText.includes('1 of 3') && " + clear);
       await check(
         theme + " system",
         "matchMedia('(prefers-color-scheme:dark)').matches===" + String(theme === "dark"),
       );
       await take("welcome");
+      await click("Try Offline Demo");
+      await has(theme + " quick demo", "Yesterday, I sent the updated design to the client.");
+      await check(theme + " quick demo offline", clear);
+      await click("Detailed setup guide");
+      await click("Back");
       await click("Skip setup");
       await take("fresh");
       await check(theme + " skip", clear + " && !fixture.settings().privacy.keepHistory");
       await open();
       await has(theme + " skip persists", "Open guide");
       await click("Try a sample");
+      await click("Detailed setup guide");
       await click("Back");
       await act(btn("Get started") + ".focus()");
       await key("Enter", 13);
@@ -155,7 +163,7 @@ app
       await open();
       await check(theme + " reload", step(5) + " && " + clear);
       await take("connection");
-      await act(btn("Configure OpenAI") + ".focus()");
+      await act(btn("Set up OpenAI") + ".focus()");
       await key("Enter", 13);
       await check(
         theme + " drawer without requests",
@@ -169,7 +177,7 @@ app
       );
       await key("Escape", 27);
       await wait(250);
-      await check(theme + " restore", "document.activeElement.innerText.trim()==='Configure OpenAI'");
+      await check(theme + " restore", "document.activeElement.innerText.trim()==='Set up OpenAI'");
       await click("Continue");
       await take("exercise");
       await click("Skip exercise");
@@ -183,7 +191,7 @@ app
       await click("Finish");
       await open();
       await click("Reopen guide");
-      await check(theme + " finished reopen", step(1) + " && " + clear);
+      await check(theme + " finished reopen", "document.body.innerText.includes('1 of 3') && " + clear);
       await js("localStorage.clear()");
       await open("?returning");
       await check(
@@ -193,15 +201,16 @@ app
       await take("returning");
     }
     await reset();
+    await click("Detailed setup guide");
     await click("Get started");
     await click("Continue");
     await click("Continue");
     await click("Continue");
-    await click("Configure OpenAI");
+    await click("Set up OpenAI");
     await act(
       "(()=>{const input=document.querySelector('input[type=password]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'fixture-only-value');input.dispatchEvent(new Event('input',{bubbles:true}))})()",
     );
-    await click("Save securely");
+    await click("Save key");
     await check(
       "save only",
       "fixture.events().join()==='save' && !JSON.stringify(localStorage).includes('fixture-only-value') && !document.querySelector('input[type=password]')",
@@ -209,7 +218,7 @@ app
     await click("Test connection");
     await check(
       "explicit connection",
-      "fixture.events().join()==='save,test' && document.body.innerText.includes('Model access unverified')",
+      "fixture.events().join()==='save,test' && document.body.innerText.includes('The model is checked with your first request')",
     );
     await click("Refresh models");
     await act("document.querySelector('[data-testid=model-list] button').click()");
@@ -221,7 +230,7 @@ app
     await act("fixture.state({connection:'offline',message:null})");
     await has("offline feedback", "Offline.");
     await act("fixture.state({connection:'connected',verifiedModel:'sample-model'})");
-    await has("verified feedback", "Model access verified");
+    await has("verified feedback", "This model has already answered a request");
     await click("Continue");
     await click("Continue");
     for (const [width, height] of [
@@ -246,15 +255,14 @@ app
         );
       }
     }
-    await click("Configure shortcuts");
+    await click("Change shortcuts");
     await check(
       "shortcut settings",
       "!!document.querySelector('[aria-label=\"Enable voice typing shortcuts\"]')",
     );
     await click("Apps");
-    await has("permission explanation", "Each field must pass safety checks");
-    await has("preferences explanation", "They cannot allow a blocked app");
-    await has("verification explanation", "Apply and voice insertion require a fresh target check");
+    await has("permission explanation", "Always off, for your safety");
+    await check("one WhatsApp entry", "document.body.innerText.split('WhatsApp').length <= 2");
     await cdp("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-reduced-motion", value: "reduce" }],
     });
@@ -262,9 +270,10 @@ app
     await check(
       "reduced motion",
       "matchMedia('(prefers-reduced-motion:reduce)').matches && parseFloat(getComputedStyle(" +
-        btn("Get started") +
+        btn("Get Started") +
         ").transitionDuration)<0.001",
     );
+    await click("Detailed setup guide");
     await click("Get started");
     await click("Continue");
     await click("Continue");
@@ -273,7 +282,7 @@ app
     );
     await check("custom endpoint choice", "document.body.innerText.includes('server you trust') && " + clear);
     await click("Continue");
-    await check("custom choice only", "document.body.innerText.includes('Verify your endpoint') && " + clear);
+    await check("custom choice only", "document.body.innerText.includes('Check the address of your server') && " + clear);
     finish(null);
   })
   .catch((e) => finish(e.message));

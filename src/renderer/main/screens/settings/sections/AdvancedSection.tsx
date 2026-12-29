@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bug, FolderOpen, Power, RotateCcw } from "lucide-react";
 import { Button } from "../../../../../shared/ui/Button";
+import { Disclosure } from "../../../../../shared/ui/Disclosure";
 import { useToast } from "../../../../../shared/ui/Toast";
 import { useSettingsStore } from "../../../stores/settingsStore";
 import { SectionIntro, SettingRow, SettingsGroup } from "../SettingsPrimitives";
@@ -20,7 +21,7 @@ export function AdvancedSection() {
   const openLogs = async () => {
     const result = await window.electronAPI.app.openLogsFolder();
     if (!result.ok)
-      toast({ variant: "danger", title: "Couldn't open the logs folder", description: result.error });
+      toast({ variant: "danger", title: "The log folder could not be opened", description: result.error });
   };
 
   const onReset = async () => {
@@ -40,13 +41,13 @@ export function AdvancedSection() {
 
   return (
     <div className="space-y-7">
-      <SectionIntro title="Advanced" description="Troubleshooting and maintenance tools." />
+      <SectionIntro title="Advanced" description="Help with problems, reset and quit." />
 
       <SettingsGroup title="Troubleshooting">
         <SettingRow
           icon={<FolderOpen />}
-          title="Logs folder"
-          description="Review technical logs for personal information before sharing them."
+          title="Log files"
+          description="Useful when you report a problem. Check them for personal information before you share them."
           control={
             <Button variant="secondary" size="sm" onClick={() => void openLogs()}>
               Open folder
@@ -71,13 +72,16 @@ export function AdvancedSection() {
         ) : null}
       </SettingsGroup>
 
-      <CompatibilityLab />
+
+      <Disclosure title="Text detection log" description="The last 20 times TypeEase AI looked for selected text, and what happened.">
+        <CompatibilityLab />
+      </Disclosure>
 
       <SettingsGroup title="Reset and exit">
         <SettingRow
           icon={<RotateCcw />}
-          title="Reset preferences"
-          description="Restore defaults except history and retention. Saved keys stay in place."
+          title="Reset settings"
+          description="Back to the original settings. Your history, history settings and API keys are kept."
           control={
             <Button variant={confirming ? "danger" : "secondary"} size="sm" onClick={() => void onReset()}>
               {confirming ? "Click again to confirm" : "Reset settings"}

@@ -7,6 +7,12 @@ export const liveCapture = Object.freeze({
   setupMs: 20_000,
   processingMs: 130_000,
 });
+/** Lifecycle phase in which a recorder stopped by itself. Fixed codes: no exception text, audio or device details. */
+export const captureFaults = [
+  "input", "settle", "empty-block", "pcm", "gap", "overlap", "meter", "end", "seal", "transfer",
+  "processor", "connect", "context", "drain", "unconfirmed-clock",
+] as const;
+export type CaptureFault = (typeof captureFaults)[number];
 export const rate = 16_000;
 export const segmentFrames = 60 * rate;
 export const wavHeader = 44;

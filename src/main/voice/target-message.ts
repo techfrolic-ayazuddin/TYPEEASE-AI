@@ -6,42 +6,42 @@ export function voiceTargetMessage(reason: string): string {
     case "modifier-state-unconfirmed":
       return "Windows could not confirm the shortcut. Release both keys and try again.";
     case "foreground-changed":
-      return "The active window changed. Return to your editor.";
+      return "You moved to another window. Go back to your text and try again.";
     case "editor-changed-during-setup":
     case "native-focus-changed":
-      return "The focused control changed. Click your text field and try again.";
+      return "The text field changed. Click your text field and try again.";
     case "editor-focus-unverified":
     case "foreground-check-failed":
-      return "Windows could not verify the focused editor. Click inside the text box.";
+      return "TypeEase could not find your text field. Click inside it and try again.";
     case "injected-input":
     case "extra-key-down":
     case "extra-modifier":
-      return "Other input interrupted the shortcut. Release the keys and try again.";
+      return "The shortcut works only with keys you press yourself, without any other key. Release all keys and try again. If this keeps happening, use the Voice typing button.";
     case "password-field":
-      return "Voice typing is blocked in password fields. Focus an ordinary editable field, then hold your shortcut again.";
+      return "Voice typing is blocked in password fields. Click an ordinary text field, then hold your shortcut again.";
     case "password-status-unverified":
-      return "Windows could not verify whether this field is a password field. Click inside the text box, then hold your shortcut again.";
+      return "TypeEase could not check whether this is a password field, so it does not record here. Click inside the text field, then hold your shortcut again.";
     case "read-only-field":
-      return "This field is read-only. Focus a writable field, then hold your shortcut again.";
+      return "This field is read-only. Click a field you can type in, then hold your shortcut again.";
     case "editable-range-unverified":
-      return "This app did not expose a verified writable text range. Focus an editable field and hold your shortcut again, or use manual Voice typing.";
+      return "TypeEase cannot insert text in this app. Click another text field and hold your shortcut again, or use the Voice typing button.";
     case "accessibility-timeout":
-      return "The app did not respond to the accessibility check. Wait for it to respond, then hold your shortcut again.";
+      return "The app did not answer in time. Wait a moment, then hold your shortcut again.";
     case "adapter-timeout":
-      return "The editor timed out while verifying its document. Check that the document is responsive.";
+      return "The document did not answer in time. Wait a moment and try again.";
     case "busy":
-      return "Another operation is active. Finish or cancel it before starting a recording.";
+      return "TypeEase is still busy. Finish or cancel that first.";
     case "app-policy":
-      return "Recording is restricted here. Check your app settings or choose another editor.";
+      return "TypeEase is turned off for this app. You can change this in Settings → Apps.";
     case "target-or-monitor-unavailable":
-      return "TypeEase could not monitor the shortcut and editor safely. Release the shortcut and check the focused editor.";
+      return "TypeEase could not follow your shortcut safely. Release the keys, click your text field and try again.";
     case "word-protected-read-only-or-inactive":
-      return "Word did not report an active, writable document. Click inside an editable document.";
+      return "Word has no open document that can be edited. Click inside your document and try again.";
     case "target-changed":
-      return "TypeEase could not verify that the focused text box belongs to the active window. Click inside the text box, then hold your shortcut again.";
+      return "TypeEase could not confirm which text field you are using. Click inside it, then hold your shortcut again.";
     case "released-or-target-changed":
-      return "Focus changed or the shortcut was released during validation. Focus your text field, then hold the shortcut again.";
+      return "The shortcut was released too early, or you moved to another field. Click your text field, then hold the shortcut again.";
     default:
-      return "This target is unavailable or unsafe for voice typing. Focus a supported editable field, then hold your shortcut again.";
+      return "Voice typing is not available here. Click another text field, then hold your shortcut again.";
   }
 }

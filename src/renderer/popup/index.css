@@ -48,6 +48,21 @@
   }
 }
 
+/* Focus outline while the popup is used with the keyboard (set by popup/keyboard.ts, dropped on a click). */
+html[data-keyboard="true"] :focus:not([data-no-outline], textarea) {
+  outline: 2px solid var(--color-accent-fg);
+  outline-offset: -1px;
+}
+html:not([data-keyboard="true"]) :focus,
+[data-no-outline] {
+  outline: none;
+}
+[role="option"][data-active] {
+  background: var(--color-overlay-strong);
+  outline: 2px solid var(--color-accent-fg);
+  outline-offset: -2px;
+}
+
 /* Card: surface-2 at 97 % opacity, 1px strong border, radius 12, soft shadow (spec). */
 .popup-card {
   background: color-mix(in srgb, var(--color-surface-2) 97%, transparent);

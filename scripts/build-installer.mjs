@@ -12,7 +12,14 @@ if (
 }
 const result = spawnSync(
   process.execPath,
-  [resolve(root, "node_modules/electron-builder/cli.js"), "--win", "--x64", "--publish", "never"],
+  [
+    resolve(root, "node_modules/electron-builder/cli.js"),
+    "--win",
+    "--x64",
+    "--publish",
+    "never",
+    ...(process.argv.includes("--isolated") ? ["--config.directories.output=out/owner-installer"] : []),
+  ],
   {
     cwd: root,
     stdio: "inherit",

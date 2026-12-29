@@ -132,6 +132,37 @@ it.each([
     "Keep spoken command words",
   );
 });
+it("accepts a short weekday correction at a spoken sentence boundary", async () => {
+  const source =
+    "Um please send the draft comma the revised draft to Maya on Tuesday sorry Wednesday full stop new paragraph We need we need two copies full stop";
+  const result = "Please send the draft, the revised draft to Maya on Wednesday.\n\nWe need two copies.";
+  const format = (text: string, commands = true, original = source) =>
+    formatVoice(
+      original,
+      { mode: "improve", output: "preserve", instruction: "" },
+      new AbortController().signal,
+      {
+        id: "mock",
+        supportsVariations: false,
+        async *generate() {
+          yield { type: "done", text };
+        },
+      },
+      style,
+      undefined,
+      commands,
+    );
+  await expect(format(result)).resolves.toBe(result);
+  await expect(format(result, false)).rejects.toThrow("validation failed");
+  await expect(format(result.replace("Wednesday", "Friday"))).rejects.toThrow("validation failed");
+  await expect(format(result, true, source.replace("sorry", "or"))).rejects.toThrow("validation failed");
+  await expect(format(result, true, source.replace("Wednesday", "Wednesday or Friday"))).rejects.toThrow(
+    "validation failed",
+  );
+  await expect(format(result, true, source.replace("Wednesday", "Wednesday is unavailable"))).rejects.toThrow(
+    "validation failed",
+  );
+});
 it("rejects unrelated names, suspicious truncation and repeated paragraphs", () => {
   const s = "we discussed our project. ".repeat(180);
   expect(validateSpeech(s, s + "Unrelated Term", style, true)).toBe(false);

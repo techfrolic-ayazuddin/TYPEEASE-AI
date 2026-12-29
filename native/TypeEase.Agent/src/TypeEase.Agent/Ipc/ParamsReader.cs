@@ -140,13 +140,7 @@ internal static class ParamsReader
         var root = RequireObject(parameters, "params");
         RejectUnknown(root, ["targetWindow", "targetPid", "expected", "replacement", "method", "runtimeId", "sessionId", "allowTyping", "pasteDelayMs"], "params");
 
-        var hwndText = RequireString(root, "targetWindow", "params", 32);
-        if (!hwndText.StartsWith("0x", StringComparison.Ordinal) ||
-            !long.TryParse(hwndText.AsSpan(2), System.Globalization.NumberStyles.HexNumber, null, out var hwndValue) ||
-            hwndValue == 0)
-        {
-            throw JsonRpcException.InvalidParams("params.targetWindow must be a non-zero hex window handle like 0x1A2B");
-        }
+        var hwndValue = RequireWindow(root, "targetWindow");
 
         var expected = RequireString(root, "expected", "params", SelectionFilter.MaxLength);
         var replacement = RequireString(root, "replacement", "params", SelectionFilter.MaxLength);
@@ -177,8 +171,30 @@ internal static class ParamsReader
         var allowTyping = RequireBool(root, "allowTyping", "params");
         var pasteDelay = root.TryGetProperty("pasteDelayMs", out _) ? RequireInt(root, "pasteDelayMs", "params", 50, 2000) : 300;
 
-        return new TextReplaceParams((nint)hwndValue, expected, replacement, method, runtimeId, sessionId, allowTyping, pasteDelay,
+        return new TextReplaceParams(hwndValue, expected, replacement, method, runtimeId, sessionId, allowTyping, pasteDelay,
             root.TryGetProperty("targetPid", out _) ? (uint)RequireInt(root, "targetPid", "params", 1, int.MaxValue) : 0);
+    }
+
+    /// <summary>Keyboard use of the popup: both windows and the owner of the one that should get focus.</summary>
+    public static WindowFocusParams ReadWindowFocus(JsonElement? parameters)
+    {
+        var root = RequireObject(parameters, "params");
+        RejectUnknown(root, ["from", "to", "toPid"], "params");
+        return new WindowFocusParams(RequireWindow(root, "from"), RequireWindow(root, "to"),
+            (uint)RequireInt(root, "toPid", "params", 1, int.MaxValue));
+    }
+
+    private static nint RequireWindow(JsonElement root, string key)
+    {
+        var text = RequireString(root, key, "params", 32);
+        if (!text.StartsWith("0x", StringComparison.Ordinal) ||
+            !long.TryParse(text.AsSpan(2), System.Globalization.NumberStyles.HexNumber, null, out var value) ||
+            value == 0)
+        {
+            throw JsonRpcException.InvalidParams($"params.{key} must be a non-zero hex window handle like 0x1A2B");
+        }
+
+        return (nint)value;
     }
 
     public static AppMode ParseMode(string value, string name) => value switch

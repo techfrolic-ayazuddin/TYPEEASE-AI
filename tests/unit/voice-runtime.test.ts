@@ -18,7 +18,7 @@ function fixture(focused = true, helper?: Parameters<typeof installVoiceRuntime>
   vi.clearAllMocks();
   electron.globalShortcut.register.mockReturnValue(true);
   const settings = SettingsSchema.parse({ voice: { enabled: true } });
-  const voice = { permissionArmed: vi.fn(() => true), cancel: vi.fn(), suspend: vi.fn() };
+  const voice = { permissionArmed: vi.fn(() => true), cancel: vi.fn(), suspend: vi.fn(), interrupt: vi.fn() };
   const session = { setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn() };
   const events = new Map<string, () => void>();
   const window = {
@@ -103,12 +103,16 @@ describe("voice microphone permission boundary", () => {
     f.request({ id: 4 }, "geolocation", cb, d);
     expect(cb).toHaveBeenLastCalledWith(false);
   });
-  it("focus loss aborts processing and emits suspension", () => {
+  it("focus loss ends capture without wiping it, and quitting wipes it", () => {
     const f = fixture();
     f.events.get("blur")!();
     f.events.get("hide")!();
-    expect(f.voice.suspend).toHaveBeenCalledTimes(2);
-    expect(f.window.webContents.send).toHaveBeenCalledWith("voice:suspend");
+    expect(f.voice.interrupt).toHaveBeenCalledTimes(2);
+    expect(f.voice.suspend).not.toHaveBeenCalled();
+    expect(f.window.webContents.send.mock.calls).toEqual([["voice:suspend", "focus"], ["voice:suspend", "focus"]]);
+    electron.app.once.mock.calls.find(([event]) => event === "before-quit")![1]();
+    expect(f.voice.suspend).toHaveBeenCalledOnce();
+    expect(f.window.webContents.send).toHaveBeenLastCalledWith("voice:suspend", "discard");
   });
 });
 describe("voice shortcut lifecycle", () => {
@@ -119,7 +123,7 @@ describe("voice shortcut lifecycle", () => {
       ready: () => ready,
       subscribe(cb) { refresh = cb; return () => {}; },
     });
-    expect(f.status()).toBe("Waiting for native helper");
+    expect(f.status()).toBe("Starting…");
     expect(electron.globalShortcut.register).not.toHaveBeenCalled();
     ready = true;
     refresh();
@@ -131,7 +135,7 @@ describe("voice shortcut lifecycle", () => {
     refresh();
     callback();
     expect(f.pushToTalk).toHaveBeenCalledOnce();
-    expect(f.status()).toBe("Waiting for native helper");
+    expect(f.status()).toBe("Starting…");
     expect(electron.globalShortcut.unregister).toHaveBeenCalledWith("Control+Space");
   });
   it("activates only background push-to-talk and unregisters when disabled or quitting", () => {
@@ -148,7 +152,7 @@ describe("voice shortcut lifecycle", () => {
     expect(f.voice.permissionArmed).not.toHaveBeenCalled();
     f.settings.voice.enabled = false;
     f.change();
-    expect(f.status()).toBe("Disabled");
+    expect(f.status()).toBe("Off");
     expect(electron.globalShortcut.unregister).toHaveBeenCalledWith("Control+Space");
     const quit = electron.app.once.mock.calls[0][1];
     quit();
@@ -177,7 +181,7 @@ describe("voice shortcut lifecycle", () => {
     electron.globalShortcut.register.mockReturnValue(false);
     f.settings.voice.shortcut = "Control+Alt+B";
     f.change();
-    expect(f.status()).toContain("already in use");
+    expect(f.status()).toContain("already uses this shortcut");
     expect(electron.globalShortcut.unregister).not.toHaveBeenCalledWith("Control+Alt+Space");
   });
 });

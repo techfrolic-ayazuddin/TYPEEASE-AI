@@ -1,3 +1,6 @@
+import { AccountSettings, ChatGptSignIn } from "./ChatGptDevPanel";
+import { usePlan } from "./usePlan";
+import { Disclosure } from "../../../../../shared/ui/Disclosure";
 import { useAIState } from "../../../voice/useAIState";
 import { MenuPopover } from "../../../../../shared/ui/MenuPopover";
 /**
@@ -12,7 +15,7 @@ import { MenuPopover } from "../../../../../shared/ui/MenuPopover";
  * a masked key. All provider traffic (tests, model lists, writing) happens in the main process.
  */
 import { accessSummary } from "./ai/access";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowDownUp,
   Check,
@@ -50,7 +53,6 @@ import {
   filterModels,
   formatRefreshed,
   organizeProviders,
-  PROTOCOL_LABEL,
   type ModelFilter,
   type ProviderView,
 } from "./ai/model";
@@ -65,11 +67,12 @@ import {
   SectionHeading,
 } from "./ai/parts";
 
-
 type DrawerTarget = { id: string; focus: "connection" | "model" };
 
 export function AiSection() {
   const state = useAIState();
+  const connection = usePlan();
+  const accountRef = useRef<HTMLDivElement>(null);
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null);
   const availableRef = useRef<HTMLElement>(null);
   const organized = useMemo(() => (state ? organizeProviders(state) : null), [state]);
@@ -86,92 +89,120 @@ export function AiSection() {
   const open = (id: string, focus: DrawerTarget["focus"] = "connection") => setDrawer({ id, focus });
   const setDefault = (id: string) => void window.electronAPI.ai.setActive(id);
   const drawerView = drawer ? viewFor(state, drawer.id) : null;
+  const account = connection.state;
+  // Keep the browser wait, cancellation and first-connection dialog in one place.
+  const showAccount = () => {
+    setDrawer(null);
+    requestAnimationFrame(() => {
+      accountRef.current?.focus({ preventScroll: true });
+      accountRef.current?.scrollIntoView({ block: "start" });
+    });
+  };
 
   return (
-    <div className="space-y-8">
-      <div>
-        <SectionIntro title="AI" description="Choose the AI provider and model TypeEase AI writes with." />
-        <p className="-mt-3 flex items-start gap-2 text-small text-fg-subtle">
-          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent-fg" aria-hidden="true" />
-          <span>
-            Writing and translation send your selection, instructions and applicable preferences to your default provider.
-            More Variations and corrective retries can add charges. Reusing a cached result makes no new request.
-            Check your account for model access, quotas and prices. Set transcription separately in Voice typing.
-          </span>
-        </p>
+    <div className="space-y-5">
+      <div ref={accountRef} tabIndex={-1} className="scroll-mt-4 outline-none">
+        <AccountSettings provider={organized.defaultProvider.name} connection={connection} />
       </div>
+      <Disclosure
+        title="Advanced · API-key providers"
+        description="Connect a key, choose a model or test a connection."
+        className="space-y-6 divide-y-0 p-4"
+      >
+        <p className="flex gap-2 text-small text-fg-muted">
+          <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
+          These settings apply to API-key requests only. Alternatives, retries and new versions may cost
+          extra.
+        </p>
 
-      {!state.encryptionAvailable && (
-        <Card
-          padding="md"
-          className="flex items-start gap-2 border-warning/30 bg-warning/10 text-small text-warning"
-        >
-          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          Windows encryption is unavailable for this account, so API keys cannot be saved. TypeEase AI never
-          stores keys in plain text.
-        </Card>
-      )}
+        {!state.encryptionAvailable && (
+          <Card
+            padding="md"
+            className="flex items-start gap-2 border-warning/30 bg-warning/10 text-small text-warning"
+          >
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            Windows encryption is unavailable for this account, so API keys cannot be saved. TypeEase AI never
+            stores keys in plain text.
+          </Card>
+        )}
 
-      {/* A: default provider */}
-      <section aria-labelledby="ai-default-heading">
-        <h3 id="ai-default-heading" className="sr-only">
-          Default AI provider
-        </h3>
-        <DefaultProviderCard
-          view={organized.defaultProvider}
-          changeProvider={
-            <ChangeProviderMenu
-              connected={organized.connected}
-              activeId={state.activeProvider}
-              onSelect={setDefault}
-              onConnectAnother={() =>
-                availableRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-              }
-            />
-          }
-          onChangeModel={() => open(organized.defaultProvider.provider.id, "model")}
-          onSetUp={() => open(organized.defaultProvider.provider.id)}
-        />
-      </section>
+        {/* A: default provider */}
+        <section aria-labelledby="ai-default-heading">
+          <h3 id="ai-default-heading" className="sr-only">
+            Default API-key provider
+          </h3>
+          <DefaultProviderCard
+            view={organized.defaultProvider}
+            changeProvider={
+              <ChangeProviderMenu
+                connected={organized.connected}
+                activeId={state.activeProvider}
+                onSelect={setDefault}
+                onConnectAnother={() =>
+                  availableRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+                }
+              />
+            }
+            onChangeModel={() => open(organized.defaultProvider.provider.id, "model")}
+            onSetUp={() => open(organized.defaultProvider.provider.id)}
+          />
+        </section>
 
-      {/* B: connected providers */}
-      <section aria-labelledby="ai-connected-heading">
-        <SectionHeading
-          title="Saved providers"
-          description={
-            organized.connected.length > 0
-              ? "Providers with a saved key. The default one is used for writing."
-              : undefined
-          }
-        />
-        <span id="ai-connected-heading" className="sr-only">
-          Saved providers
-        </span>
-        <ConnectedProviders
-          views={organized.connected}
-          onConfigure={(id) => open(id)}
-          onSetDefault={setDefault}
-        />
-      </section>
+        {/* B: connected providers */}
+        <section aria-labelledby="ai-connected-heading">
+          <SectionHeading
+            title="Your providers"
+            description={organized.connected.length > 0 ? "Providers with a saved API key." : undefined}
+          />
+          <span id="ai-connected-heading" className="sr-only">
+            Your providers
+          </span>
+          <ConnectedProviders
+            views={organized.connected}
+            onConfigure={(id) => open(id)}
+            onSetDefault={setDefault}
+          />
+        </section>
 
-      {/* C: available providers */}
-      <section ref={availableRef} aria-labelledby="ai-available-heading" className="scroll-mt-4">
-        <SectionHeading
-          title="Add a provider"
-          description="Bring your own API key. Each provider is billed and rate-limited by its own account."
-        />
-        <span id="ai-available-heading" className="sr-only">
-          Add a provider
-        </span>
-        <AvailableProviders groups={organized.available} onConfigure={(id) => open(id)} />
-      </section>
-
+        {/* C: available providers */}
+        <section ref={availableRef} aria-labelledby="ai-available-heading" className="scroll-mt-4">
+          <SectionHeading
+            title="Add a provider"
+            description="Use your own API key. Each provider needs its own key and sets its own prices and limits."
+          />
+          <span id="ai-available-heading" className="sr-only">
+            Add a provider
+          </span>
+          <AvailableProviders groups={organized.available} onConfigure={(id) => open(id)} />
+        </section>
+      </Disclosure>
       {/* D: configuration drawer */}
       {drawerView && (
         <ProviderDrawer
           key={drawerView.provider.id}
           view={drawerView}
           focus={drawer!.focus}
+          planOption={
+            drawerView.provider.id === "openai" &&
+            account.available &&
+            (account.account ||
+            account.remembered ||
+            account.problem === "credentials-unreadable" ||
+            account.attempt ||
+            account.status === "refreshing" ? (
+              <Button variant="secondary" onClick={showAccount}>
+                Manage ChatGPT connection
+              </Button>
+            ) : (
+              <ChatGptSignIn
+                busy={!!connection.pending}
+                connect={() => {
+                  showAccount();
+                  void connection.auth("connect");
+                }}
+              />
+            ))
+          }
           encryptionAvailable={state.encryptionAvailable}
           onClose={() => setDrawer(null)}
         />
@@ -218,9 +249,9 @@ function ChangeProviderMenu({
         <ChevronDown className={cn("transition-transform", open && "rotate-180")} aria-hidden="true" />
       </Button>
       {open && (
-        <MenuPopover anchor={button} onClose={close} label="Default AI provider">
+        <MenuPopover anchor={button} onClose={close} label="Default API-key provider">
           {connected.length === 0 ? (
-            <p className="px-2.5 py-2 text-small text-fg-muted">No provider keys saved yet.</p>
+            <p className="px-2.5 py-2 text-small text-fg-muted">No API key saved yet.</p>
           ) : (
             connected.map((view) => (
               <button
@@ -258,7 +289,7 @@ function ChangeProviderMenu({
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-small text-fg-muted hover:bg-overlay-strong hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <Plus className="size-4" aria-hidden="true" />
-            Connect another provider
+            Add another provider
           </button>
         </MenuPopover>
       )}
@@ -270,11 +301,13 @@ function ChangeProviderMenu({
 
 export function ProviderDrawer({
   view,
+  planOption,
   focus,
   encryptionAvailable,
   onClose,
 }: {
   view: ProviderView;
+  planOption?: ReactNode;
   focus: DrawerTarget["focus"];
   encryptionAvailable: boolean;
   onClose: () => void;
@@ -302,24 +335,27 @@ export function ProviderDrawer({
           <ConnectionBadge connection={status.connection} />
         </span>
       }
-      description={`${PROTOCOL_LABEL[provider.protocol]} · ${provider.description}`}
+      description={planOption ? "Choose how to connect to OpenAI." : provider.description}
       initialFocus={focus === "model" ? modelSearch : undefined}
       headerAction={
-        <a
-          href={provider.docsUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-1 flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-label text-fg-muted hover:bg-overlay hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          {provider.id === "custom" ? "API format" : "Get a key"} <ExternalLink className="size-3" aria-hidden="true" />
-        </a>
+        !planOption && (
+          <a
+            href={provider.docsUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-1 flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-label text-fg-muted hover:bg-overlay hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            {provider.id === "custom" ? "What is needed" : "Get a key"}{" "}
+            <ExternalLink className="size-3" aria-hidden="true" />
+          </a>
+        )
       }
       footer={
         <>
           {view.isDefault ? (
             <span className="flex items-center gap-1.5 text-small text-fg-muted">
               <CheckCircle2 className="size-4 text-success" aria-hidden="true" />
-              This is your default provider
+              Default for API-key requests
             </span>
           ) : (
             <Button
@@ -328,7 +364,7 @@ export function ProviderDrawer({
               title={status.configured ? undefined : "Save an API key first"}
               onClick={() => void window.electronAPI.ai.setActive(provider.id)}
             >
-              Make default
+              {planOption ? "Set as default API provider" : "Use for writing"}
             </Button>
           )}
           <span className="flex-1" />
@@ -339,17 +375,39 @@ export function ProviderDrawer({
       }
     >
       <div className="space-y-7">
+        {planOption && (
+          <section aria-label="ChatGPT plan" className="space-y-5">
+            {planOption}
+            <div className="flex items-center gap-3 text-caption font-medium tracking-wider text-fg-subtle">
+              <span className="h-px flex-1 bg-line" />
+              OR
+              <span className="h-px flex-1 bg-line" />
+            </div>
+          </section>
+        )}
         <section aria-labelledby="drawer-connection" className="space-y-4">
           <h3 id="drawer-connection" className="text-small font-semibold text-fg">
-            Connection
+            {planOption ? "Use API Key" : "Connection"}
           </h3>
+          {planOption && (
+            <p className="text-small text-fg-muted">
+              Connect using your OpenAI API key and API billing account.{" "}
+              <a
+                className="inline-flex items-center gap-1 rounded text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent"
+                href={provider.docsUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Get a key <ExternalLink className="size-3" aria-hidden="true" />
+              </a>
+            </p>
+          )}
           {fields.map((field) => (
             <ConfigField key={field} provider={provider} field={field} status={status} />
           ))}
           <p className="text-small text-fg-muted">
-            Save stores the key on this PC. Test connection and Refresh models send credentials
-            and configured headers to the provider, without writing text. Check the endpoint and
-            account terms first. Usage may cost money.
+            Your key is saved on this PC. Test connection and Refresh models send the key to the provider, but
+            none of your text. Writing requests may cost money.
           </p>
           <KeyManager
             provider={provider}
@@ -361,9 +419,15 @@ export function ProviderDrawer({
 
         <section ref={modelSection} aria-labelledby="drawer-model" className="scroll-mt-2 space-y-3">
           <h3 id="drawer-model" className="text-small font-semibold text-fg">
-            Model
+            {planOption ? "API model" : "Model"}
           </h3>
-          <ModelPicker key={status.configurationVersion} provider={provider} status={status} name={view.name} searchRef={modelSearch} />
+          <ModelPicker
+            key={status.configurationVersion}
+            provider={provider}
+            status={status}
+            name={view.name}
+            searchRef={modelSearch}
+          />
         </section>
       </div>
     </Drawer>
@@ -372,18 +436,18 @@ export function ProviderDrawer({
 
 const FIELD_META: Record<ProviderField, { label: string; placeholder: string; hint?: string }> = {
   baseURL: {
-    label: "Base URL",
+    label: "Server address",
     placeholder: "https://api.example.com/v1",
-    hint: "HTTPS only (http:// is allowed for localhost during development).",
+    hint: "Must start with https://. A server on this PC may use http://localhost.",
   },
   region: { label: "Region", placeholder: "" },
   workspaceId: { label: "Workspace ID", placeholder: "optional" },
   displayName: { label: "Display name", placeholder: "My provider", hint: "Shown in TypeEase AI." },
-  modelId: { label: "Model ID", placeholder: "provider/model-name" },
+  modelId: { label: "Model name", placeholder: "provider/model-name" },
   headers: {
-    label: "Extra headers (optional)",
+    label: "Extra request headers (optional)",
     placeholder: "X-Org-Id: my-team",
-    hint: "One `Name: value` per line, not secret. Put API keys in the API key field — headers are not encrypted.",
+    hint: "One “Name: value” per line. These are not encrypted, so never enter a key here.",
   },
 };
 
@@ -448,8 +512,8 @@ function ConfigField({
           ))}
         </div>
         <p className="mt-1.5 text-caption text-fg-subtle">
-          Keys only work in the region they were created in. Endpoint:{" "}
-          <span className="font-mono">{status.config.baseURL || "default (International)"}</span>
+          A key only works in the region where it was created. Address:{" "}
+          <span className="font-mono">{status.config.baseURL || "International"}</span>
         </p>
         {error && (
           <p role="alert" className="mt-1 text-small text-danger">
@@ -602,7 +666,7 @@ function KeyManager({
               ) : (
                 <ShieldCheck aria-hidden="true" />
               )}
-              Save securely
+              Save key
             </Button>
             {editing && (
               <Button
@@ -624,14 +688,15 @@ function KeyManager({
             </p>
           ) : (
             <p className="text-caption text-fg-subtle">
-              Windows encrypts saved keys. Only the last four characters are shown. Connection tests and model lookups may contact this provider.
+              Windows encrypts your key. TypeEase AI only ever shows its last four characters.
             </p>
           )}
         </form>
       ) : confirmRemove ? (
         <div role="alertdialog" aria-label="Remove API key" className="mt-3 space-y-2">
           <p className="text-small text-fg-muted">
-            Remove this key from TypeEase? This can also stop transcription. Revoke it separately with {name}.
+            Remove this key from TypeEase AI? Voice typing may use it too. The key itself stays valid until
+            you delete it at {name}.
           </p>
           <div className="flex gap-2">
             <Button variant="danger" size="sm" onClick={() => void remove()} disabled={busy !== null}>
@@ -676,7 +741,7 @@ function KeyManager({
               role="status"
               className={cn(
                 "mt-2 text-small",
-                status.connection === "connected"
+                status.connection === "connected" && !status.message
                   ? "text-success"
                   : status.message
                     ? "text-warning"
@@ -745,7 +810,7 @@ function ModelPicker({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line-subtle bg-surface-2/40 px-3 py-2">
         <div className="min-w-0">
-          <p className="text-caption font-medium uppercase tracking-wide text-fg-subtle">Selected model</p>
+          <p className="text-caption font-medium uppercase tracking-wide text-fg-subtle">Model in use</p>
           <p className="truncate font-mono text-small text-fg" data-testid="selected-model">
             {status.selectedModel ?? "None yet"}
           </p>
@@ -771,24 +836,24 @@ function ModelPicker({
       {provider.freeNote && (
         <p className="flex items-start gap-1.5 text-caption text-fg-subtle">
           <Info className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-          <span>
-            {provider.freeNote} Check your account before use. Catalog labels do not guarantee a price.
-          </span>
+          <span>{provider.freeNote} Check the price in your account before you use a model.</span>
         </p>
       )}
 
-      {models.length > 0 && <div className="flex flex-wrap items-center gap-2">
-        <Input
-          ref={searchRef}
-          icon={<Search />}
-          placeholder="Search models"
-          aria-label="Search models"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          containerClassName="h-8 min-w-[12rem] flex-1"
-        />
-        <ModelFilters filter={filter} counts={counts} onChange={setFilter} />
-      </div>}
+      {models.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            ref={searchRef}
+            icon={<Search />}
+            placeholder="Search models"
+            aria-label="Search models"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            containerClassName="h-8 min-w-[12rem] flex-1"
+          />
+          <ModelFilters filter={filter} counts={counts} onChange={setFilter} />
+        </div>
+      )}
 
       {catalog?.error && (
         <p role="status" className="flex items-center gap-1.5 text-caption text-warning">
@@ -797,10 +862,12 @@ function ModelPicker({
         </p>
       )}
 
-      {models.length > 0 && <p className="text-caption text-fg-muted">
-        {catalog?.refreshedAt ? "Listed by provider" : "Suggested models"} · Check access and price in your account.
-        Only a successful writing request verifies the selected model.
-      </p>}
+      {models.length > 0 && (
+        <p className="text-caption text-fg-muted">
+          {catalog?.refreshedAt ? "Models from your provider." : "Suggested models."} Whether you can use one,
+          and its price, depends on your account.
+        </p>
+      )}
       <div className="max-h-80 overflow-y-auto pr-1">
         <ModelList
           models={visible}
@@ -809,11 +876,12 @@ function ModelPicker({
           loading={loading}
           emptyMessage={
             !status.configured
-              ? "Save an API key to list this provider's models, or enter a model ID below."
-              : !catalog ? "Choose Refresh models to see available IDs, or enter one below."
-              : query || filter !== "all"
-                ? "No model matches this search or filter."
-                : "This provider listed no models. Refresh, or enter a model ID below."
+              ? "Save an API key to see the models, or type a model name below."
+              : !catalog
+                ? "Choose Refresh models to see the list, or type a model name below."
+                : query || filter !== "all"
+                  ? "No model matches this search or filter."
+                  : "This provider sent no models. Refresh, or type a model name below."
           }
           onSelect={select}
         />
@@ -831,8 +899,8 @@ function ModelPicker({
       >
         <Input
           value={manual}
-          placeholder="Or enter a model ID"
-          aria-label="Model ID"
+          placeholder="Or type a model name"
+          aria-label="Model name"
           spellCheck={false}
           onChange={(e) => setManual(e.target.value)}
           containerClassName="h-8 min-w-[12rem] flex-1"
@@ -842,7 +910,7 @@ function ModelPicker({
         </Button>
         {models.length > 0 && filter === "free" && (
           <Badge variant="neutral" size="sm">
-            Free reflects catalog labels or reported rates from {name}
+            “Free” is what {name} reports
           </Badge>
         )}
       </form>

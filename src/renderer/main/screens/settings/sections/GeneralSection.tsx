@@ -2,10 +2,20 @@ import { EyeOff, Pause, Play } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { StartupStatus } from "../../../../../shared/distribution";
 import { Button } from "../../../../../shared/ui/Button";
+import { SegmentedControl } from "../../../../../shared/ui/SegmentedControl";
 import { useSettingsStore } from "../../../stores/settingsStore";
 import { useHelperStore } from "../../../stores/helperStore";
 import { statusDetail, useAppStore } from "../../../stores/appStore";
 import { SectionIntro, SettingRow, SettingsGroup, ToggleRow } from "../SettingsPrimitives";
+
+/** Shortest selection (in characters) that brings up the Improve button. The shortcut works with a single word. */
+const BUTTON_FROM = [
+  { value: 2, label: "Any word" },
+  { value: 12, label: "Phrases" },
+  { value: 30, label: "Sentences" },
+];
+const buttonChoice = (minLength: number) =>
+  BUTTON_FROM.reduce((chosen, option) => (minLength >= option.value ? option.value : chosen), BUTTON_FROM[0].value);
 
 export function GeneralSection() {
   const general = useSettingsStore((s) => s.settings.general);
@@ -28,13 +38,13 @@ export function GeneralSection() {
     <div className="space-y-7">
       <SectionIntro
         title="General"
-        description="Control how TypeEase AI starts and behaves on your desktop."
+        description="How TypeEase AI starts and works on your PC."
       />
 
       <SettingsGroup title="Startup">
         <ToggleRow
           title="Launch at startup"
-          description={startup?.message ?? "Checking Windows startup registration…"}
+          description={startup?.message ?? "Checking your Windows startup setting…"}
           disabled={!startup?.supported}
           checked={general.launchAtStartup}
           onCheckedChange={(value) => void update({ path: "general.launchAtStartup", value })}
@@ -44,13 +54,13 @@ export function GeneralSection() {
       <SettingsGroup title="Window">
         <ToggleRow
           title="Keep running when the window is closed"
-          description="Closing the window hides TypeEase AI to the system tray. Turn off to exit completely instead."
+          description="Closing hides TypeEase AI next to the clock. When off, closing quits the app."
           checked={general.closeToTray}
           onCheckedChange={(value) => void update({ path: "general.closeToTray", value })}
         />
         <ToggleRow
           title="Minimize to tray"
-          description="Hide the window from the taskbar when you minimize it."
+          description="Minimizing also removes the window from the taskbar."
           checked={general.minimizeToTray}
           onCheckedChange={(value) => void update({ path: "general.minimizeToTray", value })}
         />
@@ -58,24 +68,39 @@ export function GeneralSection() {
 
       <SettingsGroup
         title="Text selection"
-        description="TypeEase detects selections locally. Generating a result can send selected text to your writing provider."
+        description="TypeEase AI notices selected text on this PC. It sends the text to your AI provider only when you open the writing window."
       >
         <ToggleRow
-          title="Selection assistance"
-          description="Master switch. When off, TypeEase AI ignores selections and the shortcut in every app."
+          title="Help with selected text"
+          description="When off, TypeEase AI ignores selected text and the capture shortcut in every app."
           checked={selection.enabled}
           onCheckedChange={(value) => void update({ path: "selection.enabled", value })}
         />
         <PauseRow />
         <ToggleRow
           title="Show the Improve button"
-          description="After you select text with the mouse, a small Improve button appears next to it. Click it to request an improvement."
+          description="A small button appears next to text you select with the mouse. Click it to improve the text."
           checked={selection.showButton}
           disabled={!selection.enabled}
           onCheckedChange={(value) => void update({ path: "selection.showButton", value })}
         />
+        {selection.enabled && selection.showButton && (
+          <SettingRow
+            title="Show the button for"
+            description="The capture shortcut always works, even with a single word."
+            className="max-[960px]:flex-col max-[960px]:items-start"
+            control={
+              <SegmentedControl<number>
+                aria-label="Show the button for"
+                value={buttonChoice(selection.minLength)}
+                onChange={(value) => void update({ path: "selection.minLength", value })}
+                options={BUTTON_FROM}
+              />
+            }
+          />
+        )}
         <ToggleRow
-          title={`${selection.captureShortcut} capture shortcut`}
+          title={`Capture shortcut: ${selection.captureShortcut}`}
           description={<HotkeyDescription />}
           checked={selection.hotkeyEnabled}
           disabled={!selection.enabled}
@@ -85,8 +110,8 @@ export function GeneralSection() {
 
       <SettingsGroup title="System tray">
         <SettingRow
-          title="Tray icon"
-          description="Left-click the tray icon to open TypeEase AI. Right-click for Open, Pause and Exit."
+          title="Icon next to the clock"
+          description="Click it to open TypeEase AI. Right-click it for more choices."
           control={
             <Button variant="secondary" size="sm" onClick={() => void window.electronAPI.app.hideToTray()}>
               <EyeOff />
@@ -107,8 +132,7 @@ function HotkeyDescription() {
   }
   return (
     <>
-      Captures the selection in apps where the Improve button doesn&apos;t appear (for example keyboard
-      selections).
+      Opens the writing window for the selected text. Press it again to use that window with the keyboard.
     </>
   );
 }

@@ -1,0 +1,14 @@
+%% Optional Smart Formatting
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Ordered original<br/>Keep text for review"]:::step
+  N2["Choice<br/>Preserve or transform"]:::step
+  N1 --> N2
+  N3["If transforming<br/>Check writing budget"]:::step
+  N2 --> N3
+  N4["Prepare<br/>Style and language rules"]:::step
+  N3 --> N4
+  N5["Writing route<br/>Request one conversion"]:::step
+  N4 --> N5
+  N6["Validate<br/>Keep original on warning"]:::step
+  N5 --> N6

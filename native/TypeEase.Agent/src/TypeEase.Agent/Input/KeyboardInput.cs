@@ -31,6 +31,28 @@ internal static class KeyboardInput
 
     private static bool IsDown(VIRTUAL_KEY key) => (PInvoke.GetAsyncKeyState((int)key) & 0x8000) != 0;
 
+    public static bool IsAltDown() => IsDown(VIRTUAL_KEY.VK_MENU);
+
+    public static bool IsAnyDown(IEnumerable<VIRTUAL_KEY> keys) => keys.Any(IsDown);
+
+    /// <summary>A mouse event without movement, button or wheel. Used only to satisfy the Windows foreground rule.</summary>
+    public static unsafe bool SendEmptyMouseEvent()
+    {
+        var input = new INPUT { type = INPUT_TYPE.INPUT_MOUSE };
+        return PInvoke.SendInput(1, &input, sizeof(INPUT)) == 1;
+    }
+
+    /// <summary>Press and release one key code that Windows leaves unassigned. It produces no character.</summary>
+    public static unsafe bool SendUnassignedKey()
+    {
+        const VIRTUAL_KEY unassigned = (VIRTUAL_KEY)0xE8;
+        Span<INPUT> inputs = [Key(unassigned, up: false), Key(unassigned, up: true)];
+        fixed (INPUT* ptr = inputs)
+        {
+            return PInvoke.SendInput((uint)inputs.Length, ptr, sizeof(INPUT)) == inputs.Length;
+        }
+    }
+
     /// <summary>Send Ctrl+C to the foreground window. Returns false if input was blocked (e.g. UIPI).</summary>
     public static unsafe bool SendCopy()
     {

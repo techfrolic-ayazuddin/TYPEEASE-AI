@@ -25,7 +25,7 @@ Security review: the one-million-character parser limit is enforced after a nati
 The private child stdin transport is not a public socket, but an unbounded line allocation remains
 a local robustness limitation; the stated limit does not bound the initial ReadLine allocation.
 
-Contract between the Electron main process and `TypeEase.Agent.exe`. **Protocol version 4** (Stage 6).
+Contract between the Electron main process and `TypeEase.Agent.exe`. **Protocol version 5** (Stage 15K.1B).
 
 - **Transport:** the helper's stdin (Electron → helper) and stdout (helper → Electron).
 - **Framing:** newline-delimited JSON. One UTF-8 JSON object per line, `\n` terminated. Embedded newlines
@@ -47,7 +47,9 @@ Sources of truth: `native/TypeEase.Agent/src/TypeEase.Agent/Ipc/*.cs` and `Selec
 | 3       | 4     | New request `clipboard.copy` (the popup's explicit Copy). `pointer.down` and `foreground.changed` are also used to dismiss the assistant popup                                                                                                                     |
 | 4       | 6     | New request `text.replace` (Apply). `selection.detected` carries `runtimeId` (the focused element's UI Automation runtime id, re-verified before replacement)                                                                                                      |
 
-**Stage 7 made no change to this protocol** — it stays at version 4. Multi-provider AI is entirely a
+| 5       | 15K.1B | New request `window.focus`, for using the popup with the keyboard. Explicit captures (shortcut, button) accept one character; `detection.minLength` only decides when the Improve button appears |
+
+**Stage 7 made no change to this protocol.** Multi-provider AI is entirely a
 main-process concern: the new `ai:*` IPC is renderer ↔ main (see `docs/architecture.md` → Stage 7 and
 `src/shared/types/channels.ts`), and provider API calls go from the main process directly to each provider's
 HTTPS endpoint. The native helper neither knows nor cares which AI provider is active.
@@ -59,7 +61,7 @@ Electron refuses a helper whose `ready.protocolVersion` differs from its own.
 ```
 Electron                                   TypeEase.Agent.exe --parent-pid <electron pid>
    │ spawn (windowsHide, piped stdio)  ─────▶ message-only window + message loop
-   │ ◀───────────── notification  ready {version, pid, protocolVersion: 4, isElevated}
+   │ ◀───────────── notification  ready {version, pid, protocolVersion: 5, isElevated}
    │ request config.update  ───────────────▶ RegisterHotKey, start/stop mouse-hook thread, rules, limits
    │ ◀───────────── response {hotkey, autoDetect, strategy, appRules}          state = connected
    │ request ping (every 5 s, 2 s timeout) ─▶
@@ -137,7 +139,7 @@ All members optional; unknown properties are rejected (`-32602`).
 | `apps.defaultMode`         | Mode for apps without a rule. `clipboard-auto` is downgraded to `uia-auto`: unknown apps never use the clipboard.                                            |
 | `apps.rules`               | ≤ 200 entries; `process` is an executable name (`name.exe`, no path)                                                                                         |
 | `apps.*.mode`              | `uia-auto`, `clipboard-auto`, `hotkey-only`, `disabled`                                                                                                      |
-| `detection.minLength`      | 1–100 characters (after trimming)                                                                                                                            |
+| `detection.minLength`      | 1–100 characters (after trimming). Automatic detection only: a capture that the user asks for accepts any length from 1                                      |
 | `detection.maxLength`      | `minLength`–100,000; Electron sends 4,000                                                                                                                    |
 | `detection.settleDelayMs`  | 100–1,000; Electron sends 250                                                                                                                                |
 | `detection.includePreview` | Add a ≤ 40-char preview to `selection.probe` (Electron: development builds only)                                                                             |
@@ -233,6 +235,28 @@ The temporary clipboard text is marked to stay out of clipboard history and the 
 refused and the result is ≤ 500 characters (UIA sessions only), a Unicode-typing fallback is tried once.
 Electron timeout: 8 s. Selected and generated text are never logged.
 
+### `window.focus` (v5)
+
+Moves keyboard focus between the writing popup and the editor that owns the captured selection. Used when the user
+presses the capture shortcut again (into the popup), before Apply, and when the popup closes.
+
+```json
+{ "from": "0x10", "to": "0x20", "toPid": 1234 }
+```
+
+Result `{ "moved": true, "reason": null }`, or `moved: false` with a failure code. `toPid` is null when `to` is the popup;
+the helper then uses its parent process.
+
+- `from` must be in front now, `to` must be visible and still belong to `toPid`. Otherwise `focus-changed`.
+- Exactly one of the two windows must belong to TypeEase AI. Otherwise `unsupported-application`.
+- The app rules apply to the other window: `app-disabled`, `blocked-*`, `elevated-target`.
+- The helper waits up to 1.2 s until the keys that can start a move are released (Ctrl, Alt, Shift, Win, Enter, Space,
+  Escape, Tab, Backspace, Delete, the caret keys and the main key of the capture shortcut). If one stays down, nothing
+  moves: `modifiers-held`. Other keys are ignored, because Windows can report a letter as held long after its release.
+- One activation, no loop, no key press. The helper checks again after 60 ms that `to` kept the focus.
+
+Electron timeout: 4 s. A move grants nothing else: Apply still runs every check of `text.replace`.
+
 ### `shutdown`
 
 No params. Result `{ "stopping": true }`, then the helper exits 0.
@@ -241,7 +265,7 @@ No params. Result `{ "stopping": true }`, then the helper exits 0.
 
 ### `ready`
 
-`{ "version": "0.6.0", "pid": 1234, "protocolVersion": 4, "isElevated": false }`
+`{ "version": "0.6.0", "pid": 1234, "protocolVersion": 5, "isElevated": false }`
 
 ### `log`
 
@@ -347,7 +371,7 @@ Returned by `selection.capture` and sent with `selection.detected`.
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `status`    | `ok` or `failed`                                                                                                             |
 | `trigger`   | `hotkey`, `button`, `debug`                                                                                                  |
-| `text`      | Only when `ok`. Verbatim (NULs removed), `minLength`–`maxLength` (4,000) characters.                                         |
+| `text`      | Only when `ok`. Verbatim (NULs removed), 1–`maxLength` (4,000) characters.                                                   |
 | `method`    | `uia` or `clipboard` (clipboard only in `clipboard-auto` apps)                                                               |
 | `runtimeId` | Focused element's UIA runtime id (Stage 6; echoed back in `text.replace` to confirm the same element). Not a secret.         |
 | `rect`      | Union of the selection's bounding rectangles (UIA), physical pixels                                                          |
@@ -361,7 +385,7 @@ Fields that do not apply are omitted.
 | Code                                                                              | Meaning                                                                                        |
 | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `no-selection`                                                                    | Nothing selected                                                                               |
-| `selection-too-short`                                                             | Fewer than `minLength` characters (Stage 3)                                                    |
+| `selection-too-short`                                                             | Empty after trimming, or shorter than `minLength` during automatic detection                   |
 | `selection-too-long`                                                              | More than `maxLength` (4,000) characters                                                       |
 | `password-field`                                                                  | Password field. **No text is read, copied or previewed.**                                      |
 | `read-only`                                                                       | Not editable (e.g. web page text)                                                              |
@@ -486,3 +510,23 @@ Shutdown denies new IPC work while waiting for pending native writes, then close
 ## Stage 15H
 
 Diagnostic voice target replies may include an adapter label (none, native-edit, notepad-rich-edit, uia-text, hosted-uia-text or word-nativeom). This optional field grants no authority. An insertion reply with inserted=false and reason editor-limits means the helper rejected capacity or control constraints. Retain review and do not retry automatically.
+
+## Stage 15K.1B
+
+The popup action channel gains `cancel` (stop the running request) and its state gains `keyboard`, `keyboardHint`, `slow`,
+`alternativesSlow` and `shortText`. The popup cannot name a window: main passes the handles of the captured editor and of
+its own popup to `window.focus`.
+
+## Stage 15K.1A
+
+No helper protocol change. Main and renderer only:
+
+| Channel | Contract |
+| --- | --- |
+| history:copy | Strict object: entry UUID and `original` or `result`. The preload sends it only during a user action. Main needs a focused, visible window, reads the stored text itself and copies it through the helper. Returns a boolean. |
+| voice:transcribe | A clip that arrives after the window lost focus is kept in main memory and not sent. The answer then contains `recovery`. |
+| voice:retry | Strict object: session UUID and `confirmCharge`. Sends the kept clip once. Without the confirmation nothing is sent when an earlier request may have been billed. |
+| voice:recovery | No arguments. Session, length, `held`, `uncertain`, wait time and expiry of the kept clip, or null. Never audio. |
+| voice:suspend | Now carries a reason: `focus` keeps the clip, `discard` erases it. |
+| voice-ptt:report | `error` may add `fault`, `listening` may add `restarts`. Both are fixed codes or counts for diagnostics. |
+| selection:copy | Development builds only. Copies the text shown in the selection debug screen. |

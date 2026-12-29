@@ -15,7 +15,7 @@ import type {
 } from "../../shared/ai/providers";
 import { type ModelConfig } from "./config/models";
 import { AIError, aiErrorFromStatus, mapError } from "./errors";
-import { discoverModels, type FetchLike } from "./models/discovery";
+import { discoverModels, isTextModel, readAnswer, type FetchLike } from "./models/discovery";
 import { AnthropicProvider } from "./providers/anthropic-adapter";
 import { GeminiProvider } from "./providers/gemini-adapter";
 import {
@@ -295,18 +295,18 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
     }
     const baseURL = this.baseURLFor(def);
     if (baseURL === "") {
-      this.setConn(def.id, "failed", "Set the base URL first.");
+      this.setConn(def.id, "failed", "Enter the server address first.");
       return this.status(def);
     }
     this.setConn(def.id, "testing", null);
     const started = Date.now();
     try {
       // A public model list proves nothing about the key: check it on an authenticated endpoint first.
-      if (def.keyCheckPath) await withTimeout(this.checkKey(def, baseURL ?? "", apiKey), TEST_TIMEOUT_MS);
+      if (def.keyCheckPath) await withTimeout(this.checkKey(def, baseURL, apiKey), TEST_TIMEOUT_MS);
       if (version !== this.versions.get(def.id)) return this.status(def);
       const models = await withTimeout(
         discoverModels(def, {
-          baseURL: baseURL ?? "",
+          baseURL,
           apiKey,
           fetchFn: this.options.fetchFn,
           online: this.options.online,
@@ -316,7 +316,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
       );
       if (version !== this.versions.get(def.id)) return this.status(def);
       this.cacheCatalog(def.id, models, null);
-      this.setConn(def.id, "connected", null);
+      this.setConn(def.id, "connected", missingModel(this.status(def).selectedModel, models));
       this.emit("key-changed", def.id); // lets the AI service lift an auth block
       this.options.logger.info("Provider connection test", {
         provider: def.id,
@@ -327,7 +327,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
     } catch (error) {
       const mapped = error instanceof AIError ? error : mapError(error, { online: this.options.online() });
       if (version !== this.versions.get(def.id)) return this.status(def);
-      const [state, message] = describeFailure(mapped);
+      const [state, message] = describeFailure(mapped, def);
       this.setConn(def.id, state, message);
       this.options.logger.warn("Provider connection test", {
         provider: def.id,
@@ -364,7 +364,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
     try {
       const models = await withTimeout(
         discoverModels(def, {
-          baseURL: baseURL ?? "",
+          baseURL,
           apiKey,
           fetchFn: this.options.fetchFn,
           online: this.options.online,
@@ -383,7 +383,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
         def.id,
         curatedModels(def),
         null,
-        "Couldn't list models; showing a fallback list.",
+        describeFailure(mapped, def)[1] + (def.curated.length ? " Showing a short built-in list." : ""),
       );
     }
   }
@@ -396,7 +396,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
 
   markAuthFailed(): void {
     const def = getProvider(this.activeId)!;
-    this.setConn(def.id, "invalid", "The API key was rejected. Enter a valid key.");
+    this.setConn(def.id, "invalid", "The API key was rejected. Test the connection to try it again, or save a new key.");
   }
 
   markConnected(): void {
@@ -456,11 +456,10 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
     }
   }
 
-  /** Resolved base URL: null = OpenAI SDK default; "" = missing (custom needs one); else the URL. */
-  private baseURLFor(def: ProviderDef): string | null {
-    const resolved = resolveBaseURL(def, this.options.settings.getConfig(def.id));
-    if (resolved === null && def.id !== "openai") return ""; // custom with no base URL
-    return resolved;
+  /** Absolute base URL for REST calls; "" when the user still has to enter one (custom). */
+  private baseURLFor(def: ProviderDef): string {
+    if (def.id === "openai" && this.options.devOpenAiBaseURL) return this.options.devOpenAiBaseURL.replace(/\/+$/, "");
+    return resolveBaseURL(def, this.options.settings.getConfig(def.id)) ?? "";
   }
 
   private async openAiConnection(): Promise<{ client: OpenAI; model: ModelConfig }> {
@@ -477,11 +476,11 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
     const key = this.readKey(def);
     if (!key) throw new AIError("not-configured", "No API key");
     const baseURL = this.baseURLFor(def);
-    if (baseURL === "") throw new AIError("bad-request", "Set the base URL for this provider.");
+    if (baseURL === "") throw new AIError("bad-request", "Enter the server address for this provider.");
     const modelId = this.selectedModel(def);
     if (!modelId) throw new AIError("bad-request", "Choose a model for this provider.");
     const headers = { ...this.customHeaders(def), ...(def.extraHeaders ?? {}) };
-    const client = this.openAIClient(key, baseURL ?? undefined, headers);
+    const client = this.openAIClient(key, baseURL, headers);
     const model: ModelConfig = {
       tier: "fast",
       id: modelId,
@@ -508,6 +507,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
       const body = await response.text().catch(() => "");
       throw aiErrorFromStatus(response.status, body.slice(0, 500), this.options.online());
     }
+    await readAnswer(response, "data");
   }
 
   /** A custom endpoint's extra (non-secret, validated on save) headers; {} for every other provider. */
@@ -524,7 +524,7 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
     const key = this.readKey(def);
     if (!key) throw new AIError("not-configured", "No API key");
     const baseURL = this.baseURLFor(def);
-    if (!baseURL) throw new AIError("bad-request", "Missing base URL.");
+    if (!baseURL) throw new AIError("bad-request", "Enter the server address for this provider.");
     const modelId = this.selectedModel(def);
     if (!modelId) throw new AIError("bad-request", "Choose a model for this provider.");
     return {
@@ -615,22 +615,39 @@ function emptyCatalog(providerId: ProviderId): ModelCatalog {
   return { providerId, models: [], refreshedAt: null, loading: false, error: null };
 }
 
-function describeFailure(error: AIError): [ConnectionState, string] {
+/** The key works, but writing with the selected model may not. Dated releases count as their alias. */
+function missingModel(selected: string | null, listed: ModelCatalog["models"]): string | null {
+  if (!selected || !listed.length || !isTextModel(selected) || selected.startsWith("openrouter/")) return null;
+  if (listed.some((m) => m.id === selected || m.id.startsWith(`${selected}-`))) return null;
+  return `Connected, but "${selected.slice(0, 80)}" is not in this account's model list. Choose another model if writing fails.`;
+}
+
+/** Say what failed. A base URL is mentioned only where the user can change it. */
+function describeFailure(error: AIError, def: ProviderDef): [ConnectionState, string] {
+  const editable = def.fields.includes("baseURL");
   switch (error.kind) {
     case "auth":
       return ["invalid", "The API key was rejected. Check it and save it again."];
+    case "permission":
+      return ["failed", "The provider refused this request. Check the key's permissions, project and region."];
     case "offline":
       return ["offline", "You're offline. Check your internet connection."];
     case "model-access":
-      return ["failed", "The model-list endpoint was not found. Check the base URL."];
+      return ["failed", "The provider's model list was not found." + (editable ? " Check the server address." : " Try again later.")];
     case "quota":
-      return ["failed", "Quota or credits exhausted — check your provider billing."];
+      return ["failed", "No credit left. Check your billing with the provider."];
     case "rate-limit":
-      return ["failed", "Rate limit reached. Try again shortly."];
+      return ["failed", "Too many requests. Wait a moment, then try again."];
     case "timeout":
       return ["failed", "The provider did not answer in time."];
+    case "server":
+      return ["failed", "The provider had a problem. Your key was not checked. Try again later."];
+    case "bad-request":
+      return ["failed", "The provider did not accept the check. Your key was not verified."];
+    case "bad-response":
+      return ["failed", "The provider sent an unexpected answer. Your network may ask you to sign in first" + (editable ? ", or the server address is wrong." : ".")];
     default:
-      return ["failed", "Couldn't reach the provider. Check the base URL and your connection."];
+      return ["failed", "Couldn't reach the provider. Check your connection" + (editable ? " and the server address." : ".")];
   }
 }
 

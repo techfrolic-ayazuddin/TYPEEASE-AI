@@ -1,5 +1,5 @@
 // Run from repository root with Electron. Isolated, offline, only a transient no-op registration check in dev.
-const { app, session, BrowserWindow } = require("electron");
+const { app, session, BrowserWindow, Tray } = require("electron");
 const fs = require("node:fs");
 const { resolve, join } = require("node:path");
 const os = require("node:os");
@@ -30,7 +30,7 @@ process.env.TYPEEASE_AGENT_PATH = resolve(
   process.env.PERF_BASE ? "Debug/net10.0-windows/win-x64" : "Perf",
   "TypeEase.Agent.exe",
 );
-if (process.env.PERF_DEV) process.env.TYPEEASE_AGENT_PATH = resolve("resources/native/TypeEase.Agent.exe");
+if (!process.env.PERF_BASE) process.env.TYPEEASE_AGENT_PATH = resolve("resources/native/TypeEase.Agent.exe");
 for (const k of ["TYPEEASE_VOICE_FIXTURE", "TYPEEASE_OPENAI_BASE_URL", "TYPEEASE_VOICE_DIAGNOSTICS"])
   delete process.env[k];
 if (!process.env.PERF_DEV) delete process.env.ELECTRON_RENDERER_URL;
@@ -44,6 +44,12 @@ if (!process.env.PERF_REUSE)
     }),
   );
 log("entry", { pid: process.pid, profile: dir });
+const menu = Tray.prototype.setContextMenu;
+Tray.prototype.setContextMenu = function (...args) {
+  const result = menu.apply(this, args);
+  log("trayMenu");
+  return result;
+};
 const delay = monitorEventLoopDelay({ resolution: 20 });
 delay.enable();
 let helper = 0,
@@ -124,6 +130,8 @@ const sample = async (phase) => {
     counters,
     packets,
     memory: process.memoryUsage(),
+    resources: process.getActiveResourcesInfo(),
+    listeners: app.eventNames().reduce((n, key) => n + app.listenerCount(key), 0),
     io: [io.fsRead, io.fsWrite],
     delay: delay.percentile(99) / 1e6,
     windows: BrowserWindow.getAllWindows().length,
@@ -133,18 +141,72 @@ const sample = async (phase) => {
 async function run() {
   await wait(seconds < 10 ? 650 : 2000);
   await sample("tray");
+  if (process.env.PERF_CYCLES === "100") {
+    const sections = [["general", "General"], ["language", "Language"], ["appearance", "Appearance"], ["privacy", "Privacy"]];
+    for (let i = 0; i < 100; i++) {
+      const [section, expected] = sections[i % sections.length];
+      const open = performance.now();
+      dash.showInactive();
+      dash.webContents.send("app:navigate", { screen: "settings", section });
+      let selected;
+      for (let attempt = 0; attempt < 80; attempt++) {
+        await wait(25);
+        selected = await dash.webContents.executeJavaScript(
+          `document.querySelector('nav[aria-label="Settings sections"] [aria-current="page"] span')?.textContent`,
+        );
+        if (selected === expected) break;
+      }
+      if (selected !== expected || !dash.isVisible()) throw Error("Settings navigation failed on cycle " + i);
+      log("section", { section, latency: performance.now() - open });
+      await wait(100);
+      dash.hide();
+      await wait(100);
+      if (dash.isVisible()) throw Error("Dashboard did not hide");
+      if (i % 10 === 9) await sample("hidden");
+    }
+    log("quit");
+    return app.quit();
+  }
   const base = Date.now();
   let cycle = 0;
   do {
     if (seconds < 10 || cycle % 30 === 0) {
+      const open = performance.now();
       dash.showInactive();
       dash.webContents.send("app:navigate", { screen: "settings", section: "general" });
+      const painted = await Promise.race([
+        // An occluded window can stop receiving frames. A main-process
+        // Promise.race alone leaves the renderer callback queued until reveal.
+        dash.webContents.executeJavaScript(`new Promise(resolve => {
+          let frame = requestAnimationFrame(() => {
+            frame = requestAnimationFrame(() => {
+              clearTimeout(timer);
+              resolve(true);
+            });
+          });
+          const timer = setTimeout(() => {
+            cancelAnimationFrame(frame);
+            resolve(false);
+          }, 2000);
+        })`),
+        wait(2000, false, { ref: false }),
+      ]);
+      const latency = performance.now() - open;
+      const visibility = await Promise.race([
+        dash.webContents.executeJavaScript('document.querySelector("#root button") && document.visibilityState'),
+        wait(1500, null, { ref: false }),
+      ]);
+      log(painted ? "paint" : "paintTimeout", {
+        latency, visibility, responded: !!visibility, minimized: dash.isMinimized(),
+      });
       await wait(550);
       await sample("dashboard");
-      dash.minimize();
-      await wait(300);
-      dash.showInactive();
-      await wait(200);
+      if (seconds < 10) {
+        dash.minimize();
+        await wait(300);
+        dash.showInactive();
+        await wait(200);
+      }
       dash.hide();
     }
     if (seconds < 10) break;

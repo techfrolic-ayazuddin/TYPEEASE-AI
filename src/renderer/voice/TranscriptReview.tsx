@@ -36,33 +36,33 @@ export function TranscriptReview({ session, processed, recovery }: Pick<PttState
     const value = await window.typeEaseVoice.reveal(session).catch(() => null);
     if (ticket !== epoch.current) return;
     if (value) setText(value);
-    else setError("Review unavailable. Close this window.");
+    else setError("The text is no longer available. Close this window.");
   }
 
   const copy = (original: boolean) => {
-    void window.typeEaseVoice.copy(session, original).then(ok=>{if(!ok)setError("Copy unavailable. Check the clipboard.");else if(recovery)setError("Copied.")}).catch(() => setError("Copy unavailable. Check the clipboard."));
+    void window.typeEaseVoice.copy(session, original).then(ok=>{if(!ok)setError("Copy failed. Try again in a moment.");else if(recovery)setError("Copied.")}).catch(() => setError("Copy failed. Try again in a moment."));
   };
-  const warning = "Copy to the Windows clipboard, where other apps may retain text";
+  const warning = "Copies the text to the Windows clipboard, which other apps can read";
   const ToggleIcon = text ? EyeOff : Eye;
   return (
     <section className="voice-review" aria-label="Transcript review">
       {(!recovery || (recovery.available && !recovery.busy)) && <div className="voice-actions">
         <Button size="sm" variant="secondary" aria-expanded={!!text} onClick={() => void toggle()}>
-          <ToggleIcon aria-hidden="true" />{text ? "Hide" : "Reveal"} transcript
+          <ToggleIcon aria-hidden="true" />{text ? "Hide" : "Show"} text
         </Button>
         <Button size="sm" variant={processed ? "secondary" : "primary"} title={warning} onClick={() => copy(true)}>
-          {recovery?.gaps.length ? "Copy with gaps":"Copy original"}
+          {recovery?.gaps.length ? "Copy with gaps":"Copy your words"}
         </Button>
-        {processed && <Button size="sm" title={warning} onClick={() => copy(false)}>Copy result</Button>}
+        {processed && <Button size="sm" title={warning} onClick={() => copy(false)}>Copy formatted text</Button>}
       </div>}
       {error && <p role="status">{error}</p>}
       {(!recovery || (recovery.available && !recovery.busy)) && (text ? (
         <div className="voice-text" tabIndex={0} role="region" aria-label="Review text">
-          <strong>Original transcript</strong>
+          <strong>Your words</strong>
           <p dir="auto" data-selectable>{text.original}</p>
           {processed && <><strong>{processed}</strong><p dir="auto" data-selectable>{text.result}</p></>}
         </div>
-      ) : <p className="voice-private">Transcript hidden. Revealed text hides when you leave this window.</p>)}
+      ) : <p className="voice-private">Your text is hidden. It hides again when you leave this window.</p>)}
       {recovery && <RecoveryControls session={session} view={recovery}/>}
     </section>
   );

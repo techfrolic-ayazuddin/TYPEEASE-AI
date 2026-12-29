@@ -31,7 +31,7 @@ export interface ProviderDef {
   name: string;
   description: string;
   protocol: ProviderProtocol;
-  /** null = SDK default origin (OpenAI) or user-provided (custom). */
+  /** null = user-provided (custom). REST calls build absolute URLs from this, so it must never be relative. */
   defaultBaseURL: string | null;
   authStyle: AuthStyle;
   /** Extra constant headers (e.g. Anthropic's required version header). */
@@ -66,9 +66,9 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   openai: {
     id: "openai",
     name: "OpenAI",
-    description: "GPT models via the Responses API. Structured output and streaming.",
+    description: "GPT models with your OpenAI API account.",
     protocol: "openai-responses",
-    defaultBaseURL: null, // SDK default: https://api.openai.com/v1
+    defaultBaseURL: "https://api.openai.com/v1",
     authStyle: "bearer",
     keyHint: "sk-…",
     discovery: "openai-list",
@@ -81,7 +81,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   openrouter: {
     id: "openrouter",
     name: "OpenRouter",
-    description: "OpenAI-compatible access to multiple model providers.",
+    description: "Models from many providers with one account.",
     protocol: "openai-chat",
     defaultBaseURL: "https://openrouter.ai/api/v1",
     authStyle: "bearer",
@@ -91,7 +91,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     capabilities: CHAT_CAP,
     fields: [],
     hasFreeOption: true,
-    freeNote: "A :free suffix is a catalog label.",
+    freeNote: "Models with “:free” in the name are listed as free.",
     docsUrl: "https://openrouter.ai/keys",
     // GET /models is public on OpenRouter (200 even for a bogus key, verified 2026-12-05); GET /key is
     // authenticated (401 for an invalid key) and costs no tokens.
@@ -100,7 +100,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   google: {
     id: "google",
     name: "Google AI Studio",
-    description: "Gemini models via the native Gemini API.",
+    description: "Gemini models with a key from Google AI Studio.",
     protocol: "gemini",
     defaultBaseURL: "https://generativelanguage.googleapis.com/v1beta",
     authStyle: "x-goog-api-key",
@@ -117,7 +117,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   anthropic: {
     id: "anthropic",
     name: "Anthropic Claude",
-    description: "Claude models via the native Messages API.",
+    description: "Claude models with your Anthropic API account.",
     protocol: "anthropic",
     defaultBaseURL: "https://api.anthropic.com/v1",
     authStyle: "x-api-key",
@@ -138,7 +138,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   qwen: {
     id: "qwen",
     name: "Alibaba Qwen",
-    description: "Qwen models via Model Studio (DashScope), OpenAI-compatible. Region-specific.",
+    description: "Qwen models from Alibaba Model Studio. Choose the region of your key.",
     protocol: "openai-chat",
     defaultBaseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     authStyle: "bearer",
@@ -152,7 +152,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     capabilities: CHAT_JSON_CAP,
     fields: ["region", "baseURL"],
     hasFreeOption: true,
-    freeNote: "Check regional key and quota restrictions.",
+    freeNote: "Free use depends on your region and quota.",
     docsUrl: "https://www.alibabacloud.com/help/en/model-studio/get-api-key",
     regions: [
       {
@@ -166,7 +166,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   zai: {
     id: "zai",
     name: "Z.ai (GLM)",
-    description: "Zhipu GLM models, OpenAI-compatible.",
+    description: "GLM models with a Z.ai key.",
     protocol: "openai-chat",
     defaultBaseURL: "https://api.z.ai/api/paas/v4",
     authStyle: "bearer",
@@ -176,13 +176,13 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     capabilities: CHAT_JSON_CAP,
     fields: ["baseURL"],
     hasFreeOption: false,
-    freeNote: "Access varies by model.",
+    freeNote: "Free access depends on the model.",
     docsUrl: "https://docs.z.ai/",
   },
   deepseek: {
     id: "deepseek",
     name: "DeepSeek",
-    description: "DeepSeek models, OpenAI-compatible.",
+    description: "DeepSeek models with your DeepSeek account.",
     protocol: "openai-chat",
     defaultBaseURL: "https://api.deepseek.com",
     authStyle: "bearer",
@@ -200,7 +200,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   groq: {
     id: "groq",
     name: "Groq",
-    description: "OpenAI-compatible writing models. Transcription uses a separate model.",
+    description: "Fast open models. The same key can also be used for voice typing.",
     protocol: "openai-chat",
     defaultBaseURL: "https://api.groq.com/openai/v1",
     authStyle: "bearer",
@@ -215,13 +215,13 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     capabilities: CHAT_JSON_CAP,
     fields: [],
     hasFreeOption: true,
-    freeNote: "Developer quotas depend on your plan.",
+    freeNote: "Free limits depend on your plan.",
     docsUrl: "https://console.groq.com/keys",
   },
   xai: {
     id: "xai",
     name: "Grok (xAI)",
-    description: "Grok text models from xAI. Uses your xAI API account and credits.",
+    description: "Grok models with your xAI account and credits.",
     protocol: "openai-chat",
     defaultBaseURL: "https://api.x.ai/v1",
     authStyle: "bearer",
@@ -236,7 +236,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   cerebras: {
     id: "cerebras",
     name: "Cerebras",
-    description: "OpenAI-compatible access to open models.",
+    description: "Fast open models with your Cerebras account.",
     protocol: "openai-chat",
     defaultBaseURL: "https://api.cerebras.ai/v1",
     authStyle: "bearer",
@@ -246,13 +246,13 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     capabilities: CHAT_JSON_CAP,
     fields: [],
     hasFreeOption: true,
-    freeNote: "Token and rate limits depend on your plan.",
+    freeNote: "Free limits depend on your plan.",
     docsUrl: "https://cloud.cerebras.ai/",
   },
   mistral: {
     id: "mistral",
     name: "Mistral AI",
-    description: "Mistral models, OpenAI-compatible.",
+    description: "Mistral models with your Mistral account.",
     protocol: "openai-chat",
     defaultBaseURL: "https://api.mistral.ai/v1",
     authStyle: "bearer",
@@ -266,13 +266,13 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     capabilities: CHAT_JSON_CAP,
     fields: [],
     hasFreeOption: true,
-    freeNote: "Review your plan’s data sharing terms.",
+    freeNote: "Check how your plan uses your data.",
     docsUrl: "https://console.mistral.ai/api-keys",
   },
   custom: {
     id: "custom",
-    name: "Custom (OpenAI-compatible)",
-    description: "Any OpenAI-compatible endpoint: a local server or another provider.",
+    name: "Custom server",
+    description: "Your own server or another service that works like the OpenAI API.",
     protocol: "openai-chat",
     defaultBaseURL: null, // user-provided
     authStyle: "bearer",
@@ -311,14 +311,11 @@ export function toDescriptor(def: ProviderDef): ProviderDescriptor {
 
 /**
  * Resolve the base URL for a provider from its default and any saved config (custom/Qwen may override).
- * Returns null for OpenAI (SDK default). Throws for custom without a base URL.
+ * Returns null when the user still has to enter one (custom).
  */
 export function resolveBaseURL(def: ProviderDef, config: Record<string, string>): string | null {
   const override = config.baseURL?.trim();
-  if (override) return override.replace(/\/+$/, "");
-  if (def.defaultBaseURL) return def.defaultBaseURL;
-  if (def.id === "openai") return null;
-  return null;
+  return override ? override.replace(/\/+$/, "") : def.defaultBaseURL;
 }
 
 /** Explicit file-transcription routes, independent of text-generation protocol and model selection. */

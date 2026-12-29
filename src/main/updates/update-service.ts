@@ -61,7 +61,7 @@ export class UpdateService {
       : {
           phase: "disabled",
           message:
-            "Updates are unavailable in this build. A signed release and approved update source are required.",
+            "This version does not update itself. Download new versions from the TypeEase AI website.",
         };
   }
   private set(state: UpdateState): UpdateState {

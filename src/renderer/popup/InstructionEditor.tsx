@@ -19,7 +19,7 @@ export function InstructionEditor({ state }: { state: PopupState }) {
       <h2 className="text-small font-semibold">
         {state.customReply ? "Custom Reply" : "Custom Instructions"}
       </h2>
-      <p className="text-caption text-fg-muted">Typing here changes focus. This capture is Copy-only.</p>
+      <p className="text-caption text-fg-muted">You can copy this result. Apply is not available for it.</p>
       <label htmlFor="custom-instruction" className="sr-only">
         Instructions
       </label>
@@ -61,7 +61,7 @@ export function InstructionEditor({ state }: { state: PopupState }) {
       <label className="text-caption text-fg-muted">
         Output language
         <select
-          className="ml-2 rounded-md border border-line bg-surface-2 p-1 text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="ml-2 rounded-md border border-line bg-surface-2 p-1 text-fg"
           value={language}
           onChange={(e) => setLanguage(e.target.value as OutputLanguage)}
         >
@@ -73,7 +73,8 @@ export function InstructionEditor({ state }: { state: PopupState }) {
         </select>
       </label>
       <p className="text-caption text-fg-subtle">
-        One request only. For defaults, see Writing Style or Apps in Settings. Your provider gets the selection and instruction. History may keep instructions repeated in results.
+        Used for this text only. Your AI provider receives the selected text and these instructions. To set a style for
+        every request, open Settings → Writing Style.
       </p>
       <div className="flex justify-end gap-2">
         <Button

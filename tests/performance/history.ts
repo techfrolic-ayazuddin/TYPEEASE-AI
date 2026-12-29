@@ -8,7 +8,7 @@ import type { TypeEaseDb } from "../../src/main/storage/db";
 import assert from "node:assert/strict";
 async function benchmark() {
   const SQL = await init();
-  for (const size of [100, 1000, 10000, 50000]) {
+  for (const size of [100, 1000, 10000, 50000, 100000]) {
     const db = new SQL.Database();
     const store = { db, markDirty() {} } as unknown as TypeEaseDb;
     const history = new HistoryRepository(store);
@@ -21,7 +21,8 @@ async function benchmark() {
     db.run(
       "INSERT INTO usage_events(created_at,app_id,action,input_language,word_count) SELECT created_at,app_id,action,input_language,2 FROM history_entries",
     );
-    const result: Record<string, number> = { size };
+    db.run("UPDATE history_entries SET result_text = 'रिपोर्ट bhejo ' || result_text");
+    const result: Record<string, number> = { size, rss: process.memoryUsage().rss };
     const measure = function (name: string, fn: () => unknown, count = 1) {
       const times = [];
       for (let i = 0; i < count; i++) {
@@ -34,6 +35,9 @@ async function benchmark() {
     const opts = { limit: 50, offset: 0 };
     measure("load", () => assert.equal(history.list(opts).entries.length, 50));
     measure("search", () => assert.equal(history.list({ ...opts, query: "Blue" }).total, size), 5);
+    for (const query of ["रिपोर्ट", "bhejo"]) {
+      measure(query, () => assert.equal(history.list({ ...opts, query }).total, size), 5);
+    }
     measure("filter", () => assert.equal(history.list({ ...opts, filterAppId: "app1" }).total, size / 5), 5);
     measure("page", () => history.list({ ...opts, offset: size - 50 }), 5);
     measure("stats", () => assert.equal(usage.getStats().wordsImproved, size * 2), 5);

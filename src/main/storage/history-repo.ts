@@ -114,7 +114,9 @@ export class HistoryRepository {
     if (hasQuery) {
       // FTS4 search: join against the FTS table, filter with other conditions.
       const ftsQuery = sanitizeFtsQuery(params.query!.trim());
-      countSql = `
+      // External-content FTS is synchronized by the history triggers. Only
+      // filtered counts need a lookup of every matching source row.
+      countSql = conditions.length === 0 ? "SELECT count(*) FROM history_fts WHERE history_fts MATCH ?" : `
         SELECT count(*) FROM history_entries h
         INNER JOIN history_fts ON history_fts.rowid = h.rowid
         WHERE history_fts MATCH ?
@@ -237,13 +239,12 @@ function rowToEntry(columns: string[], row: (string | number | null | Uint8Array
  * Strips operators that could cause syntax errors; wraps each word with a wildcard suffix.
  */
 function sanitizeFtsQuery(raw: string): string {
-  // Remove FTS special characters except spaces.
-  const cleaned = raw.replace(/[^\p{L}\p{N}\s'-]/gu, " ").trim();
-  if (!cleaned) return '""'; // empty match-all fallback
-  // Prefix-match each word.
-  return cleaned
-    .split(/\s+/)
-    .filter((w) => w.length > 0)
-    .map((w) => `"${w.replace(/"/g, "")}"*`)
+  // Remove FTS special characters except spaces. Marks (\p{M}) are part of a word: Hindi vowel signs, for example.
+  const words = raw.replace(/[^\p{L}\p{M}\p{N}\s'-]/gu, " ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  if (!words.length) return '""'; // empty match-all fallback
+  // Prefix-match each word. FTS4 wants the * inside the quotes. Text is stored as typed, so a composed and a
+  // decomposed spelling of the same letter (é, ज़) are both tried.
+  return words
+    .map((w) => [...new Set([w, w.normalize("NFC"), w.normalize("NFD")])].map((form) => `"${form}*"`).join(" OR "))
     .join(" ");
 }

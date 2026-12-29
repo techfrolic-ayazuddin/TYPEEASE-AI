@@ -1,5 +1,6 @@
 import { contextBridge } from "electron";
 import { DEFAULT_SETTINGS, applySettingsUpdate } from "../../src/shared/settings/settings";
+import { PolicyEngine } from "../../src/main/selection/policy-engine";
 import { PROVIDER_LIST, toDescriptor } from "../../src/main/ai/providers/registry";
 let settings = structuredClone(DEFAULT_SETTINGS);
 const ai = {
@@ -62,7 +63,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     onNavigate: listen,
   },
   helper: { getStatus: async () => ({ state: "connected" }), onStatus: listen },
-  apps: { getRules: async () => [] },
+  apps: { getRules: async () => new PolicyEngine(() => ({})).rows([]) },
   dashboard: { getStats: async () => stats, getRecent: async () => empty },
   settings: {
     get: async () => settings,

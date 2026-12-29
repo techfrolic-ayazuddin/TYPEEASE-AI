@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { RecoveryAction, RecoveryView } from "../../shared/recovery";
 import { Button } from "../../shared/ui/Button";
+import { minutesAndSeconds, useCountdown } from "../../shared/ui/useCountdown";
 
 export function RecoveryControls({ session, view }: { session: string; view: RecoveryView }) {
   const [selection, select] = useState("");
@@ -11,7 +12,11 @@ export function RecoveryControls({ session, view }: { session: string; view: Rec
     if (confirm) warning.current?.focus();
   }, [confirm]);
   const id = { session, revision: view.revision };
+  const left = useCountdown(view.expiresAt);
   const eligible = view.gaps.filter((g) => g.eligible);
+  // Nothing was transcribed yet: offer the whole recording instead of a list of sections.
+  const whole = view.held || (!view.available && view.gaps.length === 1);
+  const length = view.gaps.at(-1)?.range.split("–")[1]?.split(".")[0];
   const uncertain =
     view.format || eligible.some((g) => g.unknown && (!selection || String(g.sequence) === selection));
   async function send(action: RecoveryAction) {
@@ -30,16 +35,17 @@ export function RecoveryControls({ session, view }: { session: string; view: Rec
         </Button>
       ) : (
         <>
-          {view.gaps.length > 0 && (
+          {whole && view.gaps.length > 0 && <p>Recording kept ({length}).</p>}
+          {!whole && view.gaps.length > 0 && (
             <p>
               {view.gaps.length} missing {view.gaps.length === 1 ? "section" : "sections"}.{" "}
-              {view.available && "Copy includes gap markers."}{" "}
-              {eligible.length < view.gaps.length && "Unavailable audio cannot be retried."}
+              {view.available && "Copied text shows where they are missing."}{" "}
+              {eligible.length < view.gaps.length && "Deleted audio cannot be retried."}
             </p>
           )}
           {(view.format || eligible.length > 0) && (
             <>
-              {eligible.length > 0 && (
+              {eligible.length > 0 && !whole && (
                 <select
                   aria-label="Sections to retry"
                   value={selection}
@@ -48,17 +54,17 @@ export function RecoveryControls({ session, view }: { session: string; view: Rec
                     setConfirm(false);
                   }}
                 >
-                  <option value="">All eligible sections ({eligible.length})</option>
+                  <option value="">All missing sections ({eligible.length})</option>
                   {view.gaps.map((g) => (
                     <option key={g.sequence} disabled={!g.eligible} value={g.sequence}>
                       {g.range}
-                      {!g.eligible ? " · Unavailable" : g.unknown ? " · Outcome unknown" : ""}
+                      {!g.eligible ? " · Deleted" : g.unknown ? " · May have been billed" : ""}
                     </option>
                   ))}
                 </select>
               )}
               {view.waitSeconds > 0 ? (
-                <p role="status">Rate limited. Retry unlocks after the provider wait, if audio has not expired.</p>
+                <p role="status">The provider asked you to wait. You can retry in a moment.</p>
               ) : confirm ? (
                 <div ref={warning} tabIndex={-1} role="group" aria-label="Confirm retry">
                   <p role="alert">The previous request may have been billed. Retrying may cost extra.</p>
@@ -100,7 +106,8 @@ export function RecoveryControls({ session, view }: { session: string; view: Rec
                         })
                   }
                 >
-                  {view.format ? "Retry formatting" : selection ? "Retry section" : "Retry failed segments"}
+                  {view.format ? "Retry formatting" : view.held ? "Transcribe" : whole ? "Retry transcription" :
+                    selection ? "Retry section" : "Retry missing sections"}
                 </Button>
               )}
             </>
@@ -108,9 +115,10 @@ export function RecoveryControls({ session, view }: { session: string; view: Rec
         </>
       )}
       <Button size="sm" variant="secondary" onClick={() => void send({ ...id, action: "discard" })}>
-        Discard dictation
+        Discard recording
       </Button>
-      {error && <p role="alert">Action unavailable. Check the current session.</p>}
+      {left > 0 && <p className="voice-private" aria-hidden="true">Deleted in {minutesAndSeconds(left)}.</p>}
+      {error && <p role="alert">This is not possible right now. Try again.</p>}
     </div>
   );
 }

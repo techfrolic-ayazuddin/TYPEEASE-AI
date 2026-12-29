@@ -92,9 +92,9 @@ describe("access feedback", () => {
     selectedModel: "model-a",
   } as ProviderStatus;
   it("does not equate a public list with access", () => {
-    expect(accessSummary(s)).toContain("cannot verify");
-    expect(accessSummary({ ...s, verifiedModel: "model-b" })).toContain("cannot verify");
-    expect(accessSummary({ ...s, verifiedModel: "model-a" })).toContain("Model access verified");
+    expect(accessSummary(s)).toContain("checked with your first request");
+    expect(accessSummary({ ...s, verifiedModel: "model-b" })).toContain("checked with your first request");
+    expect(accessSummary({ ...s, verifiedModel: "model-a" })).toContain("already answered a request");
   });
   it("prioritizes current failures and distinguishes a saved key", () => {
     expect(accessSummary({ ...s, connection: "untested" })).toContain("not yet tested");

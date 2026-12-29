@@ -11,6 +11,7 @@ import type { Settings } from "../../shared/settings/settings";
 import { NativeHoldDiagnosticSchema, overlayState } from "../../shared/voice-ptt";
 import type { NativeVoiceBegin, NativeVoiceEvent, VoiceGesture, PttEvent, PttState } from "../../shared/voice-ptt";
 import type { VoiceSession } from "./voice-session";
+import type { VoiceRecovery } from "../../shared/voice";
 import { voiceTargetMessage } from "./target-message";
 import type { VoiceDiagnosticStep, VoiceDiagnosticTrace } from "./hold-diagnostics";
 // Native protocol strings are untrusted. Only fixed application codes may enter the diagnostic log.
@@ -21,6 +22,18 @@ const knownTargetReasons = new Set([
   "word-document-unverified", "word-native-document-focus-unverified", "word-nativeom-unavailable",
   "word-protected-read-only-or-inactive", "word-range-protection-unverified", "word-document-or-pane-changed",
 ]);
+/**
+ * The editor lost focus or could not be verified any more. Capture ends and insertion is off, but the part that was
+ * recorded for the verified editor waits for an explicit decision. Every other veto (app rules, protected fields, secure
+ * desktop, conflicting keys, a lost helper, unknown codes) keeps its discard behaviour.
+ */
+const interruptions = new Set([
+  "foreground-changed", "native-focus-changed", "editor-focus-unverified", "foreground-check-failed",
+  "overlay-focused",
+]);
+const clock = (seconds: number) =>
+  String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
+const windowSwitched = "Recording stopped because you switched windows. Nothing has been sent.";
 export interface PttNative {
   voiceGesture(shortcut: string, session?: string, finish?: boolean, lockShortcut?: string): Promise<VoiceGesture>;
   beginVoice(id: string, shortcut: string, autoInsert: boolean, diagnostics?: boolean, handsFree?: boolean, minutes?: number): Promise<NativeVoiceBegin>;
@@ -69,6 +82,36 @@ export class PttController {
     private readonly diagnostic?: VoiceDiagnosticTrace,
   ) {
     this.hold = new PhysicalHold((shortcut) => native.voiceGesture(shortcut), diagnostic);
+    voice.onExpired = () => this.expired();
+  }
+  /** Set while a recording that lost its editor is being finalized. */
+  private holding = "";
+  private expired(): void {
+    if (this.active || !this.state.recovery) return;
+    this.cancel(false);
+    this.publish({ phase: "error", message: "Five minutes are over. The recording and its text were deleted." });
+    this.view.show(this.rect);
+  }
+  /** End capture now and keep what was already recorded. Returns false when there is nothing to keep. */
+  private interrupt(code: string, message: string): boolean {
+    if (this.holding) return true;
+    if (!this.active || this.state.phase !== "listening") return false;
+    this.trace("session-cancelled", code);
+    this.holding = message;
+    this.insertable = false;
+    this.stopAt = performance.now();
+    this.watch(this.preferences!.minutes > 2 ? 10000 : liveCapture.handoffMs, "finalization-timeout");
+    this.publish({ phase: "stopping", message: "Stopping…" });
+    return true;
+  }
+  private detached = false;
+  /** The editor went away after the user finished the recording. The text can be reviewed, never inserted. */
+  private detach(code: string): boolean {
+    if (!this.active || this.holding || !["stopping", "transcribing", "improving"].includes(this.state.phase)) return false;
+    this.trace("native-cancelled", code);
+    this.insertable = false;
+    this.detached = true;
+    return true;
   }
   pause(reason: "lock" | "sleep" | "shutdown"): void {
     this.hold.pause(reason);
@@ -109,11 +152,15 @@ export class PttController {
   overlayFocused(): void {
     if (!this.active) return;
     this.trace("overlay-focus", "overlay-focused");
-    this.rejectStart("overlay-focused", "Voice window took focus. Return to your editor.");
+    if (this.detach("overlay-focused") || this.interrupt("overlay-focused", "Recording stopped because the editor lost focus. Nothing has been sent.")) return;
+    this.rejectStart("overlay-focused", "Go back to your text field and try again.");
   }
   helperDisconnected(): void {
     this.releaseTarget();
-    if (this.active) this.rejectStart("helper-disconnected", "Native helper disconnected. Recording stopped.");
+    const code = "helper-disconnected";
+    // Without the helper no app rule can be checked, so capture is discarded. Text already being processed stays.
+    if (this.active && (this.state.phase === "stopping" || !this.detach(code)))
+      this.rejectStart(code, "Recording stopped because a part of TypeEase AI had to restart. Try again.");
     this.connection++;
   }
   private original = "";
@@ -126,14 +173,20 @@ export class PttController {
     this.files = [];
   }
   async manual(rect: NativeVoiceBegin["rect"]) {
-    if (this.active || this.job || this.state.recovery || this.settings().voice.minutes <= 2)
+    if (this.state.recovery || (this.job && !this.active)) {
+      this.view.show(this.rect);
+      throw new Error("Copy or discard the finished dictation first.");
+    }
+    if (this.active || this.settings().voice.minutes <= 2)
       throw new Error("Finish the active dictation first.");
     await this.begin(undefined, true, rect);
     if (!this.active || !this.state.manual) throw new Error("Voice overlay unavailable.");
     return { session: this.state.session, overlay: true };
   }
   manualBlur() {
-    if (this.state.manual && (this.active || (this.job && !this.state.recovery))) this.cancel();
+    // Processing that the user already requested goes on. Its text waits for review in the overlay.
+    const { manual, phase } = this.state;
+    if (manual && this.active && phase !== "stopping" && !this.interrupt("foreground-changed", windowSwitched)) this.cancel();
   }
   async begin(callback?: number, handsFree = false, manual?: NativeVoiceBegin["rect"]): Promise<void> {
     if (this.state.recovery) {
@@ -187,6 +240,8 @@ export class PttController {
     this.limit = false;
     this.sealing = undefined;
     this.received = false;
+    this.holding = "";
+    this.detached = false;
     this.readiness = "pending";
     this.active = true;
     this.attempt++;
@@ -287,7 +342,7 @@ export class PttController {
       this.trace("overlay-shown");
       this.trace("microphone-request");
       this.prepareTimer = setTimeout(
-        () => this.rejectStart("microphone-timeout", "Microphone did not become ready. Try again."),
+        () => this.rejectStart("microphone-timeout", "The microphone did not start in time. Try again."),
         12_000,
       );
     } catch (error) {
@@ -295,9 +350,9 @@ export class PttController {
         const timeout = error instanceof Error && error.name === "RpcTimeoutError";
         const busy = error instanceof Error && error.message === "Busy";
         const message = operation === "policy"
-          ? "The native helper could not confirm your current app rules. Check its status in Settings."
-          : timeout ? "The native helper timed out while verifying the focused editor."
-          : busy ? voiceTargetMessage("busy") : "Native helper unavailable. Open Voice typing for manual recording.";
+          ? "TypeEase could not check your app settings. Restart TypeEase AI and try again."
+          : timeout ? "The app did not answer in time. Try again."
+          : busy ? voiceTargetMessage("busy") : "The voice shortcut is not ready. Use the Voice typing button instead.";
         this.rejectStart(operation + (timeout ? "-timeout" : busy ? "-busy" : "-failed"), message);
       }
     }
@@ -316,15 +371,20 @@ export class PttController {
     const parsed = NativeHoldDiagnosticSchema.safeParse(event.reason);
     const reason = event.diagnostic ?? (parsed.success ? parsed.data : undefined);
     if (event.phase === "cancelled") {
+      if (reason && interruptions.has(reason) && this.detach(reason)) return;
       this.trace("native-cancelled", reason ?? "detail-unavailable", event.nativeMs);
+      if (this.holding) return;
+      if (reason && interruptions.has(reason) && this.interrupt(reason, reason === "foreground-changed" ? windowSwitched :
+        "Recording stopped because the editor lost focus. Nothing has been sent.")) return;
       this.rejectStart(
         reason ?? "native-session-invalidated",
         this.state.text
-          ? "Recording stopped. Use Copy to keep the available transcript."
-          : reason ? voiceTargetMessage(reason) : "The editor or shortcut could no longer be verified.",
+          ? "Recording stopped. Copy the text you want to keep."
+          : reason ? voiceTargetMessage(reason) : "TypeEase lost track of your text field.",
       );
       return;
     }
+    if (this.holding) return;
     if (this.handsFree) {
       // A release must never finish hands-free. It indicates a mismatched helper.
       this.cancel(false, "", "unexpected-release");
@@ -349,7 +409,7 @@ export class PttController {
     const generation = this.generation;
     this.timer = setTimeout(() => {
       if (generation === this.generation && this.active)
-        this.rejectStart(reason, reason === "finalization-timeout" ? "Recording did not finish. Try again." : "Voice session timed out. Try again.");
+        this.rejectStart(reason, reason === "finalization-timeout" ? "Recording did not finish. Try again." : "The recording took too long. Try again.");
     }, ms);
   }
   private locking?: string;
@@ -365,7 +425,7 @@ export class PttController {
       if (result !== "latched") {
         // A release already won. Let its normal native event finalize the clip.
         if (!["released", "primary-released", "modifier-released"].includes(result))
-          this.rejectStart("native-session-invalidated", "Could not confirm hands-free mode. Recording cancelled.");
+          this.rejectStart("native-session-invalidated", "Hands-free mode could not start. The recording was cancelled.");
         return false;
       }
       this.handsFree = true;
@@ -392,12 +452,13 @@ export class PttController {
       this.sealing = this.native.voiceGesture(this.preferences!.shortcut, session, true)
         .catch(() => "unknown").then(result => {
           if (!this.active || session !== this.state.session) return false;
-          if (result === "sealed") return true;
-          this.rejectStart("native-session-invalidated", "Recording stopped. Could not verify the original session.");
+          // The user already stopped. A focus change that wins this race only removes insertion.
+          if (result === "sealed" || this.detached || (interruptions.has(result) && this.detach(result))) return true;
+          this.rejectStart("native-session-invalidated", "Recording stopped. TypeEase lost track of your text field.");
           return false;
         });
     }
-    this.publish({ phase: "stopping", message: this.limit === "size" ? "Size limit. Stopping…" : this.limit ? "Recording limit reached. Stopping…" : "Stopping…" });
+    this.publish({ phase: "stopping", message: this.limit === "size" ? "Size limit reached. Stopping…" : this.limit ? "Recording limit reached. Stopping…" : "Stopping…" });
     this.trace("stop-requested");
   }
   private async verifyHeld(session: string): Promise<boolean> {
@@ -446,7 +507,7 @@ export class PttController {
     if (event.type === "listening") {
       if (this.state.phase === "preparing" && this.readiness === "authorized") {
         this.readiness = "checking";
-        this.trace("recorder-started");
+        this.trace("recorder-started", event.restarts ? "clock-restarted" : undefined);
         if (!(await this.verifyHeld(event.session)) || !this.active || this.state.session !== event.session) return false;
         if (this.prepareTimer) clearTimeout(this.prepareTimer);
         this.prepareTimer = null;
@@ -471,13 +532,14 @@ export class PttController {
     if (event.type === "error") {
       if (!["preparing", "listening", "stopping"].includes(this.state.phase)) return;
       const messages = {
-        permission: "Microphone access denied. Check permission for TypeEase before retrying.",
-        muted: "Microphone input was muted. Unmute it and try again.",
-        ended: "Microphone stream ended. Check the device and try again.",
-        device: "Microphone unavailable. Reconnect your microphone or choose another in Voice typing.",
+        permission: "Windows does not let TypeEase use the microphone. Allow it in Windows privacy settings, then try again.",
+        muted: "The microphone is muted. Unmute it and try again.",
+        ended: "The microphone stopped. Check that it is connected and try again.",
+        device: "No microphone found. Connect it again or choose another one in Voice typing.",
         recording: feedback("interrupted").message,
         empty: "No speech detected. Hold the shortcut and speak.",
       };
+      if (event.fault) this.trace("capture-fault", event.fault);
       this.rejectStart("microphone-" + event.reason, messages[event.reason]);
       return;
     }
@@ -497,7 +559,7 @@ export class PttController {
         this.trace("recorder-finalized");
         if (this.sealing && (!(await this.sealing) || generation !== this.generation || !this.active)) return false;
         // Retire capture timers, keeping only the monitored original target until first delivery.
-        if (this.insertable && this.preferences!.autoInsert && !this.limit)
+        if (this.insertable && this.preferences!.autoInsert && !this.limit && !this.holding)
           this.pendingTarget = event.session;
         this.finish(!!this.pendingTarget);
         let initialReview: Partial<PttState> | undefined;
@@ -507,7 +569,7 @@ export class PttController {
         const expectedMs = Math.min(seconds * 1000, this.stopAt - this.recordingAt);
         const shortfall = expectedMs - capturedMs > 500;
         const notice = shortfall
-          ? "Audio ran short. Check for missing speech. "
+          ? "Some sound was lost. Check for missing words. "
           : this.limit ? "Limit reached. " : "";
         const job = this.job = this.voice.extended(event.session, patch => {
           if (generation !== this.generation || this.job !== job) return;
@@ -526,7 +588,7 @@ export class PttController {
           }
         });
         await job.run(()=>({session:event.session,seconds,stopFrame:event.stopFrame,files:this.files,
-          reason:event.stopFrame === seconds * rate ? "duration":"stop", release:()=>this.clearFiles()}));
+          reason:event.stopFrame === seconds * rate ? "duration":"stop", release:()=>this.clearFiles()}), this.holding);
         initial = false;
         if (generation !== this.generation || this.job !== job) return false;
         if (!initialReview) throw Error("Missing result");
@@ -549,7 +611,7 @@ export class PttController {
         return true;
       } catch {
         if (event.type === "segment") event.file.audio.fill(0);
-        if (generation === this.generation) this.cancel(true, "Could not verify the recording. Check your transcription settings and try again.");
+        if (generation === this.generation) this.cancel(true, "The recording could not be used. Check your voice typing settings and try again.");
         return false;
       }
     }
@@ -566,6 +628,12 @@ export class PttController {
       event.audio.fill(0);
       return;
     }
+    if (this.holding) {
+      const held = this.voice.keep(event);
+      if (!held.ok && held.recovery) this.keepClip(this.holding, held.recovery);
+      else this.cancel(true, "Recording stopped. Start again in your text field.", "native-session-invalidated");
+      return;
+    }
     this.watch(liveCapture.processingMs, "session-timeout");
     this.publish({ phase: "transcribing", message: this.limit ? "Limit reached. Transcribing…" : "Transcribing…" });
     this.trace("processing");
@@ -575,22 +643,77 @@ export class PttController {
     if (generation !== this.generation) return;
     if (!original.ok) {
       this.trace("failed", "transcription-failed");
-      this.cancel(true, original.error, "transcription-failed");
+      if (original.recovery) this.keepClip(original.error + " Recording kept.", original.recovery);
+      else this.cancel(true, original.error, "transcription-failed");
       return;
     }
-    this.original = original.text;
-    this.publish({ text: original.text });
+    await this.useTranscript(event.session, original.text, pref, generation, false);
+  }
+  /** Offer a kept recording. Same review card and actions as the longer recording modes. */
+  private keepClip(message: string, clip: VoiceRecovery): void {
+    this.finish();
+    const wake = clip.waitSeconds;
+    this.publish({
+      phase: "review",
+      message,
+      text: "",
+      processed: undefined,
+      recovery: {
+        revision: (this.state.recovery?.revision ?? 0) + 1,
+        gaps: [{ sequence: 0, range: "00:00–" + clock(clip.seconds), eligible: true, unknown: clip.uncertain }],
+        available: false,
+        busy: false,
+        format: false,
+        held: clip.held || undefined,
+        waitSeconds: wake,
+        expiresAt: clip.expiresAt,
+      },
+    });
+    this.view.show(this.rect);
+    clearTimeout(this.wakeTimer);
+    if (!wake) return;
+    const kept = this.state.recovery;
+    this.wakeTimer = setTimeout(() => {
+      if (kept && this.state.recovery === kept) this.publish({ recovery: { ...kept, waitSeconds: 0 } });
+    }, wake * 1000);
+  }
+  private wakeTimer?: ReturnType<typeof setTimeout>;
+  /** Transcribe a kept recording after an explicit choice. Its text is for review and Copy only. */
+  private async retryClip(action: Extract<RecoveryAction, { action: "retry" }>, pref: Settings["voice"]): Promise<boolean> {
+    const current = this.state.recovery;
+    const gap = current?.gaps[0];
+    if (!current || current.busy || !gap?.eligible || current.waitSeconds > 0 || !this.voice.recovery ||
+        (gap.unknown && !action.confirmCharge)) return false;
+    const generation = this.generation;
+    this.publish({ message: "Transcribing…", recovery: { ...current, busy: true, revision: current.revision + 1 } });
+    const answer = await this.voice.retry(action.session, action.confirmCharge);
+    if (generation !== this.generation) return false;
+    if (answer.ok) await this.useTranscript(action.session, answer.text, pref, generation, true);
+    else if (answer.recovery) this.keepClip(answer.error + " Recording kept.", answer.recovery);
+    else this.cancel(true, answer.error, "transcription-failed");
+    return true;
+  }
+  /** Format and deliver one transcript. A recovered transcript is never inserted. */
+  private async useTranscript(
+    session: string,
+    original: string,
+    pref: Settings["voice"],
+    generation: number,
+    recovered: boolean,
+  ): Promise<void> {
+    this.original = original;
+    this.publish({ text: original });
     this.trace("transcript-available");
-    let text = original.text;
+    let text = original;
     if (pref.mode !== "original" || pref.output !== "preserve") {
       if (pref.mode === "custom" && !pref.instruction.trim()) {
-        this.review("Add custom instructions in Voice typing. Original ready to copy.");
+        this.review("Add your custom instructions in Voice typing. You can copy your words as spoken.");
         return;
       }
       this.publish({ phase: "improving", message: "Formatting…" });
       this.formatRoute = JSON.stringify(this.settings().ai);
       const result = await this.voice.improve({
-        session: event.session,
+        session,
         mode: pref.mode,
         output: pref.output,
         instruction: pref.instruction,
@@ -605,14 +728,17 @@ export class PttController {
           phase: "review",
           message: eligible
             ? (pref.output === "preserve" ? "Formatting" : "Conversion") + " failed. Original available for five minutes."
-            : "Over the writing limit. Full original available for five minutes.",
-          recovery: { revision: 1, format: eligible, busy: false, available: true, waitSeconds: 0, gaps: [] },
+            : "This text is too long to format. You can copy your words for five minutes.",
+          recovery: {
+            revision: (this.state.recovery?.revision ?? 0) + 1, format: eligible, busy: false, available: true,
+            waitSeconds: 0, gaps: [], expiresAt: Date.now() + 300000,
+          },
         });
         this.view.show(this.rect);
         this.reviewTimer = setTimeout(() => {
           if (generation !== this.generation || !this.state.recovery) return;
           this.cancel(false);
-          this.publish({ phase: "error", message: "Dictation expired. Text is no longer available." });
+          this.publish({ phase: "error", message: "Five minutes are over. The text was deleted." });
           this.view.show(this.rect);
         }, 300000);
         return;
@@ -621,7 +747,12 @@ export class PttController {
       this.publish({ text, processed: pref.output === "preserve" ? "Improved text" : "Converted text" });
     }
     this.trace("processing-complete");
-    const reason = await this.deliver(event.session, text);
+    if (recovered) {
+      this.state = { ...this.state, recovery: undefined };
+      this.review("Text recovered. Check it before you copy it.");
+      return;
+    }
+    const reason = await this.deliver(session, text);
     if (generation !== this.generation) return;
     if (reason) this.review(reason);
     else {
@@ -645,26 +776,26 @@ export class PttController {
 
   private async tryDelivery(session: string, text: string, report: (reason: string) => void): Promise<string> {
     const current = this.settings().voice;
-    if (this.state.manual) return "Manual recording has no editor target. Copy your transcript.";
+    if (this.state.manual) return "Recordings you start here are not inserted. Copy your text.";
     if (!this.preferences?.autoInsert || !current.autoInsert) return feedback("disabled").message;
-    if (this.limit) return "Review the recording before copying.";
+    if (this.limit) return "Check the text before you copy it.";
     if (!current.enabled || !this.insertable || (this.job && this.pendingTarget !== session))
-      return "Copy only. TypeEase couldn’t verify the original cursor. Your text is ready to copy.";
-    if (text.length > 12000) return "Text is too long for direct insertion. Copy your transcript.";
+      return "TypeEase could not confirm where your cursor was. Your text is ready to copy.";
+    if (text.length > 12000) return "This text is too long to insert. Copy it instead.";
     this.publish({ phase: "inserting", message: feedback("inserting").message });
     try {
       report("insertion-unverified-check-target");
       const result = await this.native.insertVoice(session, text);
       report(result.reason);
-      if (result.reason === "editor-limits") return "This field cannot safely accept the full text. Copy it instead.";
+      if (result.reason === "editor-limits") return "This field cannot take the full text. Copy it instead.";
       if (result.inserted && result.reason === "inserted") {
         this.trace("inserted");
         return "";
       }
       if (!result.inserted) {
-        if (result.reason === "target-changed") return "The original editor or cursor changed. Check before pasting.";
+        if (result.reason === "target-changed") return "Your text field or cursor changed. Check it before you paste.";
         if (["copy-only", "clipboard-or-target-changed", "helper-unavailable"].includes(result.reason))
-          return "Insertion unavailable. Check the original editor and clipboard before pasting.";
+          return "The text could not be inserted. Check your document before you paste.";
       }
     } catch { /* Delivery may have taken place. Never retry. */ }
     return feedback("uncertain").message;
@@ -712,10 +843,16 @@ export class PttController {
       this.cancel(false);
       return true;
     }
+    if (action.action === "abort" && recovery.busy && recovery.gaps.length) {
+      // retryClip() publishes the kept recording again as soon as the request ends.
+      this.voice.abortRetry();
+      return true;
+    }
+    if (action.action === "retry") return this.retryClip(action, pref);
     if (action.action === "abort" && recovery.busy) {
       this.voice.suspend();
       this.publish({
-        message: "Retry cancelled. Original available.",
+        message: "Cancelled. You can still copy your words.",
         recovery: { ...recovery, busy: false, revision: recovery.revision + 1 },
       });
       return true;
@@ -730,11 +867,11 @@ export class PttController {
       return false;
     const settings = this.settings();
     if (!settings.voice.enabled || this.formatRoute !== JSON.stringify(settings.ai)) {
-      this.publish({ message: "Writing settings changed. Copy the original." });
+      this.publish({ message: "Your AI settings changed. You can still copy your words." });
       return false;
     }
     const attempt = { ...recovery, busy: true, revision: recovery.revision + 1 };
-    this.publish({ message: "Retrying formatting…", recovery: attempt });
+    this.publish({ message: "Formatting again…", recovery: attempt });
     this.voice.suspend();
     const result = await this.voice.improve({
       session,
@@ -746,12 +883,12 @@ export class PttController {
     const next = { ...attempt, busy: false, revision: attempt.revision + 1, format: !result.ok };
     if (result.ok)
       this.publish({
-        message: "Formatted. Review before copying.",
+        message: "Done. Check the text before you copy it.",
         recovery: next,
         text: result.text,
         processed: pref.output === "preserve" ? "Improved text" : "Converted text",
       });
-    else this.publish({ message: "Formatting failed. Original available.", recovery: next });
+    else this.publish({ message: "Formatting failed. You can still copy your words.", recovery: next });
     return true;
   }
   private review(message: string) {
@@ -783,8 +920,10 @@ export class PttController {
     this.job = undefined;
     this.clearFiles();
     // finish() retires this session synchronously. Late cleanup cannot replace its first reason.
-    if (this.active) this.trace("session-cancelled", reason);
+    if (this.active && !this.holding) this.trace("session-cancelled", reason);
+    this.holding = "";
     clearTimeout(this.reviewTimer);
+    clearTimeout(this.wakeTimer);
     this.state = { ...this.state, recovery: undefined };
     this.generation++;
     this.copyRequest = null;
@@ -829,7 +968,7 @@ export class PttController {
           job.dismiss();
           this.job = undefined;
           this.confirm("Copied");
-        } else this.publish({message:ok ? "Available text copied. Missing sections still available for retry." : "Copy failed. Check your clipboard."});
+        } else this.publish({message:ok ? "Text copied. You can still retry the missing parts." : "Copy failed. Try again in a moment."});
       }
       return ok;
     }
@@ -853,7 +992,7 @@ export class PttController {
     this.trace(ok ? "copied" : "copy-failed");
     if (ok) this.confirm("Copied");
     else if (!this.state.message.startsWith("Copy failed."))
-      this.publish({ message: "Copy failed. Check the clipboard. " + this.state.message });
+      this.publish({ message: "Copy failed. Try again. " + this.state.message });
     return ok;
   }
 }

@@ -39,6 +39,23 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
+it("releases all buffers and timers across 30 recovery cycles", async () => {
+  for (let i = 0; i < 30; i++) {
+    let first = true;
+    const { job, retry, request } = setup(async () => {
+      const response = ok(first ? "" : "recovered");
+      first = false;
+      return response;
+    });
+    await job.run(capture(60));
+    expect(await job.recover(retry())).toBe(true);
+    expect(job.read()?.status).toBe("complete");
+    expect(request).toHaveBeenCalledTimes(2);
+    job.dismiss();
+    expect(job.retainedBytes).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  }
+});
 it.each([30, 60, 120, 300, 600, 900])("recovers a %i second capture through review", async (seconds) => {
   let count = 0;
   const { job, retry, request } = setup(async () => ok(count++ ? "yes" : ""));

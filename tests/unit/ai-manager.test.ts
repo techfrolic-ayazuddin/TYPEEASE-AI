@@ -643,6 +643,20 @@ describe("Stage 8 provider regression: variations use the selected provider and 
     expect(routed.fetches[1].headers).not.toHaveProperty("x-goog-api-key");
   });
 
+  it("routes 50 provider changes without duplicate mock requests or stale headers", async () => {
+    const routed = routedManager("google");
+    for (let i = 0; i < 50; i++) {
+      const id = i % 2 ? "google" : "anthropic";
+      routed.settings.setActiveProvider(id);
+      expect(routed.m.activeRoute().providerId).toBe(id);
+      await collectEvents(routed.m.provider().generate(genRequest(), new AbortController().signal));
+      const headers = routed.fetches[i].headers;
+      expect(headers[i % 2 ? "x-goog-api-key" : "x-api-key"]).toBe(KEYS[id]);
+      expect(headers[i % 2 ? "x-api-key" : "x-goog-api-key"]).toBeUndefined();
+    }
+    expect(routed.fetches).toHaveLength(50);
+  });
+
   it("activeRoute names the provider and model used for the session cache and error copy", () => {
     const { m, settings } = routedManager("openrouter");
     expect(m.activeRoute()).toEqual({
@@ -979,17 +993,17 @@ describe("privacy at the transport boundary", () => {
       expect(audio.every((b) => b === 0)).toBe(true);
       const route = () => voiceRoute(prefs.voice, m.state());
       expect(route()).toContain(prefs.voice.model);
-      expect(route()).toContain("No writing request");
+      expect(route()).toContain("No other AI request is made");
       await v.improve({ session, mode: "original", output: "preserve", instruction: "" });
       expect(requests).toHaveLength(1);
       prefs.voice.output = "en";
-      expect(route()).toContain("language conversion");
+      expect(route()).toContain("to translate it. That is a second request.");
       expect(route()).toContain(m.modelId());
       await v.improve({ session, mode: "original", output: "en", instruction: "" });
       expect(requests[1]?.body).not.toContain("StyleCanary");
       prefs.voice.mode = "improve";
       prefs.voice.output = "preserve";
-      expect(route()).toContain("enhancement");
+      expect(route()).toContain("to format it. That is a second request.");
       await v.improve({ session, mode: "improve", output: "preserve", instruction: "" });
       expect(requests[2]?.body).toContain("StyleCanary");
       expect(requests).toHaveLength(3);

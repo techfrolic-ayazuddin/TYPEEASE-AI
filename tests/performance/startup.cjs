@@ -8,7 +8,7 @@ for (let j = 0; j < (pairs ? 10 : 5); j++) {
   let reuse = "";
   for (let k = 0; k < 2; k++) {
     const i = (pairs ? Math.floor(j / 2) : j) * 2 + k;
-    const label = (pairs ? "match" : "") + (baseline ? "pre" : "post") + i;
+    const label = (process.env.PERF_PREFIX || "") + (pairs ? "match" : "") + (baseline ? "pre" : "post") + i;
     execFileSync(require("electron"), ["tests/performance/desktop.cjs"], {
       env: {
         ...process.env,

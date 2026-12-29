@@ -2,7 +2,18 @@
  * TypeEase AI - Main process entry point.
  */
 import { completedPractice } from "../shared/first-writing";
-import { app, dialog, globalShortcut, Menu, net, nativeTheme, powerMonitor, safeStorage } from "electron";
+import { PlanPreferences, disabledRoutes, unavailablePlan } from "./ai/plan-preferences";
+import {
+  app,
+  shell,
+  dialog,
+  globalShortcut,
+  Menu,
+  net,
+  nativeTheme,
+  powerMonitor,
+  safeStorage,
+} from "electron";
 import { createMainWindow, applyInterfaceScale } from "./windows/main-window";
 import { SelectionButtonWindow } from "./windows/selection-button-window";
 import { initializeAppLifecycle, setMainWindow, showMainWindow, getMainWindow, markAppQuitting, isAppQuitting } from "./app/lifecycle";
@@ -34,6 +45,7 @@ import { PttController } from "./voice/ptt-controller";
 import { VoiceOverlay } from "./voice/overlay-window";
 import { AIManager, type ManagerSettings } from "./ai/ai-manager";
 import { MODELS } from "./ai/config/models";
+import { chatGptSignInEnabled } from "./chatgpt/flag";
 import { SecretStore } from "./storage/secret-store";
 import { electronSecretPersistence } from "./storage/secret-persistence";
 import { warmUpDetector } from "./language/detector";
@@ -160,17 +172,37 @@ if (!initializeSingleInstance()) {
       managerSettings.setActiveProvider("custom");
     }
     const mockProvider = new MockAIProvider(DEFAULT_TIMING, !app.isPackaged);
-    const aiService = new AIService({
-      provider: () => (useMock ? mockProvider : aiManager.provider()),
-      activeProviderId: () => (useMock ? "mock" : aiManager.activeId),
-      modelId: () => (useMock ? "mock" : aiManager.modelId()),
-      logger,
-      online: () => net.isOnline(),
-      beginWritingCheck: () => aiManager.beginWritingCheck(),
+    let popup: PopupController | null = null;
+    const integration = import.meta.env.DEV && !useMock && chatGptSignInEnabled(app.isPackaged, process.env)
+      ? (await import("./chatgpt/electron")).createDevelopmentPlan(() => popup?.close(false))
+      : null;
+    const chatgpt = integration?.account ?? null;
+    const plan = integration?.plan;
+    const saved = !integration && !useMock ? new PlanPreferences(app.getPath("userData")) : null;
+    const guard =
+      saved && (saved.value.writing || saved.value.formatting)
+        ? disabledRoutes(saved, () => popup?.close(false))
+        : undefined;
+    const makeService = (format: boolean) => {
+      const active = () =>
+        format ? (plan?.formatting ?? saved?.value.formatting) : (plan?.writing ?? saved?.value.writing);
+      return new AIService({
+        provider: () =>
+          active() ? (plan ?? unavailablePlan) : useMock ? mockProvider : aiManager.provider(),
+        activeProviderId: () =>
+          active() ? (plan?.id ?? unavailablePlan.id) : useMock ? "mock" : aiManager.activeId,
+        modelId: () => (active() ? (plan?.model ?? "") : useMock ? "mock" : aiManager.modelId()),
+        logger,
+        online: () => net.isOnline(),
+        beginWritingCheck: () => (active() ? () => {} : aiManager.beginWritingCheck()),
+      });
+    };
+    const aiService = makeService(false);
+    const voiceService = plan || guard ? makeService(true) : aiService;
+    aiManager.on("key-changed", (id) => {
+      aiService.clearAuthBlock(id);
+      if (voiceService !== aiService) voiceService.clearAuthBlock(id);
     });
-    // A key change or a successful connection test lifts the auth block for THAT provider only.
-    aiManager.on("key-changed", (id) => aiService.clearAuthBlock(id));
-    warmUpDetector();
     logger.info("AI manager", {
       activeProvider: aiManager.activeId,
       model: aiManager.modelId(),
@@ -181,11 +213,14 @@ if (!initializeSingleInstance()) {
     const applyFlow = new ApplyFlow(supervisor, logger);
 
     // Stage 4: floating assistant (non-activating popup).
-    let popup: PopupController | null = null;
-    const popupWindow = new PopupWindow((action) => { if (!isAppQuitting()) popup?.handleAction(action); });
+    const popupWindow = new PopupWindow(
+      (action) => { if (!isAppQuitting()) popup?.handleAction(action); },
+      (active) => popup?.handleFocus(active),
+    );
     popup = new PopupController(popupWindow, aiService, {
       writingStyle: () => getSettings().writingStyle,
-      defaultMode: (process) => getSettings().apps.defaultWritingModes[process] ?? getSettings().apps.globalWritingMode,
+      defaultMode: (process) =>
+        getSettings().apps.defaultWritingModes[process] ?? getSettings().apps.globalWritingMode,
       now: () => Date.now(),
       displays: physicalDisplays,
       cursorPhysical,
@@ -193,16 +228,28 @@ if (!initializeSingleInstance()) {
       activeRoute: () =>
         useMock
           ? { providerId: "mock", providerName: "the test provider", modelId: "mock" }
-          : aiManager.activeRoute(),
+          : plan?.writing
+            ? plan.route
+            : saved?.value.writing
+              ? { providerId: unavailablePlan.id, providerName: "ChatGPT", modelId: "" }
+              : aiManager.activeRoute(),
       copyText: (text) =>
         supervisor.copyText(text).catch((error: unknown) => {
           logger.warn("Popup copy failed", { error: String(error) });
           return false;
         }),
-      applyText: (capture, replacement) => getSettings().selection.enabled && capture.app && policy.resolve(capture.app.processName).mode !== "disabled"
-        ? applyFlow.apply(capture, replacement)
-        : Promise.resolve({ outcome: "unsupported", reason: "application-disabled" }),
+      applyText: (capture, replacement) =>
+        getSettings().selection.enabled &&
+        capture.app &&
+        policy.resolve(capture.app.processName).mode !== "disabled"
+          ? applyFlow.apply(capture, replacement)
+          : Promise.resolve({ outcome: "unsupported", reason: "application-disabled" }),
+      moveFocus: (from, to, toPid) => supervisor.moveFocus(from, to, toPid ?? process.pid),
       openMainApp: () => showMainWindow(),
+      planUsage: () => (plan?.writing ? "active" : saved?.value.writing ? "disabled" : undefined),
+      openUsage: () => {
+        if (plan?.writing) void shell.openExternal("https://chatgpt.com/settings/usage").catch(() => {});
+      },
       openSettings: () => {
         showMainWindow();
         mainWindow.webContents.send(IpcChannels.APP_NAVIGATE, { screen: "settings", section: "ai" });
@@ -248,19 +295,20 @@ if (!initializeSingleInstance()) {
 
     const voice: VoiceSession = new VoiceSession(getSettings,
       new FileTranscriber(id => secrets.read(id), (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init)),
-      aiService, text => supervisor.copyText(text).catch(() => false), () => backgroundVoice.isActive);
+      voiceService, text => supervisor.copyText(text).catch(() => false), () => backgroundVoice.isActive);
     const backgroundVoice = new VoiceSession(getSettings,
       insertionFixture ??
         new FileTranscriber(id => secrets.read(id), (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init)),
-      insertionFixture ? mockProvider : aiService, text => supervisor.copyText(text, true).catch(() => false), () => voice.isActive);
+      insertionFixture ? mockProvider : voiceService, text => supervisor.copyText(text, true).catch(() => false), () => voice.isActive);
     let voiceShortcutStatus = () => "Starting";
     let updates = new UpdateService(null, app.getVersion(), () => false, async () => undefined, () => undefined);
     setupIpcHandlers(mainWindow, {
       startupStatus: () => startup.read(),
       updateState: () => updates.state,
-      updateAction: action => updates.action(action),
+      updateAction: (action) => updates.action(action),
       voice,
-      extendedManual: () => getSettings().voice.minutes > 2 ? ptt.manual(mainWindow.getBounds()) : undefined,
+      extendedManual: () =>
+        getSettings().voice.minutes > 2 ? ptt.manual(mainWindow.getBounds()) : undefined,
       voiceShortcutStatus: () => voiceShortcutStatus(),
       helper: supervisor,
       selection,
@@ -268,6 +316,9 @@ if (!initializeSingleInstance()) {
       policy,
       reconfigureHelper,
       ai: aiManager,
+      chatgpt,
+      planPanel: integration?.panel,
+      guard,
       getHistoryRepo: () => historyRepo,
       getUsageRepo: () => usageRepo,
     });
@@ -295,13 +346,13 @@ if (!initializeSingleInstance()) {
       markAppQuitting(true);
       globalShortcut.unregisterAll();
       voice.cancel();
-      mainWindow.webContents.send(IpcChannels.VOICE_SUSPEND);
+      mainWindow.webContents.send(IpcChannels.VOICE_SUSPEND, "discard");
       ptt.cancel(false, "", "shutdown");
       backgroundVoice.cancel();
       popup?.close();
       button.hide();
       detection.dispose();
-    }, async () => { await supervisor.stop(); await databaseReady; }, () => {
+    }, async () => { await chatgpt?.stop(); await supervisor.stop(); await databaseReady; }, () => {
       closeDb(); historyRepo = null; usageRepo = null;
     });
     const stopForUpdate = async () => {
@@ -310,7 +361,7 @@ if (!initializeSingleInstance()) {
     };
     updates = new UpdateService(await createUpdateTransport(), app.getVersion(), () => {
       const state = popup?.current;
-      return voice.isActive || backgroundVoice.isActive || supervisor.writing ||
+      return voice.isActive || backgroundVoice.isActive || !!voice.recovery || !!ptt.state.recovery || supervisor.writing ||
         ["preparing", "listening", "stopping", "transcribing", "improving", "inserting"].includes(ptt.state.phase) ||
         !!state && (["loading", "streaming"].includes(state.phase) || state.alternativesStatus === "loading" || state.applyStatus === "applying");
     }, stopForUpdate, state => {
@@ -318,7 +369,15 @@ if (!initializeSingleInstance()) {
     });
     cancelUpdates = () => updates.dispose();
     if (isAppQuitting()) return;
-    voiceOverlay.create(ptt, traceVoice);
+    // Keep first-hold readiness for enabled users. Don't create an unthrottled
+    // renderer for someone who has never enabled voice in this run.
+    let overlayStarted = false;
+    const prepareOverlay = (enabled: boolean) => {
+      if (!enabled || overlayStarted || isAppQuitting()) return;
+      voiceOverlay.create(ptt, traceVoice);
+      overlayStarted = true;
+    };
+    prepareOverlay(getSettings().voice.enabled);
     mainWindow.on("blur", () => ptt.manualBlur());
     mainWindow.webContents.on("before-input-event", (event, input) => {
       if (ptt.state.manual && input.type === "keyDown" && input.key === "Escape" && !input.isAutoRepeat &&
@@ -331,7 +390,7 @@ if (!initializeSingleInstance()) {
     const pauseRecording = (reason: "lock" | "sleep") => {
       ptt.pause(reason);
       voice.suspend();
-      if (!mainWindow.isDestroyed()) mainWindow.webContents.send(IpcChannels.VOICE_SUSPEND);
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send(IpcChannels.VOICE_SUSPEND, "discard");
     };
     powerMonitor.on("lock-screen", () => pauseRecording("lock"));
     powerMonitor.on("unlock-screen", () => ptt.resume("lock"));
@@ -339,11 +398,11 @@ if (!initializeSingleInstance()) {
     powerMonitor.on("resume", () => ptt.resume("sleep"));
     let voicePreferences = JSON.stringify(getSettings().voice);
     const unsubscribeVoice = subscribeToSettings(next => {
+      prepareOverlay(next.voice.enabled);
       const value = JSON.stringify(next.voice);
       if (value !== voicePreferences) { voicePreferences = value; ptt.cancel(false, "", "settings-changed"); }
     });
     app.once("before-quit", () => { ptt.pause("shutdown"); unsubscribeVoice(); });
-    // Install after auxiliary windows' default-deny session handlers.
     traceVoice?.("helper-readiness", supervisor.status.state === "connected" ? "connected" : "not-connected");
     voiceShortcutStatus = installVoiceRuntime(mainWindow, voice, getSettings, subscribeToSettings, (callback, handsFree) => {
       void ptt.begin(callback, handsFree);
@@ -365,10 +424,14 @@ if (!initializeSingleInstance()) {
     }, traceVoice);
     traceVoice?.("runtime-ready");
     supervisor.start();
+    // Let the helper handshake begin before building local language tables.
+    setImmediate(warmUpDetector);
 
     let previous = settings;
     subscribeToSettings((next) => {
       if (isAppQuitting()) return;
+      if (plan && !plan.writing && (next.ai.activeProvider !== previous.ai.activeProvider ||
+        next.ai.modelTier !== previous.ai.modelTier || next.ai.models[next.ai.activeProvider] !== previous.ai.models[previous.ai.activeProvider])) popup?.close(false);
       if (JSON.stringify(next.writingStyle) !== JSON.stringify(previous.writingStyle)) popup?.writingStyleChanged();
       if (next.general.launchAtStartup !== previous.general.launchAtStartup) startup.apply(next.general.launchAtStartup);
       const window = getMainWindow();

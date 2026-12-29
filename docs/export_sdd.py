@@ -20,9 +20,9 @@ EDGE = Path(r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe')
 def inline(s):
     s=escape(s)
     s=re.sub(r'!\[([^\]]*)\]\(([^)]+)\)',lambda m: f'<figure><img src="{m.group(2)}" alt="{m.group(1)}"><figcaption>{m.group(1)}</figcaption></figure>',s)
-    # Keep only internal chapter links interactive in the PDF. Relative file
-    # links resolve to private absolute file: URLs in browser print output.
-    s=re.sub(r'\[([^\]]+)\]\(([^)]+)\)',lambda m: f'<a href="{m.group(2)}">{m.group(1)}</a>' if m.group(2).startswith('#') else f'<span class="doclink">{m.group(1)}</span>',s)
+    # Keep chapter and public HTTPS links interactive. Render relative links as text
+    # so browser print output does not expose local file paths.
+    s=re.sub(r'\[([^\]]+)\]\(([^)]+)\)',lambda m: f'<a href="{m.group(2)}">{m.group(1)}</a>' if m.group(2).startswith(('#', 'https://')) else f'<span class="doclink">{m.group(1)}</span>',s)
     s=re.sub(r'`([^`]+)`',lambda m: f'<code>{m.group(1)}</code>',s)
     s=re.sub(r'\*\*([^*]+)\*\*',r'<strong>\1</strong>',s)
     s=re.sub(r'(?<!\*)\*([^*]+)\*(?!\*)',r'<em>\1</em>',s)

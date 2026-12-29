@@ -2,6 +2,7 @@
 import { segment } from "./audio-segments";
 import { z } from "zod";
 import { VoiceAudioSchema } from "./voice";
+import { captureFaults } from "./capture-policy";
 export type PttPhase =
   | "idle"
   | "preparing"
@@ -38,13 +39,18 @@ export const PttEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("tracks-ended"), session: z.string().uuid() }).strict(),
   z.object({ type: z.literal("limit"), reason: z.enum(["duration", "size"]), session: z.string().uuid() }).strict(),
   z.object({ type: z.literal("stream-ready"), session: z.string().uuid() }).strict(),
-  z.object({ type: z.literal("listening"), session: z.string().uuid() }).strict(),
+  z.object({
+    type: z.literal("listening"), session: z.string().uuid(),
+    /** How often the input clock moved before Listening. Diagnostic only. */
+    restarts: z.number().int().positive().max(1000).optional(),
+  }).strict(),
   z.object({ type: z.literal("audio"), ...VoiceAudioSchema.shape }).strict(),
   z
     .object({
       type: z.literal("error"),
       session: z.string().uuid(),
       reason: z.enum(["permission", "device", "recording", "empty", "muted", "ended"]),
+      fault: z.enum(captureFaults).optional(),
     })
     .strict(),
 ]);

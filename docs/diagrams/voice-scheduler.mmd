@@ -1,0 +1,14 @@
+%% Transcription after recording
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Freeze audio<br/>Keep segment indices"]:::step
+  N2["Route<br/>Apply provider limits"]:::step
+  N1 --> N2
+  N3["Bound workers<br/>Check time and cancellation"]:::step
+  N2 --> N3
+  N4["Send once<br/>Record success or failure"]:::step
+  N3 --> N4
+  N5["Join by index<br/>Ignore completion order"]:::step
+  N4 --> N5
+  N6["Result<br/>Complete or partial review"]:::step
+  N5 --> N6

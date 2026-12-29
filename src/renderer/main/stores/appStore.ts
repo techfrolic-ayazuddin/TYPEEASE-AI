@@ -30,8 +30,8 @@ export const useAppStore = create<AppState>()((set) => ({
 
 /** Human label for the current status, e.g. "Paused until 3:45 PM". */
 export function statusDetail(status: AppStatus): string {
-  if (status.status === "disabled") return "Selection assistance is off";
-  if (status.status === "active") return "Watching for selections";
+  if (status.status === "disabled") return "Help with selected text is off";
+  if (status.status === "active") return "Ready for your selected text";
   if (status.pauseMode === "manual" || status.pausedUntil === null) return "Paused until you resume";
   return `Paused until ${new Date(status.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }

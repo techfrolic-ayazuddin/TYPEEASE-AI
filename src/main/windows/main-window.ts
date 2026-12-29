@@ -12,6 +12,7 @@ import { MIN_WINDOW_SIZE } from "../app/bounds";
 import { getInitialWindowState, trackWindowState } from "../app/window-state";
 import { getSettings, subscribeToSettings } from "../utils/settings";
 import { logger } from "../utils/logging";
+import { denySessionPermissions } from "./session-permissions";
 
 /** Matches the renderer title bar (h-12) so caption buttons align with the breadcrumb. */
 export const TITLEBAR_HEIGHT = 48;
@@ -84,7 +85,7 @@ export function createMainWindow(hidden = false): BrowserWindow {
     unsubscribe();
     nativeTheme.off("updated", refreshPalette);
   });
-  trackWindowState(window);
+  trackWindowState(window, bounds);
   hardenWebContents(window);
   if (!app.isPackaged) attachDevDiagnostics(window);
 
@@ -130,7 +131,7 @@ function hardenWebContents(window: BrowserWindow): void {
   });
 
   contents.on("will-attach-webview", (event) => event.preventDefault());
-  contents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  denySessionPermissions(contents.session);
 }
 
 function safeOrigin(url: string): string {

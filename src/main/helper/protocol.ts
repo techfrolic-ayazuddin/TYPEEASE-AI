@@ -17,8 +17,9 @@ import {
 /**
  * 2 = Stage 3: per-app rules, detection limits, selection.probe, foreground.changed.
  * 3 = Stage 4: clipboard.copy. 4 = Stage 6: text.replace, selection.detected carries runtimeId.
+ * 5 = window.focus, for using the popup with the keyboard.
  */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 export const HelperMethods = {
   // Electron -> helper requests
@@ -29,6 +30,7 @@ export const HelperMethods = {
   SHUTDOWN: "shutdown",
   CLIPBOARD_COPY: "clipboard.copy",
   TEXT_REPLACE: "text.replace",
+  WINDOW_FOCUS: "window.focus",
   // Helper -> Electron notifications
   READY: "ready",
   LOG: "log",
@@ -89,6 +91,13 @@ export const ClipboardCopyResultSchema = z.object({
   copied: z.boolean(),
   length: z.number().int().nonnegative(),
 });
+
+/** Keyboard focus moved between the popup and the captured editor, or a stable reason why it did not. */
+export const WindowFocusResultSchema = z.object({
+  moved: z.boolean(),
+  reason: z.string().max(64).nullable().optional(),
+});
+export type WindowFocusResult = z.infer<typeof WindowFocusResultSchema>;
 
 export const ShutdownResultSchema = z.object({ stopping: z.literal(true) });
 

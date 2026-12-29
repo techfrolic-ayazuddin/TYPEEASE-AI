@@ -30,7 +30,7 @@ FLOWS = {
         ["5. Validate output|ScriptGuard, request state", "6. Review result|popup / Copy", "7. Reverify + Apply|helper guarded replacement", "8. Store event|history opt-in + usage"],
         ["Voice branch: capture audio|memory bounded", "Transcribe|OpenAI or Groq cloud", "Optional conversion|writing provider", "Insert or Copy|fresh target check"]]),
     "user-journey": ("User journey", [
-        ["Install per user|NSIS x64", "Open main window|no separate wizard", "Set writing provider|key and model", "Set preferences|apps, languages, voice"],
+        ["Install per user|NSIS x64", "Open setup guide|connect, try, edit", "Set writing provider|key and model", "Set preferences|apps, languages, voice"],
         ["Select text or start voice|explicit action", "Review result|popup or voice overlay", "Apply where supported|fresh target check", "Copy fallback|read-only / unsupported"],
         ["History and dashboard|local data", "Settings / tray|manage or exit"]]),
     "writing-workflow": ("Selected-text writing workflow", [
@@ -40,10 +40,27 @@ FLOWS = {
         ["Settings|provider, model, key", "Encrypted secrets|Windows safeStorage", "AI service|timeouts, retry, cache", "Provider registry|adapter isolation"],
         ["OpenAI Responses|writing", "Gemini / Anthropic|native writing APIs", "9 compatible routes|OpenRouter, Qwen, Z.ai, DeepSeek, Groq, Grok, Cerebras, Mistral, Custom", "Active provider only|no silent switch"],
         ["Voice settings|separate choice", "Transcription|OpenAI or Groq", "Transcript|optional writing conversion"]]),
-    "voice-architecture": ("Voice architecture", [
-        ["Explicit hold or manual start|Ctrl+Space default PTT", "Renderer microphone|MediaRecorder, memory", "Main voice session|limits and cancellation", "Cloud transcription|OpenAI or Groq"],
-        ["Original transcript|preserve option", "Optional language / style|writing provider", "Output validation|script / target / policy", "Guarded insert or Copy|narrow adapter"],
-        ["Voice overlay|record / review state", "Cleanup|tracks, buffers, session"]]),
+    "voice-architecture": ("Voice session and process boundaries", [
+        ["Explicit start|Hold, toggle or manual", "Main process|Check policy and session", "Renderer|WebM or extended PCM"],
+        ["Stop|Validate finalized audio", "Speech service|OpenAI or Groq", "Delivery|Format or preserve, then guard insertion"]]),
+    "voice-segments": ("Extended capture and segment boundaries", [
+        ["AudioWorklet|Read mono input frames", "Input clock|Check frame continuity", "PCM conversion|Resample to 16 kHz"],
+        ["Minute boundary|Seal independent WAV", "Stop|Drain the final tail", "Verify|Check counts before upload"]]),
+    "voice-scheduler": ("Transcription after recording", [
+        ["Freeze audio|Keep segment indices", "Route|Apply provider limits", "Bound workers|Check time and cancellation"],
+        ["Send once|Record success or failure", "Join by index|Ignore completion order", "Result|Complete or partial review"]]),
+    "voice-recovery": ("Recovery after a segment fails", [
+        ["Hold results|Preserve successful parts", "Review gaps|Identify missing pieces", "User choice|Copy, discard or retry"],
+        ["If retry chosen|Confirm further requests", "Retry eligible gaps|Reassemble by index", "Return to review|Copy before expiry"]]),
+    "voice-delivery": ("Automatic insertion gates", [
+        ["Complete result|Exclude capped or partial", "Authorization|Opt-in and allowed app", "Capacity|Check output length"],
+        ["Identity|Recheck app and focus", "Caret|Verify writable target", "Single write|Review on failed checks"]]),
+    "voice-formatting": ("Optional Smart Formatting", [
+        ["Ordered original|Keep text for review", "Choice|Preserve or transform", "If transforming|Check writing budget"],
+        ["Prepare|Style and language rules", "Writing route|Request one conversion", "Validate|Keep original on warning"]]),
+    "voice-cleanup": ("Cancellation and fault handling", [
+        ["Cancel or fault|Invalidate session work", "End capture|Stop tracks and drain timer", "Disconnect|Release port and context"],
+        ["Stop pending work|Abort active requests", "Release memory|Discard job and buffers", "Terminal state|No automatic restart"]]),
     "language-pipeline": ("Language processing pipeline", [
         ["Selected text|language detection", "Writing mode / direction|translate or transliterate", "Prompt + preferences|dictionary / style", "ScriptGuard|validate result"],
         ["Speech hint|Auto + 9 choices", "Transcription provider|recognition only", "Original transcript|separate intermediate", "Output preference|Preserve + 11 choices"],
@@ -56,7 +73,7 @@ FLOWS = {
         ["TypeScript / React build|Electron assets", "C# publish|self-contained .NET 10 helper", "SQL.js WASM + licenses|packaged resources", "electron-builder|Windows x64 NSIS"],
         ["Per-user install|no elevation", "Application start|main window + tray", "%APPDATA%/typeease-ai|settings, secrets, DB", "Uninstall|user data retained"],
         ["Update policy|disabled", "Future signed feed|hash + publisher verification"]]),
-    "workflow-installation": ("Installation and first use", [["Run unsigned installer|Windows warning may appear", "Per-user install|choose shortcut", "Launch main window|no wizard", "Open Settings|configure provider"], ["If install is blocked|stop / review artifact", "If provider unavailable|save settings, retry", "Start selected-text action|only after setup"]]),
+    "workflow-installation": ("Installation and first use", [["Run unsigned installer|Windows warning may appear", "Per-user install|choose shortcut", "Launch main window|three-step guide", "Use offline demo or connect|API key and model"], ["If install is blocked|stop / review artifact", "If provider unavailable|save settings, retry", "Start selected-text action|only after setup"]]),
     "workflow-provider-setup": ("Writing provider setup", [["Open Settings|writing provider", "Enter key / endpoint|where required", "Select or enter model|provider dependent", "Test connection|explicit request"], ["If validation fails|show error, keep settings", "Save credential|Windows encrypted storage", "Run writing action|active provider only"]]),
     "workflow-improvement": ("Improve selected text", [["Select editable text|target app", "Invoke Improve|policy check", "Stream and review|popup", "Apply|fresh selection verification"], ["If no selection|show guidance", "If target is stale|disable Apply", "If unsupported|Copy result"]]),
     "workflow-language": ("Translation and transliteration", [["Select text|capture and detect", "Choose language action|explicit direction", "Provider transform|script instructions", "Validate script|ScriptGuard"], ["If wrong script|one corrective retry", "If still invalid|show error / Copy", "Apply only to valid target|otherwise Copy"]]),
@@ -248,16 +265,19 @@ erDiagram
     return svg,mmd
 
 def recording():
-    rows=[["Idle|microphone inactive", "Preparing|permission and target", "Listening|audio in memory", "Stopping|release / stop"],
-          ["Transcribing|cloud speech route", "Improving|optional writing route", "Inserting|only if authorized", "Review|Copy fallback"],
-          ["Completed|resources released", "Cancelled|short tap / policy / target", "Error|permission / provider / limit"]]
+    rows=[["Idle|microphone inactive", "Preparing|permission and target", "Listening|hold, toggle or Lock", "Stopping|release, Stop or cap"],
+          ["Transcribing|cloud speech route", "Improving|optional writing route", "Inserting|only if authorized", "Review|Copy or confirm retry"],
+          ["Completed|resources released", "Cancelled|short tap / policy / target", "Error|device, worklet or service"]]
     svg=flow_svg('Recording lifecycle',rows,False).replace('Component map; see the accompanying source and SDD for actual data transfers.','State map; transitions and cleanup paths are defined in the editable source.')
     mmd='''%% Recording lifecycle, including terminal cleanup paths
 stateDiagram-v2
   [*] --> Idle
-  Idle --> Preparing: explicit start or hold
+  Idle --> Preparing: manual, hold or toggle
   Preparing --> Listening: permission and target valid
-  Listening --> Stopping: release or stop
+  Listening --> Listening: Lock changes release behavior
+  Listening --> Stopping: held release, Stop, second toggle or cap
+  Listening --> Error: device or processor fault
+  Listening --> Cancelled: explicit Cancel
   Stopping --> Transcribing: bounded audio available
   Transcribing --> Improving: optional conversion
   Transcribing --> Inserting: original output, authorized
@@ -270,7 +290,10 @@ stateDiagram-v2
   Preparing --> Cancelled: denied or short tap
   Listening --> Cancelled: policy or target changes
   Stopping --> Cancelled: empty audio
-  Transcribing --> Error: provider failure
+  Transcribing --> Review: partial result or limit
+  Review --> Transcribing: confirmed retry of eligible gaps
+  Review --> Cancelled: discard or expiry
+  Transcribing --> Error: unrecoverable provider failure
   Improving --> Error: provider or validation failure
   Cancelled --> Idle: cleanup
   Error --> Idle: cleanup

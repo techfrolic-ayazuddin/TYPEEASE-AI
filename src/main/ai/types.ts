@@ -12,6 +12,8 @@ import type { Language, OutputLanguage, Script, Tone, Variation, WritingMode } f
 import type { WritingStyle } from "../../shared/settings/writing-style";
 
 export interface GenerateRequest {
+  /** The user pressed Retry after a rejected key: send one real request despite the block. Never set automatically. */
+  reconnect?: boolean;
   /** Main-owned voice intent; original converts only, styled combines conversion and writing. */
   spokenCommands?: boolean;
   voiceTransform?: "original" | "styled";
@@ -75,6 +77,8 @@ export interface Alternative {
 
 export interface AIProvider {
   readonly id: string;
+  readonly singlePass?: boolean;
+  readonly routeIdentity?: string;
   /** Whether the variation chips are backed by this provider (true for every real provider since Stage 8). */
   readonly supportsVariations: boolean;
   generate(request: GenerateRequest, signal: AbortSignal): AsyncIterable<GenerateEvent>;

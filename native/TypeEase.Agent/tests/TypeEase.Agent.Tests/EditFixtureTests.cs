@@ -55,7 +55,7 @@ public class EditFixtureTests
                     var ok = original.Matches(Read()) && original.CanAccept(text);
                     validate += clock.ElapsedTicks - at;
                     return ok;
-                }, () => saved, () => sequence, _ => { contents = null; return ++sequence; },
+                }, () => saved, () => sequence, _ => { contents = null; return ++sequence; }, () => true,
                 (snapshot, expected) => {
                     var at = clock.ElapsedTicks;
                     if (expected != sequence) return RestoreOutcome.Failed;

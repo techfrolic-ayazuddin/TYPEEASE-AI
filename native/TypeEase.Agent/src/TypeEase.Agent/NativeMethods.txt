@@ -22,6 +22,8 @@ UnregisterHotKey
 HOT_KEY_MODIFIERS
 // Application identity
 GetForegroundWindow
+SetForegroundWindow
+IsWindowVisible
 GetWindowThreadProcessId
 GetClassName
 IsWindow
@@ -40,6 +42,7 @@ EnumClipboardFormats
 GetClipboardData
 SetClipboardData
 GetClipboardSequenceNumber
+GetOpenClipboardWindow
 GetClipboardFormatName
 RegisterClipboardFormat
 IsClipboardFormatAvailable

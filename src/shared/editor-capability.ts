@@ -1,5 +1,5 @@
 /** Per-operation guidance only. A hint never grants native access. */
-import { MAX_CHARS, MIN_CHARS, MIN_WORDS, validateLength } from "./popup/types";
+import { MAX_CHARS, validateLength } from "./popup/types";
 
 export type EditorCapability =
   | "capture-available" | "capture-unavailable" | "read-only-action" | "replace-recheck"
@@ -7,34 +7,34 @@ export type EditorCapability =
   | "unknown" | "target-changed" | "failed" | "write-uncertain";
 
 const reasons = {
-  selected: ["capture-available", "Selection captured. Choose an action. Apply checks the selection again."],
+  selected: ["capture-available", "Your text is selected. Choose what to do with it."],
   empty: ["capture-unavailable", "Select text in your editor, then use the shortcut."],
-  short: ["capture-unavailable", `Select at least ${MIN_WORDS} words and ${MIN_CHARS} characters for writing.`],
+  short: ["capture-unavailable", "Select at least one word. Numbers and symbols alone cannot be improved."],
   long: ["capture-unavailable", `Select up to ${MAX_CHARS.toLocaleString("en-US")} characters.`],
-  reading: ["read-only-action", "This action leaves the selection unchanged. You can copy the result."],
-  review: ["replace-recheck", "Review the result. Apply checks the original selection again."],
-  recording: ["record-eligible", "Editor verified. Preparing microphone…"],
-  inserting: ["insert-recheck", "Checking the original caret…"],
-  disabled: ["copy-only", "Automatic insertion is off. Review or copy your transcript."],
-  handsFree: ["copy-only", "Hands-free uses Copy only. Review your transcript before pasting."],
-  caret: ["copy-only", "TypeEase could not verify the caret. Copy the transcript and paste it into your editor."],
-  copy: ["copy-only", "Apply is unavailable here. Copy the result and paste it yourself."],
-  protected: ["restricted", "This field is protected. Choose an ordinary text field."],
-  excluded: ["restricted", "This app is excluded. Review your app settings."],
-  restricted: ["restricted", "TypeEase is restricted here. Choose another editor."],
-  unknown: ["unknown", "TypeEase could not verify this field. Click inside an editable text box."],
-  unsupported: ["capture-unavailable", "This control does not support capture. Select text in another editor."],
-  readOnly: ["capture-unavailable", "This field is read-only. Choose a writable text field."],
-  selection: ["target-changed", "The selection is no longer available. Select the text again."],
-  changed: ["target-changed", "The editor changed. Return to the original editor and select the text again."],
-  lost: ["target-changed", "Apply unavailable. The original selection needs to be checked again. Copy the result or reselect the text."],
+  reading: ["read-only-action", "Your original text stays as it is. You can copy this result."],
+  review: ["replace-recheck", "Check the result. Apply replaces your selected text."],
+  recording: ["record-eligible", "Text field found. Starting the microphone…"],
+  inserting: ["insert-recheck", "Checking the text field…"],
+  disabled: ["copy-only", "Automatic insert is off. Check your text, then copy it."],
+  handsFree: ["copy-only", "Hands-free recordings are not inserted automatically. Check your text, then copy it."],
+  caret: ["copy-only", "TypeEase could not confirm where to insert the text. Copy it and paste it yourself."],
+  copy: ["copy-only", "TypeEase cannot replace text here. Copy the result and paste it yourself."],
+  protected: ["restricted", "This is a protected field, such as a password. TypeEase does not read it."],
+  excluded: ["restricted", "TypeEase is turned off for this app. You can change this in Settings → Apps."],
+  restricted: ["restricted", "TypeEase does not work in this app, to protect your information."],
+  unknown: ["unknown", "TypeEase could not find a text field here. Click inside a text box and try again."],
+  unsupported: ["capture-unavailable", "TypeEase cannot read text from here. Try another text field."],
+  readOnly: ["capture-unavailable", "This field is read-only. Choose a text field you can type in."],
+  selection: ["target-changed", "Your text is no longer selected. Select it again."],
+  changed: ["target-changed", "You moved to another window. Go back and select the text again."],
+  lost: ["target-changed", "Your selection changed, so Apply is off. Copy the result, or select the text again."],
   shortcut: ["capture-unavailable", "Release the other keys, then try your capture shortcut."],
-  clipboard: ["failed", "The clipboard is unavailable. Check it before trying again."],
-  restore: ["failed", "The clipboard could not be restored. Check its contents before pasting."],
-  busy: ["failed", "Another operation is active. Finish or cancel it first."],
-  permission: ["failed", "Microphone permission denied. Check Windows privacy settings."],
+  clipboard: ["failed", "The Windows clipboard could not be used. Try again in a moment."],
+  restore: ["failed", "Your earlier clipboard content could not be put back. Check it before you paste."],
+  busy: ["failed", "TypeEase is still busy with something else. Finish or cancel it first."],
+  permission: ["failed", "Windows is blocking the microphone. Check Windows privacy settings."],
   interrupted: ["failed", "Recording was interrupted. Check your microphone and start again."],
-  uncertain: ["write-uncertain", "The write could not be confirmed. Check the original editor and clipboard before copying or pasting."],
+  uncertain: ["write-uncertain", "TypeEase could not confirm whether your text changed. Check your document before you paste anything."],
 } as const satisfies Record<string, readonly [EditorCapability, string]>;
 
 export type EditorReason = keyof typeof reasons;

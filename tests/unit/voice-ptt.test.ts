@@ -129,7 +129,7 @@ describe("background voice lifecycle", () => {
       f.ptt.nativeEvent({ session, phase: "cancelled", reason: "foreground-changed" });
       await f.ptt.report({ type: "error", reason: "device", session });
       await f.ptt.begin();
-      expect(f.ptt.state.message).toContain("Other input");
+      expect(f.ptt.state.message).toContain("only with keys you press yourself");
       expect(f.native.beginVoice).toHaveBeenCalledTimes(count);
       expect(f.view.send.mock.calls.filter(([s]) => s.phase === "error")).toHaveLength(count);
       await f.allUp();
@@ -296,7 +296,7 @@ describe("background voice lifecycle", () => {
     await f.start();
     f.ptt.helperDisconnected();
     expect(f.ptt.permissionArmed()).toBe(false);
-    expect(f.ptt.state.message).toContain("disconnected");
+    expect(f.ptt.state.message).toContain("had to restart");
     f.view.show.mockClear();
     f.ptt.helperDisconnected();
     expect(f.view.show).not.toHaveBeenCalled();
@@ -651,7 +651,7 @@ describe("background voice lifecycle", () => {
     expect(f.ptt.state.phase).toBe(supported ? "completed" : "review");
     if (!supported)
       expect(f.ptt.state.message).toBe(
-        "Copy only. TypeEase couldn’t verify the original cursor. Your text is ready to copy.",
+        "TypeEase could not confirm where your cursor was. Your text is ready to copy.",
       );
     if (supported) {
       expect(f.ptt.state.message).toBe("Inserted");
@@ -714,14 +714,16 @@ describe("background voice lifecycle", () => {
       expect(f.transcribe).not.toHaveBeenCalled();
     },
   );
-  it("surfaces transcription errors without leaking audio or claiming success", async () => {
+  it("surfaces transcription errors, keeps the clip for Retry and never claims success", async () => {
     const f = fixture();
-    f.transcribe.mockRejectedValue(new Error("Network unavailable"));
+    f.transcribe.mockRejectedValue(new Error("Network unavailable."));
     await f.listen();
     f.release();
     const audio = f.audio();
     await f.ptt.report(audio);
-    expect(f.ptt.state.message).toBe("Network unavailable");
+    expect(f.ptt.state).toMatchObject({ phase: "review", message: "Network unavailable. Recording kept.", text: "" });
+    expect(f.view.send.mock.calls.some(([state]) => "audio" in state)).toBe(false);
+    f.ptt.cancel();
     expect(audio.audio.every((v) => v === 0)).toBe(true);
     expect(f.native.insertVoice).not.toHaveBeenCalled();
   });
@@ -1069,7 +1071,7 @@ describe("deliberate transcript recovery", () => {
     expect(f.native.copyText).not.toHaveBeenCalled();
     f.native.copyText.mockResolvedValueOnce(false);
     expect(await f.ptt.copy()).toBe(false);
-    expect(f.ptt.state.message).toContain("Check the original editor");
+    expect(f.ptt.state.message).toContain("Check your document");
     expect(f.native.insertVoice).toHaveBeenCalledTimes(1);
     expect(f.transcribe).toHaveBeenCalledTimes(1);
     await f.allUp();

@@ -4,30 +4,17 @@ import type { UpdateAction, UpdateState } from "../../../../../shared/distributi
 import { Button } from "../../../../../shared/ui/Button";
 import { BrandMark } from "../../../../../shared/ui/BrandMark";
 import { Card } from "../../../../../shared/ui/Card";
+import { Disclosure } from "../../../../../shared/ui/Disclosure";
 import { Skeleton } from "../../../../../shared/ui/Skeleton";
 import { useAppStore } from "../../../stores/appStore";
 import { SettingsGroup } from "../SettingsPrimitives";
-
-const STAGE_NAMES: Record<number, string> = {
-  1: "Desktop foundation",
-  2: "Selection capture",
-  3: "Selection detection",
-  4: "Floating assistant",
-  5: "Real AI engine",
-  6: "Apply (text replacement)",
-  7: "Multi-provider AI",
-  8: "Variations & comparison",
-  9: "History & analytics",
-  10: "Writing & voice",
-  11: "Windows distribution",
-};
 
 export function AboutSection() {
   const info = useAppStore((s) => s.info);
 
   const rows: Array<[string, string | undefined]> = [
     ["Version", info?.version],
-    ["Build", info ? (info.isPackaged ? "Release" : "Development") : undefined],
+    ["Installed as", info ? (info.isPackaged ? "App" : "Development copy") : undefined],
     ["Electron", info?.electronVersion],
     ["Chromium", info?.chromeVersion],
     ["Node.js", info?.nodeVersion],
@@ -45,20 +32,15 @@ export function AboutSection() {
           <h2 className="text-title font-semibold text-fg">TypeEase AI</h2>
           <p className="mt-0.5 text-body text-fg-muted">Writing and voice tools for Windows.</p>
         </div>
-        <div className="flex flex-col items-end gap-1.5">
-          {info ? (
-            <Badge variant="accent">Version {info.version}</Badge>
-          ) : (
-            <Skeleton className="h-6 w-24 rounded-full" />
-          )}
-          <span className="text-label text-fg-subtle">
-            Stage {info?.stage ?? 8} · {STAGE_NAMES[info?.stage ?? 8] ?? "In development"}
-          </span>
-        </div>
+        {info ? (
+          <Badge variant="accent">Version {info.version}</Badge>
+        ) : (
+          <Skeleton className="h-6 w-24 rounded-full" />
+        )}
       </Card>
 
       <Updates />
-      <SettingsGroup title="System information">
+      <Disclosure title="Technical details" description="Useful when you report a problem.">
         <dl className="divide-y divide-line-subtle">
           {rows.map(([label, value]) => (
             <div key={label} className="flex items-center justify-between px-5 py-3">
@@ -69,10 +51,10 @@ export function AboutSection() {
             </div>
           ))}
         </dl>
-      </SettingsGroup>
+      </Disclosure>
 
       <p className="text-center text-label text-fg-subtle">
-        © {new Date().getFullYear()} TypeEase AI. All rights reserved.
+        © {new Date().getFullYear()} TypeEase AI. Open source under the MIT License.
       </p>
     </div>
   );

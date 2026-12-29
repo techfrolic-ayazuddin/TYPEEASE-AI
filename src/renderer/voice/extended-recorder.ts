@@ -1,5 +1,7 @@
 import url from "./pcm-worklet.ts?worker&url";
-import { rate, liveCapture } from "../../shared/capture-policy";
+import { retireContext, takeIdleContext } from "./idle-context";
+import { captureFaults, rate, liveCapture } from "../../shared/capture-policy";
+import type { CaptureFault } from "../../shared/capture-policy";
 import type { Segment } from "../main/voice/pcm-capture";
 import type { PttState, PttAPI } from "../../shared/voice-ptt";
 
@@ -31,48 +33,66 @@ export class ExtendedRecorder {
     this.stream = undefined;
     void this.report({ type: "tracks-ended", session: this.session }).catch(() => undefined);
   }
-  private close() {
+  private close(reason: "final" | "cancel" | "fault") {
     clearTimeout(this.timer);
     clearTimeout(this.drain);
+    const context = this.context;
+    const reuse = context?.state === "running" && !("startRendering" in context) &&
+      (reason === "final" || (reason === "cancel" && !!this.timer && !this.stopping));
+    this.context = undefined;
+    if (context) context.onstatechange = null;
     this.halt();
     this.source?.disconnect();
     this.source = undefined;
     if (this.node) {
       this.node.onprocessorerror = this.node.port.onmessage = null;
-      this.node.port.postMessage("cancel");
-      this.node.port.close();
+      const port = this.node.port;
       this.node.disconnect();
       this.node = undefined;
+      if (context && reuse && reason === "cancel") return retireContext(context, port);
+      if (reason !== "final") port.postMessage("cancel");
+      port.close();
     }
-    if (this.context) {
-      this.context.onstatechange = null;
-      void this.context.close().catch(() => undefined);
-      this.context = undefined;
+    if (context) {
+      if (reuse) retireContext(context);
+      else void context.close().catch(() => undefined);
     }
   }
   cancel() {
+    this.discard("cancel");
+  }
+  private discard(reason: "cancel" | "fault") {
     this.cancelled = true;
-    this.close();
+    this.close(reason);
     for (const file of this.files) file.audio.fill(0);
     this.files = [];
   }
-  private fail(reason: "permission" | "recording" | "device" | "ended" | "muted" | "empty") {
+  /** `fault` names the lifecycle phase only. It never carries an exception message or audio details. */
+  private fail(
+    reason: "permission" | "recording" | "device" | "ended" | "muted" | "empty",
+    fault?: CaptureFault,
+  ) {
     if (this.cancelled) return;
-    this.cancel();
-    void this.report({ type: "error", session: this.session, reason }).catch(() => undefined);
+    this.discard("fault");
+    void this.report({ type: "error", session: this.session, reason, ...(fault && { fault }) }).catch(
+      () => undefined,
+    );
   }
   async start() {
     const { deviceId, session, minutes } = this.state;
     try {
       const seconds = minutes! * 60;
-      const context = (this.context = new AudioContext({
+      const ready = takeIdleContext();
+      const context = (this.context = ready ?? new AudioContext({
         sampleRate: rate,
         sinkId: { type: "none" },
       } as AudioContextOptions));
-      // Start the graph at frame zero, after permission and session verification.
-      await context.suspend();
-      if (this.cancelled) return;
-      await context.audioWorklet.addModule(url);
+      // Each new processor establishes its own frame origin on this clock.
+      if (!ready) {
+        await context.suspend();
+        if (this.cancelled) return;
+        await context.audioWorklet.addModule(url);
+      }
       if (this.cancelled) return;
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, ...(deviceId && { deviceId: { exact: deviceId } }) },
@@ -94,15 +114,26 @@ export class ExtendedRecorder {
         outputChannelCount: [1],
         processorOptions: { session, seconds },
       }));
-      node.onprocessorerror = () => this.fail("recording");
+      node.onprocessorerror = () => this.fail("recording", "processor");
       let started = 0;
       node.port.onmessage = ({ data }) => {
-        if (this.cancelled) return;
+        if (this.cancelled || this.node !== node) return;
         switch (data.type) {
+          case "primed":
+            if (this.stopping || this.source) return;
+            if (track.readyState !== "live" || track.muted || !track.enabled) return this.fail("device");
+            try {
+              this.source = context.createMediaStreamSource(stream);
+              this.source.connect(node);
+            } catch {
+              this.fail("recording", "connect");
+            }
+            break;
           case "ready":
+            if (this.stopping || !this.source) return;
             started = performance.now();
             this.timer = setTimeout(() => this.limit(), seconds * 1000 + 500);
-            void this.report({ type: "listening", session })
+            void this.report({ type: "listening", session, ...(data.restarts && { restarts: data.restarts }) })
               .then((ok) => {
                 if (!ok) this.cancel();
               })
@@ -119,8 +150,11 @@ export class ExtendedRecorder {
             this.halt();
             if (data.limit) this.limit();
             break;
+          case "fault":
+            this.fail("recording", captureFaults.find((step) => step === data.step) ?? "processor");
+            break;
           case "discontinuity":
-            this.fail("recording");
+            this.fail("recording", "unconfirmed-clock");
             break;
           case "empty":
             this.fail("empty");
@@ -130,16 +164,15 @@ export class ExtendedRecorder {
             break;
           case "final":
             this.cursor = data.frames;
-            this.close();
+            this.close("final");
             if (this.stopping) void this.submit();
         }
       };
-      this.source = context.createMediaStreamSource(stream);
-      this.source.connect(node).connect(context.destination);
+      node.connect(context.destination);
       await context.resume();
-      if (!this.cancelled && this.stream)
+      if (!this.cancelled && this.stream && this.context === context)
         context.onstatechange = () => {
-          if (context.state !== "running") this.fail("recording");
+          if (this.context === context && context.state !== "running") this.fail("recording", "context");
         };
     } catch (error) {
       this.fail(
@@ -157,7 +190,7 @@ export class ExtendedRecorder {
   private stopInput() {
     this.node?.port.postMessage("stop");
     this.halt();
-    if (!this.drain) this.drain = setTimeout(() => this.fail("recording"), liveCapture.drainMs);
+    if (!this.drain) this.drain = setTimeout(() => this.fail("recording", "drain"), liveCapture.drainMs);
   }
   stop() {
     if (this.cancelled || this.stopping) return;

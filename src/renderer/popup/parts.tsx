@@ -1,18 +1,29 @@
 /**
  * TypeEase AI - Small building blocks of the floating assistant popup.
  *
- * The popup window never takes keyboard focus (so the selection in the other app stays intact), which
- * is why the language selector is a custom listbox instead of a native <select> (a native dropdown
- * would need focus), and tooltips are custom (a native title tooltip on a disabled button never shows).
+ * The popup opens without keyboard focus (so the selection in the other app stays intact), which is why the
+ * language selector is a custom listbox instead of a native <select> (a native dropdown would need focus),
+ * and tooltips are custom (a native title tooltip on a disabled button never shows).
  */
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Info, RotateCcw, Settings2, TextSelect, TriangleAlert, X } from "lucide-react";
+import {
+  memo,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Check, ChevronDown, Info, RotateCcw, Settings2, TextSelect, TriangleAlert, Undo2, X } from "lucide-react";
 import { cn } from "../../shared/ui/cn";
 import { diffStats, diffWords } from "../../shared/popup/diff";
 import { OUTPUT_LANGUAGES, type OutputLanguage } from "../../shared/ai/types";
+import { arrowTarget, moveInGroup, useSingleTabStop } from "./keyboard";
 import { primaryButton, secondaryButton } from "./styles";
 
-/** Hover tooltip that also works around disabled controls. */
+/** Tooltip on hover and on keyboard focus; also works around disabled controls. */
 export function Tooltip({
   label,
   children,
@@ -36,6 +47,8 @@ export function Tooltip({
         window.clearTimeout(timer.current);
         setOpen(false);
       }}
+      onFocus={() => document.documentElement.dataset.keyboard === "true" && setOpen(true)}
+      onBlur={() => setOpen(false)}
     >
       {children}
       {open && (
@@ -55,32 +68,74 @@ export function Tooltip({
 }
 
 /**
- * Output-language selector: a non-focusing listbox that opens upwards from the footer (a native <select>
- * would need keyboard focus, which the popup never takes). Frequently used choices come first; every other
+ * Output-language selector: a listbox that opens upwards from the footer and also works without keyboard focus.
+ * Once the popup has the focus, the list takes it: arrows, Home, End, typing a name, Enter and Escape. Frequently used choices come first; every other
  * language follows alphabetically with its own name, in a compact scrollable list.
  */
 export function LanguageSelect({
   value,
   disabled,
   onChange,
+  onOpen,
+  keyboard = false,
   maxListHeight = 168,
 }: {
   value: OutputLanguage;
   disabled: boolean;
+  /** The popup has keyboard focus. */
+  keyboard?: boolean;
+  /** Close any other open menu. Only one menu is open at a time. */
+  onOpen: () => void;
   onChange: (value: OutputLanguage) => void;
   /** The list must fit inside the card above the footer. */
   maxListHeight?: number;
 }) {
   const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const id = useId();
+  const typed = useRef({ text: "", at: 0 });
   const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const current = OUTPUT_LANGUAGES.find((l) => l.id === value) ?? OUTPUT_LANGUAGES[0];
 
+  const openList = () => {
+    onOpen();
+    typed.current.at = -Infinity; // A new list starts a new search.
+    setActive(Math.max(0, OUTPUT_LANGUAGES.findIndex((l) => l.id === value)));
+    setOpen(true);
+  };
+  const close = () => {
+    if (list.current?.contains(document.activeElement)) button.current?.focus();
+    setOpen(false);
+  };
+  const choose = (language: OutputLanguage) => {
+    close();
+    if (language !== value) onChange(language);
+  };
+
   // Opening scrolls the selected language into view (it may be far down the alphabetical list).
   useLayoutEffect(() => {
-    if (!open) return;
-    list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [open]);
+    if (open && keyboard) list.current?.focus({ preventScroll: true });
+  }, [open, keyboard]);
+  useLayoutEffect(() => {
+    if (open) list.current?.querySelectorAll('[role="option"]')[active]?.scrollIntoView({ block: "nearest" });
+  }, [open, active]);
+
+  const onListKey = (event: ReactKeyboardEvent) => {
+    const next = arrowTarget(event.key, active, OUTPUT_LANGUAGES.length);
+    if (next !== null) setActive(next);
+    else if (event.key === "Enter" || event.key === " ") choose(OUTPUT_LANGUAGES[active].id);
+    else if (event.key === "Escape") close();
+    else if (event.key === "Tab") return close(); // Tab goes on from the button.
+    else if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      const now = event.timeStamp;
+      typed.current = { text: (now - typed.current.at < 700 ? typed.current.text : "") + event.key.toLowerCase(), at: now };
+      const match = OUTPUT_LANGUAGES.findIndex((l) => l.label.toLowerCase().startsWith(typed.current.text));
+      if (match >= 0) setActive(match);
+    } else return;
+    event.preventDefault();
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -98,13 +153,19 @@ export function LanguageSelect({
   return (
     <div ref={root} className="relative">
       <button
+        ref={button}
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`Output language: ${current.label}`}
-        title={`Translate or keep the original language. Current choice: ${current.label}`}
+        title={value === "same" ? "Translate into another language" : `Translating into ${current.label}`}
         disabled={disabled}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => (open ? close() : openList())}
+        onKeyDown={(event) => {
+          if (open || !keyboard || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
+          event.preventDefault();
+          openList();
+        }}
         className={cn(
           "flex h-7 items-center gap-1 rounded-md border border-line px-2 text-label font-medium text-fg-muted",
           "transition-colors duration-150 hover:border-line-strong hover:bg-overlay hover:text-fg",
@@ -123,6 +184,10 @@ export function LanguageSelect({
           ref={list}
           role="listbox"
           aria-label="Output language"
+          tabIndex={0}
+          aria-activedescendant={`${id}-${active}`}
+          onKeyDown={onListKey}
+          data-no-outline
           style={{ maxHeight: Math.max(96, maxListHeight) }}
           className="absolute bottom-full left-0 z-20 mb-1.5 w-56 animate-fade-in overflow-y-auto rounded-lg border border-line-strong bg-surface-3 p-1 shadow-lg"
         >
@@ -144,11 +209,10 @@ export function LanguageSelect({
                 )}
                 <div
                   role="option"
+                  id={`${id}-${index}`}
                   aria-selected={selected}
-                  onClick={() => {
-                    setOpen(false);
-                    if (!selected) onChange(option.id);
-                  }}
+                  data-active={(keyboard && index === active) || undefined}
+                  onClick={() => choose(option.id)}
                   className={cn(
                     "flex h-7 items-center gap-2 rounded-md px-2 text-label text-fg-muted",
                     "hover:bg-overlay-strong hover:text-fg",
@@ -182,7 +246,7 @@ export function LanguageSelect({
  * Word diff between the ORIGINAL selection and the shown result: added words on a subtle green background,
  * removed words red and struck through, unchanged words plain. Hindi/CJK/RTL aware (see shared/popup/diff).
  */
-export function DiffView({ original, output }: { original: string; output: string }) {
+export const DiffView = memo(function DiffView({ original, output }: { original: string; output: string }) {
   const parts = useMemo(() => diffWords(original, output), [original, output]);
   const stats = useMemo(() => diffStats(parts), [parts]);
   return (
@@ -224,7 +288,7 @@ export function DiffView({ original, output }: { original: string; output: strin
       })}
     </>
   );
-}
+});
 
 /** Two-way switch between the result text and the comparison with the original. */
 export function ViewToggle({
@@ -236,6 +300,8 @@ export function ViewToggle({
   disabled: boolean;
   onToggle: () => void;
 }) {
+  const group = useRef<HTMLDivElement>(null);
+  useSingleTabStop(group);
   const option = (active: boolean, label: string) => (
     <button
       type="button"
@@ -254,8 +320,10 @@ export function ViewToggle({
   );
   return (
     <div
+      ref={group}
       role="radiogroup"
       aria-label="Result view"
+      onKeyDown={(event) => moveInGroup(event)?.click()}
       className="flex shrink-0 gap-0.5 rounded-md bg-surface-1 p-0.5"
     >
       {option(!showChanges, "Improved text")}
@@ -308,7 +376,7 @@ export function VariationChip({
 /** Three shimmering lines while the first token is on its way. */
 export function Skeleton({ label }: { label: string }) {
   return (
-    <div className="flex flex-col gap-2.5 py-1" aria-busy="true" aria-live="polite">
+    <div className="flex flex-col gap-2.5 py-1" aria-busy="true">
       <span className="text-label text-fg-subtle">{label}</span>
       <div className="skeleton-line w-[92%]" />
       <div className="skeleton-line w-[78%]" />
@@ -334,7 +402,9 @@ export function MessagePanel({
   onRetry,
   retryAt = null,
   onOpenSettings,
+  switchProvider,
   onOpenApp,
+  onRestore,
   onDismiss,
 }: {
   kind: "error" | "info";
@@ -344,13 +414,18 @@ export function MessagePanel({
   /** Rate limit: Retry stays disabled (with a countdown) until this time. */
   retryAt?: number | null;
   onOpenSettings?: () => void;
+  switchProvider?: boolean;
   onOpenApp?: () => void;
+  /** Show the last good result again. */
+  onRestore?: () => void;
   onDismiss: () => void;
 }) {
   const Icon = kind === "error" ? TriangleAlert : TextSelect;
   const waitSeconds = useCountdown(retryAt);
   return (
     <div
+      data-rest
+      tabIndex={-1}
       className="flex flex-1 flex-col items-start gap-3 px-4 pb-4 pt-3"
       role={kind === "error" ? "alert" : "status"}
     >
@@ -369,19 +444,32 @@ export function MessagePanel({
         </div>
       </div>
       <div className="mt-auto flex w-full items-center justify-end gap-1.5">
-        {onOpenApp && (
-          <button type="button" onClick={onOpenApp} className={secondaryButton}>
-            Open TypeEase AI
+        {onRestore ? (
+          <button type="button" onClick={onRestore} className={secondaryButton}>
+            <Undo2 className="size-3.5" aria-hidden="true" />
+            Previous result
           </button>
+        ) : (
+          <>
+            {onOpenApp && (
+              <button type="button" onClick={onOpenApp} className={secondaryButton}>
+                Open TypeEase AI
+              </button>
+            )}
+            <button type="button" onClick={onDismiss} className={secondaryButton}>
+              <X className="size-3.5" aria-hidden="true" />
+              Dismiss
+            </button>
+          </>
         )}
-        <button type="button" onClick={onDismiss} className={secondaryButton}>
-          <X className="size-3.5" aria-hidden="true" />
-          Dismiss
-        </button>
         {onOpenSettings && (
-          <button type="button" onClick={onOpenSettings} className={primaryButton}>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className={switchProvider ? secondaryButton : primaryButton}
+          >
             <Settings2 className="size-3.5" aria-hidden="true" />
-            Open Settings
+            {switchProvider ? "Choose provider" : "Open Settings"}
           </button>
         )}
         {onRetry && (

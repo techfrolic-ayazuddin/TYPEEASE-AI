@@ -3,7 +3,7 @@ const { app, BrowserWindow, nativeTheme } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const root = path.resolve(__dirname, "../..");
-const out = path.join(root, "release/stage14f/review");
+const out = path.resolve(process.env.TYPEEASE_QA_OUT || path.join(root, "out/review-check"));
 fs.mkdirSync(out, { recursive: true });
 app.setPath("userData", fs.mkdtempSync(path.join(out, "profile-")));
 app.disableHardwareAcceleration();
@@ -49,7 +49,7 @@ app.whenReady().then(async () => {
       await wait(350);
       if (!voice) {
         await act("fixture.popup({})");
-        await check(theme+" review hint","document.body.innerText.includes('Apply checks')");
+        await check(theme+" review hint","document.body.innerText.includes('Apply replaces your selected text')");
         await shot(theme+"-writing");
         const press = value => act("Array.from(document.querySelectorAll('button')).find(el => el.innerText.trim() === "+JSON.stringify(value)+").click()");
         await press("Tone ▾");
@@ -71,8 +71,8 @@ app.whenReady().then(async () => {
         await act("fixture.popup({selectionValid:false,applyStatus:'failed',applyMessage:'Write unconfirmed',applyAdvice:'The write could not be confirmed. Check the original editor and clipboard before copying or pasting.'})");
         await check(theme+" uncertain recovery", "document.body.innerText.includes('Check the original editor') && document.querySelector('button[aria-label^=Apply]').disabled && document.body.innerText.includes('Copy Instead')");
         await shot(theme+"-uncertain");
-        await act("fixture.popup({phase:'too-short',original:'Hello',output:''})");
-        await check(theme+" minimum","/3 words.*12 characters/.test(document.body.innerText)");
+        await act("fixture.popup({phase:'too-short',original:'123',output:''})");
+        await check(theme+" minimum","document.body.innerText.includes('Select at least one word')");
         continue;
       }
       await check(theme+" concealed",hidden+" && "+toggle+".getAttribute('aria-expanded')==='false'");

@@ -1,4 +1,3 @@
-import { feedback } from "../../../../../shared/editor-capability";
 /**
  * TypeEase AI - Settings → Apps (Stage 3): per-application detection rules.
  */
@@ -12,6 +11,7 @@ import type { AppMode, AppRuleRow } from "../../../../../shared/types/helper";
 import { Badge } from "../../../../../shared/ui/Badge";
 import { Button } from "../../../../../shared/ui/Button";
 import { Card } from "../../../../../shared/ui/Card";
+import { Disclosure } from "../../../../../shared/ui/Disclosure";
 import { Input } from "../../../../../shared/ui/Input";
 import { MenuPopover } from "../../../../../shared/ui/MenuPopover";
 import { SegmentedControl } from "../../../../../shared/ui/SegmentedControl";
@@ -21,17 +21,26 @@ import { useSettingsStore } from "../../../stores/settingsStore";
 import { SectionIntro, SettingRow, SettingsGroup } from "../SettingsPrimitives";
 
 const MODE_OPTIONS: Array<{ value: AppMode; label: string; hint: string }> = [
-  { value: "uia-auto", label: "Auto", hint: "Show the Improve button (UI Automation only)" },
+  {
+    value: "uia-auto",
+    label: "Auto",
+    hint: "Shows the Improve button. Never uses the clipboard to read text.",
+  },
   {
     value: "clipboard-auto",
     label: "Auto + clipboard",
-    hint: "UI Automation first, then the protected clipboard copy for apps that need it",
+    hint: "Shows the Improve button. If an app needs it, copies your selection for a moment and then restores your clipboard.",
   },
-  { value: "hotkey-only", label: "Shortcut", hint: "Use the capture shortcut instead of the Improve button" },
-  { value: "disabled", label: "Off", hint: "TypeEase AI does nothing in this app" },
+  { value: "hotkey-only", label: "Shortcut only", hint: "No Improve button. Use the capture shortcut." },
+  { value: "disabled", label: "Off", hint: "TypeEase AI does nothing in this app." },
 ];
 
 const MODE_LABEL = Object.fromEntries(MODE_OPTIONS.map((o) => [o.value, o.label])) as Record<AppMode, string>;
+
+/** The program itself and the other programs of the same app. */
+function programsOf(process: string, rows: AppRuleRow[] | null): string[] {
+  return [process, ...(rows?.find((row) => row.process === process)?.also ?? [])];
+}
 
 export function AppsSection() {
   const [rows, setRows] = useState<AppRuleRow[] | null>(null);
@@ -39,7 +48,6 @@ export function AppsSection() {
   const [newApp, setNewApp] = useState("");
   const [selectedApp, setSelectedApp] = useState("");
   const [adding, setAdding] = useState(false);
-  const [selectedQuery, setSelectedQuery] = useState("");
   const [confirmReset, setConfirmReset] = useState(false);
   const preferences = useSettingsStore((s) => s.settings.apps);
   const [writingApp, setWritingApp] = useState("");
@@ -60,12 +68,13 @@ export function AppsSection() {
 
   const setMode = async (process: string, mode: AppMode | null) => {
     try {
-      setRows(await window.electronAPI.apps.setMode(process, mode));
+      for (const program of programsOf(process, rows))
+        setRows(await window.electronAPI.apps.setMode(program, mode));
     } catch {
       toast({
         variant: "danger",
-        title: "Couldn't change the rule",
-        description: `${process} can't be changed.`,
+        title: "This app could not be changed",
+        description: "Try again.",
       });
     }
   };
@@ -73,7 +82,7 @@ export function AppsSection() {
   const addApp = async () => {
     const process = newApp.trim().toLowerCase();
     if (!/^[^\\/:*?"<>|]+\.exe$/.test(process)) {
-      toast({ variant: "warning", title: "Enter an executable name", description: "For example: slack.exe" });
+      toast({ variant: "warning", title: "Enter the program name", description: "For example: slack.exe" });
       return;
     }
     await setMode(process, "uia-auto");
@@ -81,7 +90,7 @@ export function AppsSection() {
     toast({
       variant: "success",
       title: `${process} added`,
-      description: "Choose how TypeEase AI should behave there.",
+      description: "You can now choose what TypeEase AI does there.",
     });
   };
 
@@ -89,8 +98,20 @@ export function AppsSection() {
     const q = query.trim().toLowerCase();
     return (rows ?? []).filter((r) => !q || r.name.toLowerCase().includes(q) || r.process.includes(q));
   }, [rows, query]);
-  const recent = filtered.filter((r) => r.lastSeen !== null);
-  const others = filtered.filter((r) => r.lastSeen === null);
+  const recent = filtered.filter((r) => !r.locked && r.lastSeen !== null);
+  const others = filtered.filter((r) => !r.locked && r.lastSeen === null);
+  const locked = filtered.filter((r) => r.locked);
+  // One line per app, also when an app has several programs.
+  const allowed = preferences.selectedApps
+    .filter(
+      (process) =>
+        !(rows ?? []).some((r) => r.also.includes(process) && preferences.selectedApps.includes(r.process)),
+    )
+    .map((process) => ({
+      process,
+      name: (rows ?? []).find((r) => r.process === process || r.also.includes(process))?.name ?? process,
+      programs: programsOf(process, rows).filter((p) => preferences.selectedApps.includes(p)),
+    }));
   const candidate = selectedAppCandidate(
     selectedApp,
     preferences.selectedApps,
@@ -100,86 +121,82 @@ export function AppsSection() {
 
   return (
     <div className="space-y-7">
-      <SectionIntro
-        title="Apps"
-        description="Choose how TypeEase AI behaves in each application. Changes apply immediately."
-      />
+      <SectionIntro title="Apps" description="Choose where TypeEase AI works. Changes apply at once." />
 
-      <SettingsGroup title="Selected applications">
+      <SettingsGroup title="Where TypeEase AI works">
         <SettingRow
-          title="Restrict to selected apps"
-          description="Only listed apps can use selection capture and voice shortcuts when restricted. Each field must pass safety checks. Manual Voice typing opens separately."
+          title="Only in apps I choose"
+          description="TypeEase AI ignores every other app, for writing and for voice shortcuts. The Voice typing window still opens."
           control={
             <Toggle
-              aria-label="Restrict to selected apps"
+              aria-label="Only in apps I choose"
               checked={preferences.restrictToSelected}
               onCheckedChange={(value) => update({ path: "apps.restrictToSelected", value })}
             />
           }
         />
-        <div className="space-y-3 p-5">
-          <div className="flex flex-wrap gap-2">
-            <AppPicker
-              label="Executable to allow"
-              rows={rows ?? []}
-              value={selectedApp}
-              onChange={setSelectedApp}
-              unavailable={(process) =>
-                selectedAppCandidate(process, preferences.selectedApps, rows ?? [], selection.appRules).reason
-              }
-            />
-            <Button
-              variant="secondary"
-              disabled={!rows || !candidate.allowed || adding}
-              onClick={async () => {
-                if (!candidate.allowed || adding) return;
-                setAdding(true);
-                try {
-                  if (
-                    await update({
-                      path: "apps.selectedApps",
-                      value: [...preferences.selectedApps, candidate.process],
-                    })
-                  ) {
-                    setSelectedApp("");
-                    setConfirmReset(false);
-                  } else toast({ variant: "danger", title: "Couldn't add the app. Please try again." });
-                } finally {
-                  setAdding(false);
+        {(preferences.restrictToSelected || preferences.selectedApps.length > 0) && (
+          <div className="space-y-3 p-5">
+            <div className="flex flex-wrap gap-2">
+              <AppPicker
+                label="App to allow"
+                rows={rows ?? []}
+                value={selectedApp}
+                onChange={setSelectedApp}
+                unavailable={(process) =>
+                  selectedAppCandidate(process, preferences.selectedApps, rows ?? [], selection.appRules)
+                    .reason
                 }
-              }}
-            >
-              Add app
-            </Button>
-          </div>
-          {selectedApp && candidate.reason && (
-            <p role="status" className="text-sm text-fg-muted">
-              {candidate.reason}
-            </p>
-          )}
-          <Input
-            aria-label="Search selected applications"
-            placeholder="Search selected apps"
-            value={selectedQuery}
-            onChange={(event) => setSelectedQuery(event.target.value)}
-          />
-          {preferences.selectedApps.length === 0 && (
-            <p className="text-sm text-fg-muted">
-              No selected apps. With restriction enabled, all external capture and Push-to-Talk are blocked.
-            </p>
-          )}
-          {preferences.selectedApps
-            .filter((process) => process.includes(selectedQuery.trim().toLowerCase()))
-            .map((process) => (
-              <div key={process} className="flex items-center justify-between gap-3 text-sm">
-                <span className="break-all text-fg">{process}</span>
+              />
+              <Button
+                variant="secondary"
+                disabled={!rows || !candidate.allowed || adding}
+                onClick={async () => {
+                  if (!candidate.allowed || adding) return;
+                  setAdding(true);
+                  try {
+                    if (
+                      await update({
+                        path: "apps.selectedApps",
+                        value: [
+                          ...new Set([...preferences.selectedApps, ...programsOf(candidate.process, rows)]),
+                        ],
+                      })
+                    ) {
+                      setSelectedApp("");
+                      setConfirmReset(false);
+                    } else toast({ variant: "danger", title: "Couldn't add the app. Please try again." });
+                  } finally {
+                    setAdding(false);
+                  }
+                }}
+              >
+                Add app
+              </Button>
+            </div>
+            {selectedApp && candidate.reason && (
+              <p role="status" className="text-small text-fg-muted">
+                {candidate.reason}
+              </p>
+            )}
+            {preferences.selectedApps.length === 0 && (
+              <p className="text-small text-fg-muted">
+                No apps chosen yet, so TypeEase AI does not work in any app right now.
+              </p>
+            )}
+            {allowed.map(({ process, name, programs }) => (
+              <div key={process} className="flex items-center justify-between gap-3 text-small">
+                <span className="min-w-0 break-words text-fg">
+                  {name} <span className="font-mono text-fg-subtle">{programs.join(", ")}</span>
+                </span>
                 <Button
+                  size="sm"
                   variant="secondary"
-                  aria-label={`Remove ${process}`}
+                  aria-label={`Remove ${name}`}
                   onClick={() =>
                     update({
                       path: "apps.selectedApps",
-                      value: preferences.selectedApps.filter((name) => name !== process),
+                      value: preferences.selectedApps.filter((item) => !programs.includes(item)),
                     })
                   }
                 >
@@ -187,126 +204,142 @@ export function AppsSection() {
                 </Button>
               </div>
             ))}
-          <Button
-            variant={confirmReset ? "danger" : "secondary"}
-            disabled={!preferences.selectedApps.length}
-            onClick={async () => {
-              if (!confirmReset) {
-                setConfirmReset(true);
-                return;
-              }
-              await update({ path: "apps.selectedApps", value: [] });
-              setConfirmReset(false);
-            }}
-          >
-            {confirmReset ? "Confirm clear selected apps" : "Clear selected apps"}
-          </Button>
-          {confirmReset && (
-            <Button variant="secondary" onClick={() => setConfirmReset(false)}>
-              Cancel
-            </Button>
-          )}
-        </div>
+            {preferences.selectedApps.length > 1 && (
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant={confirmReset ? "danger" : "ghost"}
+                  onClick={async () => {
+                    if (!confirmReset) {
+                      setConfirmReset(true);
+                      return;
+                    }
+                    await update({ path: "apps.selectedApps", value: [] });
+                    setConfirmReset(false);
+                  }}
+                >
+                  {confirmReset ? "Yes, remove all" : "Remove all"}
+                </Button>
+                {confirmReset && (
+                  <Button size="sm" variant="secondary" onClick={() => setConfirmReset(false)}>
+                    Cancel
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </SettingsGroup>
 
-      <SettingsGroup title="Default writing mode" description="Preferences choose the initial edit. They cannot allow a blocked app. Recording depends on the focused field. Apply and voice insertion require a fresh target check.">
+      <section className="space-y-2.5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0 flex-1 basis-72">
+            <h3 className="text-small font-semibold text-fg">How each app is handled</h3>
+            <p className="mt-0.5 text-small text-fg-subtle">
+              Auto shows the Improve button. Auto + clipboard also copies your selection for a moment where an app needs
+              it, then restores your clipboard.
+            </p>
+          </div>
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search apps"
+            aria-label="Search apps"
+            icon={<Search />}
+            containerClassName="w-56"
+          />
+        </div>
+      </section>
+
+      {recent.length > 0 && <RuleList title="Recently used" rows={recent} onChange={setMode} />}
+      <RuleList title={recent.length > 0 ? "Other apps" : undefined} rows={others} onChange={setMode} />
+      {filtered.length === 0 && rows && (
+        <p role="status" className="text-small text-fg-muted">
+          No app matches this search.
+        </p>
+      )}
+
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void addApp();
+        }}
+      >
+        <Input
+          value={newApp}
+          onChange={(e) => setNewApp(e.target.value)}
+          placeholder="Program name, such as slack.exe"
+          aria-label="Program name to add"
+          containerClassName="w-72"
+        />
+        <Button type="submit" variant="secondary">
+          <Plus />
+          Add another app
+        </Button>
+      </form>
+      <p className="text-small text-fg-subtle">
+        Apps that are not listed use Auto. Some apps do not share their selected text with other programs, so
+        TypeEase AI may not work everywhere.
+      </p>
+
+      <Disclosure title="Starting action" description="What TypeEase AI does first when its window opens.">
         <SettingRow
-          title="Global default"
-          description="Used when an app has no writing preference."
+          title="In every app"
           control={
             <WritingModeMenu
-              label="Global default writing mode"
+              label="Starting action in every app"
               value={preferences.globalWritingMode}
               onChange={(value) =>
-                update({
-                  path: "apps.globalWritingMode",
-                  value: DefaultWritingModeSchema.parse(value),
-                })
+                update({ path: "apps.globalWritingMode", value: DefaultWritingModeSchema.parse(value) })
               }
             />
           }
         />
         <SettingRow
-          title="Application override"
-          description="Choose or enter the executable name."
+          title="In one app"
+          description="Choose the app, then its action."
           control={
             <div className="flex flex-wrap justify-end gap-2">
               <AppPicker
-                label="Application executable for writing preference"
+                label="App with its own action"
                 rows={rows ?? []}
                 value={writingApp}
                 onChange={setWritingApp}
               />
               <WritingModeMenu
-                label="Default writing mode for application"
+                label="Starting action in this app"
                 allowGlobal
                 disabled={!/^[^\\/:*?"<>|]+\.exe$/i.test(executable)}
                 value={preferences.defaultWritingModes[executable] ?? ""}
-                onChange={(value) =>
-                  update({
-                    path: "apps.defaultWritingModes",
-                    value: {
-                      process: executable,
-                      mode: value === "" ? null : DefaultWritingModeSchema.parse(value),
-                    },
-                  })
-                }
+                onChange={async (value) => {
+                  const mode = value === "" ? null : DefaultWritingModeSchema.parse(value);
+                  for (const process of programsOf(executable, rows))
+                    if (!(await update({ path: "apps.defaultWritingModes", value: { process, mode } })))
+                      return false;
+                  return true;
+                }}
               />
             </div>
           }
         />
-      </SettingsGroup>
-      <SettingsGroup title="Detection">
-        <SettingRow
-          title="Minimum selection length"
-          description={`Controls button detection only. ${feedback("short").message} ${feedback("long").message}`}
-          control={
-            <SegmentedControl<number>
-              aria-label="Minimum selection length"
-              value={selection.minLength}
-              onChange={(value) => void update({ path: "selection.minLength", value })}
-              options={[1, 2, 3, 5].map((n) => ({ value: n, label: `${n} char${n === 1 ? "" : "s"}` }))}
-            />
-          }
-        />
-        <SettingRow
-          title="Apps without a rule"
-          description="Use UI Automation only. TypeEase AI never copies to the clipboard automatically in an unknown app."
-          control={<Badge variant="accent">Auto</Badge>}
-        />
-      </SettingsGroup>
+      </Disclosure>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <Input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search apps"
-          aria-label="Search apps"
-          icon={<Search />}
-          containerClassName="w-64"
-        />
-        <div className="flex-1" />
-        <Input
-          value={newApp}
-          onChange={(e) => setNewApp(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && void addApp()}
-          placeholder="app.exe"
-          aria-label="Executable name to add"
-          containerClassName="w-44"
-        />
-        <Button variant="secondary" onClick={() => void addApp()}>
-          <Plus />
-          Add app
-        </Button>
-      </div>
-
-      {recent.length > 0 && <RuleList title="Recently detected" rows={recent} onChange={setMode} />}
-      <RuleList title={recent.length > 0 ? "Other apps" : "Apps"} rows={others} onChange={setMode} />
-
-      <p className="text-small text-fg-subtle">
-        Terminals and password managers are always excluded for safety. Only apps listed as verified in the
-        compatibility notes have been tested; others use the same rules but may not expose their selection.
-      </p>
+      {locked.length > 0 && (
+        <Disclosure
+          title="Always off, for your safety"
+          description={`TypeEase AI never reads text in command windows and password managers (${locked.length} apps).`}
+        >
+          <ul className="grid gap-x-4 gap-y-2 p-5 text-small text-fg-muted sm:grid-cols-2">
+            {locked.map((row) => (
+              <li key={row.process} className="flex items-center gap-2">
+                <Lock className="size-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
+                {row.name}
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
     </div>
   );
 }
@@ -382,7 +415,7 @@ function AppPicker({
             <Input
               data-menu-search
               aria-label={`Search ${label.toLowerCase()}`}
-              placeholder="Search names or executables"
+              placeholder="Search apps"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
@@ -396,10 +429,10 @@ function AppPicker({
           )}
           {manual.success &&
             !rows.some((row) => row.process === manual.data) &&
-            item(manual.data, "Use this executable", unavailable?.(manual.data))}
+            item(manual.data, "Use this program", unavailable?.(manual.data))}
           {!matches.length && !manual.success && (
             <p role="status" className="px-3 py-2 text-small text-fg-muted">
-              No matches. Enter an executable such as notepad.exe.
+              No matches. You can type a program name, such as notepad.exe.
             </p>
           )}
         </MenuPopover>
@@ -426,7 +459,7 @@ function WritingModeMenu({
   const [saving, setSaving] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const { toast } = useToast();
-  const options = [...(allowGlobal ? [{ id: "", label: "Use global default" }] : []), ...ALL_ACTIONS];
+  const options = [...(allowGlobal ? [{ id: "", label: "Same as in every app" }] : []), ...ALL_ACTIONS];
   const choose = async (next: string) => {
     close();
     anchor.current?.focus();
@@ -435,7 +468,11 @@ function WritingModeMenu({
     try {
       if (!(await onChange(next))) throw new Error("Settings update failed");
     } catch {
-      toast({ variant: "danger", title: "Couldn't save the writing mode", description: "Please try again." });
+      toast({
+        variant: "danger",
+        title: "The starting action could not be saved",
+        description: "Please try again.",
+      });
     } finally {
       setSaving(false);
     }
@@ -458,7 +495,7 @@ function WritingModeMenu({
           }
         }}
       >
-        {options.find((option) => option.id === value)?.label ?? "Choose writing mode"}
+        {options.find((option) => option.id === value)?.label ?? "Choose an action"}
         <ChevronDown aria-hidden="true" className={cn(open && "rotate-180")} />
       </Button>
       {open && !disabled && (
@@ -488,14 +525,14 @@ function RuleList({
   rows,
   onChange,
 }: {
-  title: string;
+  title?: string;
   rows: AppRuleRow[];
   onChange: (process: string, mode: AppMode | null) => Promise<void>;
 }) {
   if (rows.length === 0) return null;
   return (
     <section className="space-y-2.5">
-      <h3 className="text-small font-semibold text-fg">{title}</h3>
+      {title && <h4 className="text-label font-medium text-fg-muted">{title}</h4>}
       <Card padding="none" className="divide-y divide-line-subtle">
         {rows.map((row) => (
           <RuleRow key={row.process} row={row} onChange={onChange} />
@@ -513,11 +550,11 @@ function RuleRow({
   onChange: (process: string, mode: AppMode | null) => Promise<void>;
 }) {
   return (
-    <div className="flex min-h-16 items-center gap-4 px-5 py-3">
+    <div className="flex min-h-16 flex-wrap items-center gap-x-4 gap-y-1.5 px-5 py-3">
       <span
         className={cn(
           "flex size-8 shrink-0 items-center justify-center rounded-md border border-line-subtle text-small font-semibold",
-          row.locked ? "bg-surface-2 text-fg-subtle" : "bg-accent-soft text-accent-fg",
+          "bg-accent-soft text-accent-fg",
         )}
         aria-hidden="true"
       >
@@ -525,7 +562,7 @@ function RuleRow({
       </span>
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-2 text-body font-medium text-fg">
-          <span className="truncate">{row.name}</span>
+          <span className="min-w-0 break-words">{row.name}</span>
           {row.source === "user" && (
             <Badge size="sm" variant="accent">
               Custom
@@ -534,37 +571,31 @@ function RuleRow({
         </p>
         <p className="truncate text-small text-fg-subtle">
           <span className="font-mono">{row.process}</span>
-          {row.lastSeen ? ` · seen ${relativeTime(row.lastSeen)}` : ""}
-          {row.locked ? ` · ${row.lockReason}` : row.note ? ` · ${row.note}` : ""}
+          {row.lastSeen ? ` · used ${relativeTime(row.lastSeen)}` : ""}
         </p>
       </div>
-      {row.locked ? (
-        <Badge variant="outline">
-          <Lock className="size-3" aria-hidden="true" />
-          Blocked for safety
-        </Badge>
-      ) : (
-        <div className="flex shrink-0 items-center gap-1.5">
-          {row.source === "user" && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Reset ${row.name} to the default (${MODE_LABEL[row.defaultMode]})`}
-              title={`Reset to default (${MODE_LABEL[row.defaultMode]})`}
-              onClick={() => void onChange(row.process, null)}
-            >
-              <RotateCcw />
-            </Button>
-          )}
-          <SegmentedControl<AppMode>
-            aria-label={`Mode for ${row.name}`}
-            value={row.mode}
-            onChange={(mode) => void onChange(row.process, mode)}
-            options={MODE_OPTIONS.map((o) => ({ ...o, label: o.label }))}
-            className="h-8 [&_button]:min-w-0 [&_button]:px-2.5 [&_button]:text-label"
-          />
-        </div>
-      )}
+      <div className="flex shrink-0 items-center gap-1.5">
+        {row.source === "user" && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Reset ${row.name} to the default (${MODE_LABEL[row.defaultMode]})`}
+            title={`Reset to default (${MODE_LABEL[row.defaultMode]})`}
+            onClick={() => void onChange(row.process, null)}
+          >
+            <RotateCcw />
+          </Button>
+        )}
+        <SegmentedControl<AppMode>
+          aria-label={`Mode for ${row.name}`}
+          value={row.mode}
+          onChange={(mode) => void onChange(row.process, mode)}
+          options={MODE_OPTIONS.map((o) => ({ ...o, label: o.label }))}
+          className="h-8 [&_button]:min-w-0 [&_button]:px-2.5 [&_button]:text-label"
+        />
+      </div>
+      {/* The full note, never cut off: it says what was tested and when the clipboard is used. */}
+      {row.note && <p className="basis-full pl-12 text-small text-fg-subtle">{row.note}</p>}
     </div>
   );
 }

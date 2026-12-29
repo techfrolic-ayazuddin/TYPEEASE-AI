@@ -201,7 +201,10 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
         TextReplaceResult result;
         try
         {
-            result = InsertVerified(request, app, ourSequence);
+            // Before the final check, so nothing slow stands between that check and the paste.
+            result = ClipboardVault.WaitUntilFree()
+                ? InsertVerified(request, app, ourSequence)
+                : Result(ReplaceOutcome.Failed, reason: FailureCodes.ClipboardBusy);
         }
         finally
         {
@@ -209,6 +212,24 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
         }
         return result with { ClipboardRestore = restore };
     }
+
+    /// <summary>
+    /// Read again for a short time when a busy editor has not shown the paste yet. Reading only: the paste is never
+    /// repeated. The staged clipboard text also stays in place meanwhile, so a late paste cannot pick up older content.
+    /// </summary>
+    internal static bool Confirm(Func<bool> applied, Func<bool> sameTarget, Action<TimeSpan> wait, Func<TimeSpan> elapsed)
+    {
+        while (!applied())
+        {
+            // Bounded by time, not by count: slow reads must not outlast the app's own request timeout.
+            if (elapsed() >= ConfirmBudget || !sameTarget()) return false;
+            wait(ConfirmPause);
+        }
+        return true;
+    }
+
+    internal static readonly TimeSpan ConfirmBudget = TimeSpan.FromMilliseconds(700);
+    internal static readonly TimeSpan ConfirmPause = TimeSpan.FromMilliseconds(100);
 
     internal static bool SelectionReadyForPaste(UiaReadResult read, TextReplaceParams request) =>
         !string.IsNullOrEmpty(request.RuntimeId) && read.Status == UiaStatus.Success &&
@@ -224,7 +245,8 @@ internal sealed class TextReplacer(UiaSelectionProvider uia, ClipboardSelectionP
 
         var pasted = InputSimulator.Paste();
         InputSimulator.Wait(TimeSpan.FromMilliseconds(request.PasteDelayMs));
-        if (pasted && VerifyApplied(request, app))
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        if (pasted && Confirm(() => VerifyApplied(request, app), () => TargetMatches(request), InputSimulator.Wait, () => clock.Elapsed))
             return Result(ReplaceOutcome.Applied, method: ReplaceMethod.Paste);
 
         // A delayed paste can still land. Never follow it with a second write.

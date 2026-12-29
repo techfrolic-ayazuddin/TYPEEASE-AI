@@ -102,7 +102,7 @@ export async function probe(win, helper, controller, settings) {
     assert.equal(await overlay.executeJavaScript("statusData.live"), 0);
     log("review", requests);
     await overlay.executeJavaScript(
-      '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==="Discard dictation").click()',
+      '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==="Discard recording").click()',
     );
     await until(() => controller.state.phase === "cancelled", "discard");
     log("PASS");

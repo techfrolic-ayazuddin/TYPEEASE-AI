@@ -11,7 +11,7 @@ internal static class VoicePaste
         format is 1 or 7 or 16 && snapshot.Items.Any(item => item.Format == 13)); // Unicode text synthesises ANSI/OEM/locale.
 
     internal static VoiceInsertResult Execute(Func<bool> valid, Func<ClipboardSnapshot> snapshotClipboard,
-        Func<uint> sequenceNow, Func<ClipboardSnapshot, uint> write,
+        Func<uint> sequenceNow, Func<ClipboardSnapshot, uint> write, Func<bool> clipboardFree,
         Func<ClipboardSnapshot, uint, RestoreOutcome> restore, Func<bool> pasteAndVerify)
     {
         ClipboardSnapshot? snapshot = null;
@@ -25,6 +25,7 @@ internal static class VoicePaste
             if (!CanRestore(snapshot) || !valid() || sequenceNow() != snapshot.SequenceNumber)
                 return new(false, "clipboard-or-target-changed");
             sequence = write(snapshot);
+            if (!clipboardFree()) return new(false, "clipboard-or-target-changed");
             // UIA/COM validation may take time. Recheck clipboard ownership after it returns too.
             if (sequenceNow() == sequence && valid() && sequenceNow() == sequence)
             {

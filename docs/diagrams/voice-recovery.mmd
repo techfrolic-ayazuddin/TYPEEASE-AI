@@ -1,0 +1,14 @@
+%% Recovery after a segment fails
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Hold results<br/>Preserve successful parts"]:::step
+  N2["Review gaps<br/>Identify missing pieces"]:::step
+  N1 --> N2
+  N3["User choice<br/>Copy, discard or retry"]:::step
+  N2 --> N3
+  N4["If retry chosen<br/>Confirm further requests"]:::step
+  N3 --> N4
+  N5["Retry eligible gaps<br/>Reassemble by index"]:::step
+  N4 --> N5
+  N6["Return to review<br/>Copy before expiry"]:::step
+  N5 --> N6

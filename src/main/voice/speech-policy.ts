@@ -64,6 +64,7 @@ export const failures = [
   "cancelled",
   "blocked",
   "too-short",
+  "invalid-audio",
 ] as const;
 export type Failure = (typeof failures)[number];
 export class SpeechError extends Error {

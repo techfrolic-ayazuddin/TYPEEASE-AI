@@ -1,5 +1,18 @@
 # Architecture
 
+## Release dependencies
+
+The packaged updater uses semver 7.8.6. The Windows build uses scoped minimatch 11.0.11 overrides. Production updates remain disabled. See [the release notes](RELEASE-NOTES-v1.1.1.md).
+
+## Connection availability
+
+The desktop main process requires a development build, a non-mock session, an unpackaged app and an explicit sign-in flag for ChatGPT. Packaged builds keep this path disabled even when the flag is set. API-key providers use separate settings and billing.
+
+## v1.1.1 recording startup
+
+After authorization the extended recorder resumes the silent worklet with no input connected. It attaches the live source only after two consecutive 128-frame advances. The first input block anchors capture. The worklet holds eight consecutive blocks before reporting readiness and draining those blocks. A clock jump during settling restarts that sequence within a bounded startup window. The setup watchdog, track checks, cancellation and session ownership apply throughout. At 16 kHz, each 128-frame step represents 8 ms. A forward gap after readiness terminates recording. The processor reports only a bounded operation, counters and numeric stack positions. The renderer stops tracks and closes the port and context. It cannot restore interrupted PCM that was never finalized. A retained transcript from completed provider work has a separate expiry and retry policy.
+
+
 The voice AudioWorklet checks absolute sample position. One repeated timestamp between two 128-frame callbacks is provisional until the next clock matches the total frames received. Stop or the duration cap during that interval discards unconfirmed data and reports discontinuity. The PCM sink, foreground and upload checks remain strict. [Clock evidence and unresolved startup failure](future/RECORDING-INTERRUPTION-ROOT-CAUSE.md).
 
 The writing popup can reuse one capture session for several actions. After Copy, the dismissal timer checks the session, the copied state and whether instructions are being edited. A new generation clears copied state so an earlier timer cannot close that request. See [Stage 15J.1](stages/STAGE-15J.1.md).
@@ -202,7 +215,7 @@ Every handler rejects calls that are not from the main window's top-level frame 
 general:    { launchAtStartup: false, closeToTray: true, minimizeToTray: false }
 language:   { interface: "en" }
 appearance: { theme: "dark", interfaceScale: 90 | 100 | 110, reduceMotion: false }
-selection:  { enabled, showButton, hotkeyEnabled, minLength: 2, pause, appRules, knownApps }   // Stages 2–3
+selection:  { enabled, showButton, hotkeyEnabled, minLength: 2 /* Improve button only */, pause, appRules, knownApps }   // Stages 2–3
 privacy:    { keepHistory: true }   // preference only; history arrives later
 ```
 
@@ -620,3 +633,39 @@ VoiceHold dispatches a complete first result to a verified classic Unicode Edit 
 [Performance review](stages/STAGE-15I.md). Dashboard and voice remain resident. The writing popup and selection button now create their BrowserWindows on demand and dispose after 60 seconds hidden. Showing cancels eviction. The popup preload subscribes before requesting state. Main validates the sending WebContents and main frame, then replays the latest state. Never tie recording, review or recovery lifetime to the writing window.
 
 Meter updates share one pending animation frame. Extended capture advances to PCM segment boundaries by spans. After synchronous IPC serialization the renderer wipes and drops the sent WAV before awaiting acceptance. Main retains recovery ownership. The native helper disposes the watched parent Process at shutdown. Dashboard totals share a query and reuse the language breakdown. Schema, provider scheduling and editor authority are unchanged.
+
+## Stage 15K.1C: Sign in with ChatGPT (development only)
+
+`src/main/chatgpt/` signs in with OpenAI's published OAuth flow. It is off unless a development copy starts with `TYPEEASE_CHATGPT_SIGN_IN=1`. Installed builds ignore the variable, because OpenAI has not confirmed that this app may offer ChatGPT plan usage to the public. When off, the code is not loaded and no IPC action exists. No writing request uses the account yet.
+
+The system browser does the sign-in. A listener on 127.0.0.1 waits for one answer and closes. The ID token is verified with Node's cryptography and then dropped. Access token, refresh token, account details, client ID and host ID are sealed with `safeStorage` in `chatgpt-account.json`, apart from the API keys in `secrets.json`. The renderer receives a `ChatGptState` without any of them. Renewals run one at a time and are saved before use. A failure never selects another provider.
+
+The code was written from the public documentation. Do not copy from or install OpenAI's DevKit: its licence is noncommercial. To remove the feature, delete the folder, `src/shared/chatgpt.ts`, `ChatGptDevPanel.tsx`, the `CHATGPT_*` channels, their preload block and the few lines in `index.ts`, `ipc.ts` and `AdvancedSection.tsx`.
+
+## Stage 15K.1B
+
+Keyboard use of the popup. It still opens without focus. The second press of the capture shortcut on the same selection calls `PopupController.enterKeyboard`, which starts no request. The helper moves the focus (`window.focus`) between two named windows only. Apply returns the focus to the captured editor first, then `text.replace` runs all its checks. Closing hides the popup after the editor has the focus.
+
+Never call `setFocusable` on the popup while it is visible and inactive: Electron then activates the next window in the stack, often the taskbar. `PopupWindow.setKeyboardFocus` hides the window for that change, and `close()` leaves the popup focusable until it is hidden.
+
+`validateLength` in `shared/popup/types.ts` is the single length rule: one letter to 4,000 characters. `isShortText` (fewer than three words or 12 characters) waits for the user to choose spelling or translation and adds `shortTextRules()` to the prompt.
+
+After eight seconds (`SLOW_REQUEST_MS`) the popup says that it is still working. The timer changes text only. Cancel aborts the request and brings back the last good result. Nothing is sent again without a click.
+
+Texts for users live in `ai/labels.ts`, `processing-route.ts`, `editor-capability.ts` and the provider registry. `tests/unit/readable-interface.test.ts` scans every text of the renderer for internal terms and raw codes.
+
+## Stage 15K.1A
+
+All windows share one Electron session, and a session has one permission handler. `windows/session-permissions.ts` denies everything and keeps a list of microphone grants per WebContents. Only the main window registers one, valid while a recording is armed.
+
+Both recording engines share one recovery contract (`shared/recovery.ts`). VoiceSession owns a standard clip, SegmentJob owns extended segments. The five-minute window starts once. Focus loss stops capture and keeps the clip without a request. Retry and Transcribe need a click, with a confirmation when a charge is possible. Recovered text is for review and Copy only. App policy, password fields, the secure desktop, lock, sleep and Cancel still erase the audio.
+
+The worklet announces Listening after eight consecutive render blocks with the source attached. A clock jump before that restarts the count. A later jump still ends the recording and reports a fixed fault code.
+
+The extended recorder can reuse one suspended AudioContext in the overlay. The worklet module loads once per context. Every attempt still obtains its own stream, source, node, message port and PCM sink. A normal final transfer or an acknowledged active cancellation can retire a running context after track teardown. Faults, initialization cancellation, a new start during retirement, page hide or a 500 ms retirement timeout close the affected context. A suspended context holds no open input. Recovery audio follows its separate five-minute ownership rule. The eight-block start check and post-start clock fault still apply.
+
+With Voice Typing disabled at startup the overlay is deferred. Enabling it creates the overlay before use. The dashboard keeps its window. Unfiltered history counts skip the search join. The usage repository caches an isolated copy of aggregate stats for the local week and invalidates it on write or pruning.
+
+The helper waits for other clipboard readers between staging text and its last target check, then pastes once and reads the result for a bounded time. For its own Alt shortcut it sends one unassigned key while Alt is held, so that the target does not open its menu.
+
+`history:copy` takes an entry id and a field name. Main reads the text and copies it through the helper.

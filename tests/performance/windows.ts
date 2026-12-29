@@ -20,7 +20,7 @@ async function test() {
   setTimeout(() => {
     console.error("watchdog");
     app.exit(1);
-  }, 95000).unref();
+  }, 120000).unref();
   process.on("uncaughtException", (e) => {
     console.error(e);
     app.exit(1);
@@ -36,11 +36,16 @@ async function test() {
   );
   session.defaultSession.setPermissionRequestHandler((_, __, done) => done(false));
   const original = listeners();
-  const popup = new PopupWindow((action) => assert.equal(action.type, "resize"));
+  const flow = process.argv.includes("--workflow");
+  const actions: string[] = [];
+  const popup = new PopupWindow((action) => {
+    if (flow && action.type !== "resize") actions.push(action.type);
+    else assert.equal(action.type, "resize");
+  });
   const button = new SelectionButtonWindow(() => assert.fail());
   assert.equal(BrowserWindow.getAllWindows().length, 0);
   let active;
-  for (let i = 0; i < 51; i++) {
+  for (let i = 0; i < (flow ? 10 : 101); i++) {
     const start = Date.now();
     const output = "Blue seven " + i;
     popup.send({ ...INITIAL_POPUP_STATE, visible: true, phase: "result", output, original: "Blue seven" });
@@ -67,9 +72,60 @@ async function test() {
     active ??= listeners();
     assert.deepEqual(listeners(), active);
     console.log(i, Date.now() - start);
+    if (flow) {
+      const wc = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes("popup/index.html"))!.webContents;
+      const run = (expr: string) => wc.executeJavaScript(expr);
+      const result = { ...INITIAL_POPUP_STATE, visible: true, phase: "result" as const, output, original: "Blue seven" };
+      const find = async (expr: string) => {
+        const until = performance.now() + 3000;
+        while (!(await run(expr))) {
+          assert(performance.now() < until, expr);
+          await wait(2);
+        }
+      };
+      const samples: Record<string, number> = {};
+      const time = async (key: string, work: () => Promise<void>) => {
+        const t = performance.now();
+        await work();
+        samples[key] = performance.now() - t;
+      };
+      const click = (selector: string, action: string) => time(action, async () => {
+        await run(selector + ".click()");
+        const until = performance.now() + 3000;
+        while (!actions.length && performance.now() < until) await wait(2);
+        assert.equal(actions.shift(), action);
+      });
+      await time("dropdown", async () => {
+        await run('document.querySelector("[aria-haspopup=listbox]").click()');
+        await find('!!document.querySelector("[role=option]")');
+      });
+      await click('[...document.querySelectorAll("[role=option]")].find(el=>el.textContent.includes("Hindi"))', "set-output-language");
+      await click('document.querySelector("button[title^=Copy]")', "copy");
+      await click('document.querySelector("button[aria-label^=Apply]")', "apply");
+      popup.send({ ...result, alternatives: [{ id: "variation-1", label: "Sample" }], alternativesStatus: "ready" });
+      const alternative = '[...document.querySelectorAll("button")].find(el=>el.textContent.includes("Sample"))';
+      await find("!!" + alternative);
+      await click(alternative, "select-alternative");
+      await time("switch", async () => {
+        popup.send({ ...result, output: "Different wording" });
+        await find('document.body.innerText.includes("Different wording")');
+      });
+      await time("stream", async () => {
+        for (let n = 1; n <= 50; n++) popup.send({ ...result, output: "Blue ".repeat(n) + "chunk" + n, phase: "streaming" });
+        await find('document.body.innerText.includes("chunk50")');
+      });
+      await time("diff", async () => {
+        popup.send({ ...result, original: "Old words ".repeat(1000), output: "New words ".repeat(1000), showChanges: true });
+        await find('document.querySelector("ins")?.innerText.length > 9000');
+      });
+      const t = performance.now();
+      popup.hide();
+      samples.hide = performance.now() - t;
+      console.log(JSON.stringify(samples));
+    }
     button.hide();
-    popup.hide();
-    if (i === 49) {
+    if (!flow) popup.hide();
+    if (i === 99) {
       await wait(61000);
       assert.equal(BrowserWindow.getAllWindows().length, 0);
       assert.deepEqual(listeners(), original);

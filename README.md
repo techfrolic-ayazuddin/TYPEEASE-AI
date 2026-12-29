@@ -1,108 +1,79 @@
-<img src="resources/icon.png" alt="TypeEase AI logo" width="64">
+<img src="resources/icon.png" alt="TypeEase AI" width="64">
 
 # TypeEase AI
 
-**Write Anywhere. Improve Everywhere.**
+Select text in a Windows app, improve or translate it, then review the result before you **Apply** or **Copy**. Voice Typing turns speech into text using the transcription provider you configure.
 
-Voice Typing in v1.1.0 works best for short passages. Stop well before two minutes. Reaching the recording limit can discard the audio. Extended dictation is under local testing for v1.1.1.
+**v1.1.1 experimental prerelease** for Windows x64. The installer is unsigned. Check its SHA-256 before opening it. ChatGPT sign-in is disabled in the installed app.
 
-The [local development changes](docs/stages/STAGE-15B.md) keep two minutes as the default and finish a usable clip for review at the limit. The [performance review](docs/stages/STAGE-15I.md) covers startup, voice capture and memory limits. The published installer is unchanged.
+**[Download for Windows x64](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.1.1/TypeEase-AI-Setup-1.1.1.exe)** · [SHA-256](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.1.1/SHA256SUMS-v1.1.1.txt) · [Release notes](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.1.1) · [Product website](https://typeeaseai.netlify.app/)
 
-The [local application checks](docs/stages/STAGE-15J.1.md) cover the writing popup fix and generated dictation. Real microphone and editor compatibility checks remain open.
+[![Watch the silent 55-second TypeEase AI walkthrough](docs/media/walkthrough.gif)](https://raw.githubusercontent.com/techfrolic-ayazuddin/TYPEEASE-AI/main/docs/media/walkthrough.mp4)
 
-TypeEase AI is a Windows desktop writing assistant. Select text in an editor to open the writing popup, or hold your Push-to-Talk shortcut to dictate. Review the result before copying it or applying it to a verified target.
+The walkthrough shows the v1.1 setup guide, an earlier popup translating and applying an edit, and the voice settings. The Windows installer is unsigned. Verify its SHA-256 before running it. The earlier [v1.1.0 release](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.1.0) has a shorter recording limit.
 
-## Download for Windows
+## What's new in v1.1.1
 
-[Download TypeEase AI for Windows x64](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.0.0/TypeEase-AI-Setup-1.0.0.exe) · [Release notes](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.0.0) · [SHA-256 checksums](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.0.0/SHA256SUMS.txt)
+A previous recording stopped just after Listening began. Generated audio checks passed, but the original failure remains unexplained. Long sessions can increase memory use. Windows installation and upgrade checks are pending.
 
-The v1.0.0 prerelease installer is unsigned and is 180,137,013 bytes. Windows may show a publisher or SmartScreen warning.
+Version 1.1.1 adds a three-step setup guide with an offline example, a keyboard-accessible writing popup, and explicit spelling or translation for short selections. Voice Typing adds Lock, experimental extended dictation up to 15 minutes, Smart Formatting and review of recoverable recordings or partial transcripts. See the [changelog](CHANGELOG.md) and [release notes](docs/RELEASE-NOTES-v1.1.1.md).
 
-## Key features
+## Writing and languages
 
-### Improve, fix grammar and rewrite
+Improve a draft, fix grammar, change tone, shorten or expand text, or compare rewrites. Translate into another language or use **Hindi script** to switch between Roman Hindi and Devanagari. Smart Reply, Summarize and Explain offer results you can copy. Writing Style, Custom AI Instructions and Personal Dictionary let you set preferences.
 
-Polish a draft, fix grammar and spelling, or choose Professional or Friendly. The More menu offers additional actions such as Simplify, Shorten, Expand and Rewrite. Compare variations before using a result.
+[![Improve a draft using a prepared sample and mock provider](docs/media/draft-demo.gif)](https://typeeaseai.netlify.app/media/improve-writing.webm)
 
-### Translate and transliterate
+## Voice Typing and shortcuts
 
-Choose an output language in the popup, or explicitly switch between Roman Hindi and Devanagari. Review language output before using it.
+| Action | Shortcut |
+| --- | --- |
+| Capture selected text | **Ctrl + Alt + Space** by default. Press again to focus the writing popup. |
+| Push-to-Talk | Hold **Ctrl + Space**, wait for Listening, speak, then release. |
+| Hands-free | Assign a separate combination in Settings → Shortcuts. Press once to start and again to stop. |
 
-### Smart Reply, Summarize and Explain
+All three shortcuts can be changed. The voice overlay also offers Lock, Stop and Cancel when applicable. Use [the compatibility matrix](docs/compatibility-matrix.md) to check where verified insertion is available. Extended recording uses separate requests and remains experimental.
 
-Draft a reply, condense a long selection or ask for a plain-language explanation. Copy the result when you are ready to use it. You send replies from your own app.
+[![Configure spoken and output languages in a disposable profile](docs/media/voice-languages-demo.gif)](https://typeeaseai.netlify.app/media/voice-settings-preview.webm)
 
-### Personalize your writing
+More demos are in the [User Guide](docs/USER-GUIDE.md) and [media library](docs/media).
 
-Set a preferred style, add custom instructions or protect terms with your personal dictionary. Settings also include app controls, shortcuts, themes and history.
+[![Translate a selection and apply it, 26 seconds](docs/media/selection-demo.gif)](https://typeeaseai.netlify.app/media/TypeEase-AI-Hero-Clean.mp4)
 
-### Voice typing
+[![Switch AI providers, 13 seconds](docs/media/providers-demo.gif)](https://typeeaseai.netlify.app/media/ai-providers.webm)
 
-Hold your configured shortcut to dictate using OpenAI or Groq. Use Copy when TypeEase cannot verify a safe insertion target. Supported targets and behavior vary by editor. [Compatibility matrix](docs/compatibility-matrix.md)
+## Install and set up
 
-## Application preview
+1. Compare the downloaded installer with its published checksum. In PowerShell, run `Get-FileHash .\TypeEase-AI-Setup-1.1.1.exe -Algorithm SHA256`.
+2. Install for your Windows account. Open TypeEase AI from Start and follow the guide. Choose an AI provider, add your own API key and select a model.
+3. In a blank Notepad test document, select a sentence, press the capture shortcut and choose Improve or Fix Grammar. Use Apply if available or Copy and paste yourself.
 
-![TypeEase AI writing popup showing an illustrative English-to-Hindi result](docs/media/translation.png)
+**Writing providers** include OpenAI, OpenRouter, Gemini, Anthropic, Alibaba Qwen, Z.ai, DeepSeek, Groq, Grok (xAI), Cerebras, Mistral and a custom OpenAI-compatible endpoint. **Transcription** uses OpenAI or Groq with separate provider and model settings. Provider charges and limits apply.
 
-![TypeEase AI provider settings captured in an isolated profile](docs/media/ai-providers.png)
+## Privacy and limitations
 
-The translation screenshot shows an illustrative mock result. The writing popup video uses synthetic text and an offline mock provider. Settings previews use an isolated profile. The gallery includes mock and illustrative demonstrations. [Writing popup video](docs/media/improve-writing.webm) · [Provider settings video](docs/media/ai-providers.webm) · [Full demonstration gallery](docs/media)
+New profiles start with History and automatic voice insertion off. Saved API keys use Windows-backed encryption. Requested writing sends the selected text and relevant preferences to your chosen provider. Voice transcription sends recorded audio after Stop, and optional conversion can send the transcript to the writing provider. Local writing history, if enabled, is unencrypted. Copy changes the clipboard. Password fields and restricted apps are blocked.
 
-## Quick installation
+Review results and keep important dictation short. Physical first-hold reliability, long-session memory and compatibility across editors are still under verification. Word, Teams and browser composers may require Copy and manual paste where recording itself is permitted.
 
-Compare the installer's SHA-256 with the release checksum. Run the installer, then open TypeEase AI from the Start menu. In **Settings → AI**, select a provider, configure your own API key and test the connection. Editing and voice can use different providers. [User Guide](docs/USER-GUIDE.md)
+## Build from source
 
-## Getting Started for Developers
-
-Use Windows x64, Git, Node.js 22.12 or later with npm, and the .NET 10 SDK. The SDK is needed for building and testing the native Windows helper. Installer users can follow the installation steps above.
+Use Windows x64, Node.js with npm and the .NET 10 SDK. Run these from the repository root.
 
 ```powershell
-git clone https://github.com/techfrolic-ayazuddin/TYPEEASE-AI.git
-cd TYPEEASE-AI
-npm ci
+npm install
 npm run dev
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm run dist
 ```
 
-`npm run dev` prepares the native helper through the predev script. Run the rest of the commands from the repository root.
+Exit the development app before packaging. Use a disposable Windows session for integration tests. Keep generated installers outside Git.
 
-| Command | Purpose |
-| --- | --- |
-| `npm run build` | Type-check and build the Electron application for production. |
-| `npm test` | Run the JavaScript and TypeScript automated tests. |
-| `npm run native:test` | Run the .NET helper tests. Use a disposable Windows session because some tests exercise the clipboard. |
-| `npm run typecheck` | Check TypeScript types. |
-| `npm run lint` | Run ESLint. |
-| `npm run dist` | Generate and verify the Windows x64 installer in `release/`. |
+## Documentation and license
 
-## Technology and documentation
-
-Electron, React, TypeScript and Vite power the desktop app. A C#/.NET helper handles native Windows integration.
-
-- [Software Design Document](docs/SDD.md) and [PDF](docs/TYPEEASE-AI-SOFTWARE-DESIGN-DOCUMENT.pdf)
-- [User Guide](docs/USER-GUIDE.md) and [compatibility matrix](docs/compatibility-matrix.md)
-- [Architecture](docs/architecture.md) and [IPC protocol](docs/ipc-protocol.md)
-
-## Built with Codex
-
-See the [Codex Evidence Pack](docs/codex-evidence/README.md) for development, testing and release evidence. See the [product website](https://typeeaseai.netlify.app/) for feature walkthroughs. Confirm editor compatibility before using Apply or automatic voice insertion in a new app. Use Copy when target verification is unavailable.
-
-## License
-
-[MIT](LICENSE)
-
-
-## Stage 15C offline capture
-
-Standard dictation remains limited to two minutes and 8 MiB per recording. The development check `node tests/audio/check.cjs` uses generated audio in Electron to verify WAV boundaries through 15 minutes. It requires no microphone or provider account.
-
-## Stage 15D offline transcription
-
-The development branch tests up to 15 minutes of generated WAV audio through simulated OpenAI and Groq requests. Standard Voice Typing uses one WebM file and stops at two minutes or 8 MiB. Run `npx --no-install vitest run tests/unit/segmented-transcription.test.ts` for the offline checks.
-
-## Stage 15E dictation recovery
-
-In this development build, a failed optional voice formatting step keeps the original for five minutes. Copy it or retry formatting when available. A retry can cost extra. Extended dictation also supports timed gaps and individual audio retries.
-
-## Extended dictation (Beta)
-
-In the local development app, open Voice typing and select 5, 10 or 15 minutes under Extended dictation. Select 2 minutes to return to standard recording. Stop or the selected limit starts transcription. Each minute or part of a minute can generate a separate paid request. Extended results require review and explicit Copy. Copy important text before the five-minute review expires. Discard ends recovery immediately. Physical microphone and live provider acceptance are pending. The published v1.1.0 installer is unchanged.
+- [User Guide](docs/USER-GUIDE.md) · [Compatibility](docs/compatibility-matrix.md) · [Changelog](CHANGELOG.md)
+- [Software Design Document PDF](docs/TYPEEASE-AI-SOFTWARE-DESIGN-DOCUMENT.pdf) · [Editable Markdown](docs/SDD.md) · [Architecture diagrams](docs/diagrams/README.md)
+- [Built with Codex · Competition Evidence Pack](docs/codex-evidence/README.md) · [MIT license](LICENSE)

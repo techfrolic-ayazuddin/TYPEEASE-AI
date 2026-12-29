@@ -5,7 +5,8 @@ import { PttController, type PttNative } from "../src/main/voice/ptt-controller"
 import { VoiceSession } from "../src/main/voice/voice-session";
 import { FileTranscriber } from "../src/main/voice/transcription";
 import { PcmCapture } from "../src/renderer/main/voice/pcm-capture";
-import { rate } from "../src/shared/capture-policy";
+import { captureFaults, rate } from "../src/shared/capture-policy";
+import { PttEventSchema } from "../src/shared/voice-ptt";
 
 const rect = { x: 0, y: 0, width: 800, height: 600 };
 function setup(
@@ -146,7 +147,7 @@ describe("live extended dictation", () => {
     f.release();
     await f.deliver(180);
     expect(f.native.insertVoice).toHaveBeenCalledTimes(1);
-    expect(f.host.state.message).toContain("cannot safely accept");
+    expect(f.host.state.message).toContain("cannot take the full text");
     expect(f.host.reveal()?.original).toBe("clip1 clip2 clip3");
   });
 
@@ -276,14 +277,16 @@ describe("live extended dictation", () => {
     expect(send).toHaveBeenCalledTimes(10);
     host.cancel();
   });
-  it("cancels a manual recording on blur without contacting the helper", async () => {
+  it("stops a manual recording on blur without contacting the helper or a provider", async () => {
     const { start, host, native, send } = setup();
     const session = await start("manual");
     expect(native.beginVoice).not.toHaveBeenCalled();
     host.manualBlur();
     await host.stop(session);
-    expect(host.state.phase).toBe("cancelled");
+    expect(host.state.phase).toBe("stopping");
     expect(send).not.toHaveBeenCalled();
+    host.cancel();
+    expect(host.state.phase).toBe("cancelled");
   });
   it.each([
     "ended",
@@ -313,12 +316,45 @@ describe("live extended dictation", () => {
     expect(voice.isActive).toBe(false);
     expect(send).not.toHaveBeenCalled();
   });
+  it.each(captureFaults)("a recorder fault (%s) never uploads, inserts or keeps a partial recording", async (fault) => {
+    const { host, start, release, send, native, voice, copy, down } = setup();
+    const session = await start();
+    await vi.advanceTimersByTimeAsync(90000);
+    release();
+    // One verified minute was already handed over when the recorder failed.
+    const capture = new PcmCapture(session, 900);
+    const block = new Float32Array(rate).fill(0.5);
+    for (let i = 0; i < 90; i++) capture.write(i * rate, block);
+    const [first] = capture.stop();
+    expect(await host.report({ session, type: "segment", file: first })).toBe(true);
+    await host.report({ session, type: "error", reason: "recording", fault });
+    expect(host.state.phase).toBe("error");
+    expect(host.state.recovery).toBeUndefined();
+    expect(host.reveal()).toBeNull();
+    expect(voice.isActive).toBe(false);
+    expect(await host.report({ session, type: "finalized", stopFrame: 90 * rate })).toBeFalsy();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(send).not.toHaveBeenCalled();
+    expect(native.insertVoice).not.toHaveBeenCalled();
+    expect(copy).not.toHaveBeenCalled();
+    expect(first.audio.every((byte) => byte === 0)).toBe(true);
+    // The next hold starts normally.
+    down(true);
+    expect(await start("manual")).not.toBe(session);
+    host.cancel();
+  });
+  it("accepts only fixed fault codes from the voice window", () => {
+    const event = { type: "error", session: "12345678-1234-4234-8234-123456789abc", reason: "recording" };
+    expect(PttEventSchema.safeParse({ ...event, fault: "gap" }).success).toBe(true);
+    for (const extra of [{ fault: "C:/Users/someone" }, { fault: "gap", message: "text" }, { locations: [":1:2"] }])
+      expect(PttEventSchema.safeParse({ ...event, ...extra }).success).toBe(false);
+  });
   it("warns when the clock reaches the limit with materially fewer samples", async () => {
     const { host, start, deliver } = setup(5);
     await start("manual");
     await vi.advanceTimersByTimeAsync(301000);
     await deliver(280);
-    expect(host.state.message).toContain("Check for missing speech");
+    expect(host.state.message).toContain("Check for missing words");
     expect(host.reveal()?.original).toContain("clip5");
     host.cancel();
   });
@@ -362,7 +398,7 @@ describe("live extended dictation", () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(host.reveal()).toBeNull();
   });
-  it("allows eight slow request waves after a full recording, then expires", async () => {
+  it("expires after eight slow request waves and lets a fresh hold start without old audio", async () => {
     const { host, start, deliver, send } = setup(15, async (n) => {
       await new Promise((resolve) => setTimeout(resolve, 50000));
       return Response.json({ text: "part" + n });
@@ -377,6 +413,14 @@ describe("live extended dictation", () => {
     expect(host.reveal()?.original).toContain("part14 part15");
     await vi.advanceTimersByTimeAsync(300001);
     expect(host.reveal()).toBeNull();
+    const fresh = await start("hold");
+    expect(fresh).not.toBe(session);
+    expect(host.state.phase).toBe("listening");
+    expect(host.state.recovery).toBeUndefined();
+    expect(await host.report({ session, type: "error", reason: "recording" })).toBeUndefined();
+    expect(host.state.session).toBe(fresh);
+    expect(host.state.phase).toBe("listening");
+    expect(send).toHaveBeenCalledTimes(15);
     host.cancel();
   });
   it("keeps repeated words and multilingual boundary tokens in recording order", async () => {

@@ -27,6 +27,8 @@ const electronAPI: ElectronAPI = {
   voice: {
     arm: () => ipcRenderer.invoke(IpcChannels.VOICE_ARM),
     transcribe: (payload) => ipcRenderer.invoke(IpcChannels.VOICE_TRANSCRIBE, payload),
+    retry: (payload) => ipcRenderer.invoke(IpcChannels.VOICE_RETRY, payload),
+    recovery: () => ipcRenderer.invoke(IpcChannels.VOICE_RECOVERY),
     improve: (payload) => ipcRenderer.invoke(IpcChannels.VOICE_IMPROVE, payload),
     cancel: () => ipcRenderer.invoke(IpcChannels.VOICE_CANCEL),
     copy: (which) => ipcRenderer.invoke(IpcChannels.VOICE_COPY, which),
@@ -65,6 +67,23 @@ const electronAPI: ElectronAPI = {
     listModels: (providerId, force) => ipcRenderer.invoke(IpcChannels.AI_LIST_MODELS, { providerId, force }),
     onState: (callback) => subscribe(IpcChannels.AI_STATE_CHANGED, callback),
   },
+  chatgpt: {
+    plan: (command) => {
+      if (!["state","cancel"].includes(command.type) && !navigator.userActivation.isActive)
+        return Promise.reject(new Error("Use a visible control."));
+      return ipcRenderer.invoke(IpcChannels.PLAN_COMMAND, command);
+    },
+    onPlan: (callback) => subscribe(IpcChannels.PLAN_EVENT, callback),
+    getState: () => ipcRenderer.invoke(IpcChannels.CHATGPT_GET_STATE),
+    // Only a click or key press may open the browser.
+    connect: () =>
+      ipcRenderer.invoke(navigator.userActivation.isActive ? IpcChannels.CHATGPT_CONNECT : IpcChannels.CHATGPT_GET_STATE),
+    cancel: (attempt) => ipcRenderer.invoke(IpcChannels.CHATGPT_CANCEL, attempt),
+    refresh: () => ipcRenderer.invoke(IpcChannels.CHATGPT_REFRESH),
+    disconnect: () => ipcRenderer.invoke(IpcChannels.CHATGPT_DISCONNECT),
+    forget: () => ipcRenderer.invoke(IpcChannels.CHATGPT_FORGET),
+    onState: (callback) => subscribe(IpcChannels.CHATGPT_STATE_CHANGED, callback),
+  },
   settings: {
     get: () => ipcRenderer.invoke(IpcChannels.SETTINGS_GET),
     set: (update) => ipcRenderer.invoke(IpcChannels.SETTINGS_SET, update),
@@ -81,12 +100,17 @@ const electronAPI: ElectronAPI = {
     getDebug: () => ipcRenderer.invoke(IpcChannels.SELECTION_GET_DEBUG),
     onDetected: (callback) => subscribe(IpcChannels.SELECTION_DETECTED, callback),
     clear: () => ipcRenderer.invoke(IpcChannels.SELECTION_CLEAR),
+    copy: () =>
+      navigator.userActivation.isActive ? ipcRenderer.invoke(IpcChannels.SELECTION_COPY) : Promise.resolve(false),
     setStrategy: (strategy) => ipcRenderer.invoke(IpcChannels.SELECTION_SET_STRATEGY, strategy),
   },
   history: {
     list: (params) => ipcRenderer.invoke(IpcChannels.HISTORY_LIST, params),
     get: (id) => ipcRenderer.invoke(IpcChannels.HISTORY_GET, { id }),
     delete: (id) => ipcRenderer.invoke(IpcChannels.HISTORY_DELETE, { id }),
+    // Only a click or key press may write to the clipboard.
+    copy: (id, field) =>
+      navigator.userActivation.isActive ? ipcRenderer.invoke(IpcChannels.HISTORY_COPY, { id, field }) : Promise.resolve(false),
     clear: () => ipcRenderer.invoke(IpcChannels.HISTORY_CLEAR),
     stats: () => ipcRenderer.invoke(IpcChannels.HISTORY_STATS),
   },

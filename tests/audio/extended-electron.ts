@@ -21,6 +21,9 @@ const startToggle = process.argv.includes("--toggle");
 const edit = process.argv.includes("--edit");
 const realtime = process.argv.includes("--timing");
 const profiling = process.argv.includes("--profile");
+// Real-time sessions of the same length, one after another: --sessions=8 --seconds=300 --sample. For the memory trend.
+const option = (name: string) => Number(process.argv.find(s=>s.startsWith("--"+name+"="))?.split("=")[1] ?? 0);
+const sessions = option("sessions"), sessionSeconds = option("seconds") || 300;
 const idleProbe=Number(process.argv.find(s=>s.startsWith("--idle="))?.split("=")[1]??0);
 const stress = process.argv.includes("--stress");
 const settle = process.argv.includes("--settle");
@@ -30,6 +33,7 @@ const defaultLimit = process.argv.includes("--default-limit");
 const limits = process.argv.includes("--limits");
 const matrix = limits ? [300,600,900,300,600,900] : idleProbe && !rounds ? [2] : profiling ? [10,30,60,120,180,300,600,900] : stress ? [...Array(100).fill(2),...Array(10).fill(900),...Array(20).fill(2)] : edit ? [180,240,300,900,180,240,300,900] : process.argv.includes("--matrix") ? [10,30,60,119,120,121,180,240,300,600,900,10,30,60,119,120,121,180,240,300,600,900] : [];
 const accelerated = process.argv.includes("--accelerated");
+if (accelerated && matrix.length) throw new Error("Use --accelerated alone. Matrix runs supply their own audio.");
 const long = accelerated || process.argv.includes("--long");
 const cycles = defaultLimit ? 2 : realtime ? 1 : process.argv.includes("--win32") ? 3 : process.argv.includes("--repeat") ? 20 : 5;
 const log = (...args: unknown[]) => console.log(JSON.stringify(args));
@@ -58,6 +62,8 @@ async function check() {
     const {x,y}=screen.getPrimaryDisplay().workArea;
     win.setPosition(x+40,y+80);
   }
+  // For long runs: keep the test overlay out of the way of whoever uses the PC.
+  if (process.argv.includes("--unseen")) win.setOpacity(0);
   const wc = win.webContents;
   let duration = 0, peak = 0;
   const memory = () => {
@@ -112,13 +118,13 @@ async function check() {
         const audio = (init!.body as FormData).get("file") as Blob;
         assert.equal(audio.type, defaultLimit ? "audio/webm" : "audio/wav");
         if (!calls) log("first-request", elapsed());
-        calls++;
+        const call = ++calls; // Two requests run at once, so the shared counter can move while this one waits.
         if(measured){
           if(calls===1)await sample("transcribing");
           await wait(20);
           log("response",elapsed());
         }
-        if (long && [4, 11].includes(calls)) return Response.json({ incomplete: true });
+        if (long && [4, 11].includes(call)) return Response.json({ incomplete: true });
         return Response.json({ text: "Blue seven " + calls });
       },
     ),
@@ -192,7 +198,7 @@ async function check() {
         log(s.phase, elapsed(), s.message);
         if (s.phase === "listening" && !listening) listening = elapsed();
         if (s.phase === "stopping") stop = elapsed();
-        if (s.phase === "review" && !rounds) {win.setFocusable(true);win.setSize(456, 300);}
+        if (s.phase === "review" && !rounds) {win.setFocusable(!process.argv.includes("--unseen"));win.setSize(456, 300);}
         wc.send("voice-ptt:state", s);
       },
     }, undefined, trace ? (step,code) => log("controller",elapsed(),step,code) : undefined,
@@ -256,6 +262,7 @@ async function check() {
     await wait(250);
   };
   const shot = async (name: string) => {
+    if (process.argv.includes("--unseen")) return;
     wc.invalidate();
     await wait(120);
     writeFileSync(
@@ -265,6 +272,11 @@ async function check() {
   };
   await wait(400);
   if(measured)wc.debugger.attach();
+  const share = process.argv.includes("--shared-tone");
+  if (share) {
+    assert(rounds > 0 && !matrix.length && !realtime);
+    await run("window.sharedTone=true");
+  }
   await run(syntheticInput);
   if(trace) {
     wc.on("console-message",(details)=>{
@@ -288,8 +300,8 @@ async function check() {
       window.AudioWorkletNode=class extends AW{
         constructor(...args){
           super(...args);stamp("worklet");
-          this.addEventListener("processorerror",e=>stamp("processor-"+(e.message||"unknown")));
-          this.port.addEventListener("message",e=>{if(e.data.type!=="level")stamp(e.data.type)});
+          this.addEventListener("processorerror",e=>stamp("processor-error"));
+          this.port.addEventListener("message",e=>{if(e.data.type!=="level")stamp(e.data.type==="fault"?JSON.stringify(e.data):e.data.type)});
         }
       };
       navigator.mediaDevices.getUserMedia=async()=>{
@@ -332,6 +344,24 @@ async function check() {
       return dest.stream;
     }
   })()`);
+  // The primed event can reach the renderer before the offline clock has
+  // suspended at frame 512. Connecting then can consume a block before the
+  // fixture's time origin, disconnecting the finite buffer before Stop.
+  if(matrix.length || accelerated) await run(`(()=>{
+    window.AudioWorkletNode=class extends AudioWorkletNode {
+      constructor(c,...args){
+        super(c,...args);
+        this.port.addEventListener("message",event=>{
+          if(event.data.type!=="primed")return;
+          event.stopImmediatePropagation();
+          c.priming.then(()=>{
+            if(c.currentTime!==512/16000)throw Error("Incorrect offline start frame");
+            this.port.onmessage?.(event);
+          });
+        });
+      }
+    };
+  })()`);
   // Render exactly 900 seconds through the bundled worklet without wall-clock scheduling.
   // The input fixture still owns a synthetic MediaStream for track cleanup assertions.
   if(matrix.length) await run(`(()=>{
@@ -339,9 +369,10 @@ async function check() {
     constructor(){super(1,(window.duration+1)*16000,16000)}
     async suspend(){}
     async resume(){
+      this.priming=super.suspend(512/16000);
       window.paused=false;
       // At the limit the worklet finishes without a Stop message to resume rendering.
-      if(!window.testLimit && window.duration<900) super.suspend(window.duration).then(()=>{
+      if(!window.testLimit && window.duration<900) super.suspend(window.duration+512/16000).then(()=>{
         window.paused=true;
         if(this.disposed) super.resume();
       });
@@ -354,6 +385,9 @@ async function check() {
     }
     set onstatechange(_fn){}
     createMediaStreamSource(){
+      // Hold offline time until the renderer attaches the source. Markers
+      // still begin at input frame zero and include the very last frame.
+      this.priming.then(()=>super.resume());
       if(${process.argv.includes("--sparse")}) {
         // Generate the same isolated impulses without a 900-second Float32 copy.
         const mix=this.createGain();
@@ -364,7 +398,7 @@ async function check() {
           const pulse=this.createBufferSource();
           pulse.buffer=this.createBuffer(1,1,16000);
           pulse.buffer.getChannelData(0)[0]=value/32768;
-          pulse.connect(mix);pulse.start(index/16000);
+          pulse.connect(mix);pulse.start((512+index)/16000);
         }
         return mix;
       }
@@ -386,12 +420,12 @@ async function check() {
   if (accelerated)
     await run(`(()=>{
     window.AudioContext = class extends OfflineAudioContext {
-      constructor() { super(1, 14400000, 16000) }
+      constructor() { super(1, 14400512, 16000) }
       async suspend(){}
-      async resume(){ this.startRendering() }
+      async resume(){ this.priming=super.suspend(512/16000); this.startRendering() }
       async close(){ statusData.closes++ }
       set onstatechange(_fn){}
-      createMediaStreamSource(){const o=this.createBufferSource();o.buffer=this.createBuffer(1,14400000,16000);const a=o.buffer.getChannelData(0);for(const i of [0,7200000,14399999])a[i]=0.5;o.start();return o}
+      createMediaStreamSource(){this.priming.then(()=>super.resume());const o=this.createBufferSource();o.buffer=this.createBuffer(1,14400000,16000);const a=o.buffer.getChannelData(0);for(const i of [0,7200000,14399999])a[i]=0.5;o.start();return o}
     }
   })()`);
   const metric = () => {
@@ -405,6 +439,9 @@ async function check() {
       }),
     );
   };
+  const handles = async () => (await promisify(execFile)("powershell.exe", ["-NoProfile", "-Command",
+    "Get-Process -Id " + app.getAppMetrics().map((p) => p.pid).join(",") + " | ForEach-Object { $_.HandleCount }"], { windowsHide: true }))
+    .stdout.trim().split(/\s+/).reduce((sum, n) => sum + Number(n), 0);
   const until = async (phase: string, limit: number) => {
     const t = performance.now();
     while (host.state.phase !== phase) {
@@ -419,7 +456,7 @@ async function check() {
     log("idle-elapsed",Date.now()-idleStart);
   }
   let failures = 0;
-  for (let i = 0; i < (matrix.length || (rounds || (long ? 1 : cycles))); i++) {
+  for (let i = 0; i < (matrix.length || (rounds || sessions || (long ? 1 : cycles))); i++) {
     start = performance.now();
     duration=matrix[i] ?? 0;
     if (limits) {
@@ -431,7 +468,7 @@ async function check() {
     await sample("before");
     const sampler=measured?setInterval(memory,50):undefined;
     listening = stop = tracks = bytes = frames = calls = 0;
-    locked = rounds ? (i%2===0 ? startToggle : !startToggle) : stress ? i%2===1 : matrix.length ? i>=matrix.length/2 : i>0 || accelerated;
+    locked = sessions ? true : rounds ? (i%2===0 ? startToggle : !startToggle) : stress ? i%2===1 : matrix.length ? i>=matrix.length/2 : i>0 || accelerated;
     if(matrix.length){
       markers.clear();
       const end=matrix[i]*16000;
@@ -452,7 +489,7 @@ async function check() {
         assert.equal(host.state.phase,"listening");
         const action=i%10;
         if(action===4 || action===5){
-          await click("Cancel dictation");
+          await click("Cancel recording");
           assert.equal(session.isActive,false);
           assert.equal(calls,0);
         } else {
@@ -478,7 +515,15 @@ async function check() {
       await wait(300);
       continue;
     }
-    if (defaultLimit) {
+    if (sessions) {
+      await until("listening", 15000);
+      await wait(sessionSeconds * 500);
+      await sample("during");
+      await wait(Math.max(0, sessionSeconds * 1000 + listening - elapsed()));
+      await click("Stop");
+      await until("review", 15000);
+      log("session", i + 1, elapsed(), calls, bytes, await handles());
+    } else if (defaultLimit) {
       await until("listening", 15000);
       await until("review", 135000);
       assert.match(host.state.message ?? "", /limit reached/i);
@@ -543,7 +588,7 @@ async function check() {
       else {held=false;await wait(300);}
       if(i===1){
         await shot("listening");
-        await click("Cancel dictation");
+        await click("Cancel recording");
         await wait(500);
         assert.equal(await run("statusData.live"),0);
         assert.equal(session.isActive,false);
@@ -577,15 +622,15 @@ async function check() {
         host.state.recovery?.gaps.map((g) => g.sequence),
         [3, 10],
       );
-      await click("Retry failed segments");
+      await click("Retry missing sections");
       await click("Confirm retry");
       assert.equal(calls, 17);
       assert.equal(host.state.recovery?.gaps.length, 0);
       await shot("recovered");
-    } else if(!matrix.length && !realtime) assert.equal(calls, 1);
-    if(!matrix.length && !defaultLimit) await shot("ready");
-    if(defaultLimit) host.cancel();
-    else if(host.state.phase==="review") await click("Discard dictation");
+    } else if(!matrix.length && !realtime && !sessions) assert.equal(calls, 1);
+    if(!matrix.length && !defaultLimit && !sessions) await shot("ready");
+    if(defaultLimit || sessions) host.cancel();
+    else if(host.state.phase==="review") await click("Discard recording");
     else await wait(650);
     held=false;
     assert.equal(session.isActive, false);
@@ -607,6 +652,10 @@ async function check() {
     }
   }
   if(frameProbe)log("frames",await run("gaps"));
+  if (share) {
+    await run("window.releaseTone()");
+    log("contexts", await run("statusData"));
+  }
   if(stress || settle){
     await wait(30000);
     await sample("settle30");
@@ -615,7 +664,7 @@ async function check() {
     if(settle){ await wait(240000);await sample("settle300"); }
   }
   if(measured && !settle && !rounds){
-    await wc.debugger.sendCommand("HeapProfiler.collectGarbage");
+    // Observe natural retention without forcing collection.
     await sample("diagnostic-only");
     if (stress) {
       // Only synthetic renderer data enters this in-memory snapshot. Keep aggregate counts.

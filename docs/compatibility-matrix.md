@@ -1,5 +1,19 @@
 # Compatibility matrix
 
+## v1.1.1 experimental prerelease
+
+| Target | What the evidence supports | Delivery advice |
+| --- | --- | --- |
+| Disposable classic Windows Edit | Generated 3, 4 and 5 minute runs in both modes inserted. Both 15 minute cases required review. Previously verified direct replacement and Undo. | Use only on a verified, unchanged selection or caret. |
+| Modern Notepad | Separate guarded paste path. No new physical OS clipboard test. | Review first. Check the caret before pasting. |
+| Chrome | Editable local test controls passed metadata checks on repeat. Read-only and password controls rejected. | No confirmed delivery to live sites. |
+| Edge and Firefox | Probe did not establish the intended test controls. | Unverified. |
+| Word, Office 14 | Disposable window failed foreground proof twice. Pane alone cannot establish writability. | No write. |
+| Teams, ChatGPT, Gmail, WhatsApp, Outlook, VS Code | No new verified end-to-end run. Hosted or custom editors can change identity. | Review and use Copy only where permitted. |
+
+A verified target at start is insufficient for insertion. Restrictions and identity must still pass at delivery. A protected or excluded target can block the operation entirely. Never force focus. At the duration cap, on missing segments, or beyond the automatic delivery length guard, keep the result for review.
+
+
 ## Development v1.1.1
 
 Stage 15H.1 verified direct replacement and Undo in isolated classic Windows Edit controls. Modern Notepad keeps guarded paste. A single passive Chromium text child can now establish range scope under strict conditions. Browser detection did not establish product-level delivery. Word and Firefox probes lacked a verified target. See the [local application scorecard](future/EDITOR-COMPATIBILITY-SCORECARD.md) for limits and pending tests.

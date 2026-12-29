@@ -1,0 +1,14 @@
+%% Extended capture and segment boundaries
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["AudioWorklet<br/>Read mono input frames"]:::step
+  N2["Input clock<br/>Check frame continuity"]:::step
+  N1 --> N2
+  N3["PCM conversion<br/>Resample to 16 kHz"]:::step
+  N2 --> N3
+  N4["Minute boundary<br/>Seal independent WAV"]:::step
+  N3 --> N4
+  N5["Stop<br/>Drain the final tail"]:::step
+  N4 --> N5
+  N6["Verify<br/>Check counts before upload"]:::step
+  N5 --> N6

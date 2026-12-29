@@ -37,7 +37,7 @@ export const vocabulary = [
   "CSS",
 ];
 
-function termPattern(terms: string[]) {
+export function termPattern(terms: string[]) {
   const choices = terms
     .filter(Boolean)
     .sort((a, b) => b.length - a.length)
@@ -106,6 +106,7 @@ export function validateSpeech(
   result: string,
   style: Settings["writingStyle"],
   same: boolean,
+  spokenCommands = false,
 ) {
   if (result.length > voiceWritingLimit || (source.length > 400 && result.length < source.length * 0.45))
     return false;
@@ -151,6 +152,16 @@ export function validateSpeech(
         : source,
     );
     const after = parts(result);
+    // A short "Tuesday sorry Wednesday" is ambiguous in running speech.
+    // Accept the replacement only immediately before a spoken sentence break.
+    if (spokenCommands && pattern === sensitive && before.length === after.length + 1) {
+      const corrected = source.replace(
+        /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday),?\s+sorry,?\s+(?=(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+full stop\b)/i,
+        "",
+      );
+      const expected = parts(corrected);
+      if (expected.length === after.length && expected.every((v, i) => v === after[i])) continue;
+    }
     if (
       pattern === amounts &&
       !before.length &&

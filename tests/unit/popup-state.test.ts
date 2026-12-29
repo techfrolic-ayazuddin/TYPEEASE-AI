@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { canRegenerate, popupReducer, type PopupEvent } from "../../src/shared/popup/state";
 import {
   INITIAL_POPUP_STATE,
+  isShortText,
   PopupActionSchema,
   type PopupState,
   validateLength,
@@ -33,12 +34,27 @@ const open = (original: string, sessionId = 1): PopupEvent => ({
 const TEXT = "Please review this sentence for me.";
 
 describe("selection length rules", () => {
-  it("needs at least 3 words and 12 characters, at most 4,000 characters", () => {
-    expect(validateLength("hello world")).toBe("too-short");
-    expect(validateLength("a b c")).toBe("too-short");
-    expect(validateLength("Please check this")).toBe("ok");
+  it("needs at least one word and at most 4,000 characters (B18)", () => {
+    for (const nothing of ["", "   ", "42", "12:30 – 14:00", "→ ✓"]) expect(validateLength(nothing)).toBe("too-short");
+    for (const word of ["hello", "a", "नमस्ते", "你好", "Please check this"]) expect(validateLength(word)).toBe("ok");
     expect(validateLength("x ".repeat(2001))).toBe("too-long");
     expect(validateLength("word ".repeat(799) + "end")).toBe("ok");
+  });
+});
+
+describe("short text (B18)", () => {
+  it("recognises single words and short phrases, also without spaces between words", () => {
+    for (const text of ["recieve", "hello world", "a b c", "misunderstanding responsibilities", "कल मिलेंगे", "你好"])
+      expect(isShortText(text), text).toBe(true);
+    for (const text of ["Please check this", "मुझे कल छुट्टी चाहिए", "我今天去了商店买了很多东西"])
+      expect(isShortText(text), text).toBe(false);
+  });
+
+  it("waits for the user's choice instead of rewriting a single word", () => {
+    const s = run([{ ...open("recieve"), defaultMode: "professional" } as PopupEvent]);
+    expect(s).toMatchObject({ phase: "choose-action", mode: "grammar", shortText: true, outputLanguage: "same" });
+    expect(canRegenerate(s)).toBe(true);
+    expect(run([open(TEXT)])).toMatchObject({ phase: "loading", shortText: false });
   });
 });
 
@@ -66,9 +82,9 @@ describe("popup reducer", () => {
   });
 
   it("opens in too-short / too-long without generating", () => {
-    expect(run([open("ok")]).phase).toBe("too-short");
+    expect(run([open("42")]).phase).toBe("too-short");
     expect(run([open("x".repeat(4001))]).phase).toBe("too-long");
-    const s = run([open("ok"), { type: "generation-started", note: null }]);
+    const s = run([open("42"), { type: "generation-started", note: null }]);
     expect(s.phase).toBe("too-short");
   });
 

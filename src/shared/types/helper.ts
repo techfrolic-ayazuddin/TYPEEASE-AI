@@ -172,6 +172,8 @@ export interface DetectionAttempt {
 /** One row in Settings → Apps. */
 export interface AppRuleRow {
   process: string;
+  /** Further programs of the same app. A change to this row applies to them as well. */
+  also: string[];
   name: string;
   mode: AppMode;
   defaultMode: AppMode;

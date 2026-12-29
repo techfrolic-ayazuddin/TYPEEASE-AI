@@ -30,6 +30,7 @@ export type {
 export {
   HistoryListParamsSchema,
   HistoryDeleteParamsSchema,
+  HistoryCopyParamsSchema,
   HistoryGetParamsSchema,
   HistorySetEnabledSchema,
   HistorySetRetentionSchema,
@@ -66,7 +67,6 @@ export interface AppInfo {
   platform: string;
   arch: string;
   isPackaged: boolean;
-  stage: number;
   /** Development build: developer-only panels (Design Preview, Selection Debug) are available. */
   devTools: boolean;
 }
@@ -175,6 +175,8 @@ export interface ElectronAPI {
     listModels: (providerId: string, force?: boolean) => Promise<ModelCatalog>;
     onState: (callback: (state: AIState) => void) => () => void;
   };
+  /** Stage 15K.1C, development only. Says "not available" in every public build. */
+  chatgpt: import("../chatgpt").ChatGptAPI;
   settings: {
     get: () => Promise<Settings>;
     set: (update: SettingsUpdate) => Promise<Settings>;
@@ -193,6 +195,8 @@ export interface ElectronAPI {
     getDebug: () => Promise<SelectionDebugState>;
     onDetected: (callback: (capture: SelectionDetected & { receivedAt: number }) => void) => () => void;
     clear: () => Promise<void>;
+    /** Development builds only. */
+    copy: () => Promise<boolean>;
     setStrategy: (strategy: CaptureStrategy) => Promise<void>;
   };
   /** Stage 9: Writing history and usage analytics. */
@@ -200,6 +204,8 @@ export interface ElectronAPI {
     list: (params: import("./history").HistoryListParams) => Promise<import("./history").HistoryListResult>;
     get: (id: string) => Promise<import("./history").HistoryEntry | null>;
     delete: (id: string) => Promise<boolean>;
+    /** Copy a stored text through the native helper. False when nothing was copied. */
+    copy: (id: string, field: "original" | "result") => Promise<boolean>;
     clear: () => Promise<void>;
     stats: () => Promise<{ count: number; distinctApps: Array<{ app_id: string; app_name: string }>; distinctModes: string[]; distinctLanguages: string[] }>;
   };

@@ -1,4 +1,5 @@
 import { ProcessingRoute } from "../../../voice/ProcessingRoute";
+import { Disclosure } from "../../../../../shared/ui/Disclosure";
 import { VoiceLanguageFields } from "../../../voice/VoiceLanguageFields";
 /** Shortcut preferences and voice key capture; configuration never arms dictation. */
 import { Button } from "../../../../../shared/ui/Button";
@@ -20,12 +21,15 @@ import { CaptureShortcut } from "./CaptureShortcut";
 export function ShortcutsSection() {
   return (
     <div className="space-y-7">
-      <SectionIntro title="Shortcuts" description="Move around TypeEase AI quickly with the keyboard." />
+      <SectionIntro title="Shortcuts" description="Use TypeEase AI from the keyboard, in any app." />
 
-      <SettingsGroup
-        title="In this window"
-        description="Available whenever the TypeEase AI window is focused."
-      >
+      <SettingsGroup title="Improve selected text" description="Works in other apps while TypeEase AI is running.">
+        <CaptureShortcut status={<GlobalHotkeyStatus />} />
+      </SettingsGroup>
+
+      <VoiceShortcut />
+
+      <SettingsGroup title="In this window" description="Work while the TypeEase AI window is in front.">
         {IN_APP_SHORTCUTS.map((shortcut) => (
           <SettingRow
             key={shortcut.label}
@@ -34,14 +38,6 @@ export function ShortcutsSection() {
             control={<KeyCombo keys={shortcut.keys} />}
           />
         ))}
-      </SettingsGroup>
-
-      <SettingsGroup
-        title="Global shortcuts"
-        description="Shortcut availability depends on app permissions and the focused field."
-      >
-        <CaptureShortcut status={<GlobalHotkeyStatus />} />
-        <VoiceShortcut />
       </SettingsGroup>
     </div>
   );
@@ -57,7 +53,7 @@ function VoiceShortcut() {
   const [invalid, setInvalid] = useState("");
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    void window.electronAPI.voice.shortcutStatus().then(setStatus).catch(() => setStatus("Unavailable"));
+    void window.electronAPI.voice.shortcutStatus().then(setStatus).catch(() => setStatus("Status not known"));
   }, [voice.enabled, voice.shortcut, voice.handsFreeShortcut]);
   const save = async () => {
     if (!editing || saving || invalid) return;
@@ -66,8 +62,8 @@ function VoiceShortcut() {
     setSaving(false);
   };
   return (
-    <>
-      <div className="px-5 py-3"><ProcessingRoute voice={voice} /></div>
+    <div className="space-y-3">
+    <SettingsGroup title="Voice typing" description="Speak instead of typing, in most text fields.">
       <SettingRow title="Voice typing shortcuts"
         description={status}
         control={<Toggle aria-label="Enable voice typing shortcuts" checked={voice.enabled}
@@ -83,8 +79,8 @@ function VoiceShortcut() {
             <SettingRow
               title={title}
               description={toggle
-                ? "Press once to start. Press again while Listening to transcribe, or during preparation to cancel."
-                : "Hold to record. Release to send the audio for transcription."}
+                ? "Press once to start and again to stop."
+                : "Hold while you speak, then release. Press the keys yourself: shortcuts sent by other programs do not start a recording."}
               control={
                 <Button variant="secondary" disabled={saving} aria-label={active ? "Record " + title : "Edit " + title + " shortcut " + (key || "off")}
                   onClick={() => {
@@ -99,7 +95,7 @@ function VoiceShortcut() {
                     if (event.key === "Escape") return setEditing(undefined);
                     if (event.repeat || ["Control", "Alt", "Shift", "Meta"].includes(event.key)) return;
                     const next = recordedVoiceShortcut(event);
-                    setInvalid(next ? "" : "Unsupported combination. Choose a shortcut from the list or try another.");
+                    setInvalid(next ? "" : "This combination cannot be used. Try another one or choose from the list.");
                     if (next) setDraft(next);
                   }}>
                   {key ? <KeyCombo keys={key.replace("Control", "Ctrl").split("+")} /> : "Set shortcut"}
@@ -108,12 +104,12 @@ function VoiceShortcut() {
             />
             {active && (
               <div className="space-y-2 px-5 pb-4 text-small text-muted">
-                <p>With the shortcut button focused, press Ctrl + Space, Ctrl + F9–F11 or Ctrl + Shift + a letter except I, V or Z.</p>
+                <p>Press the new keys now: Ctrl + Space, Ctrl + F9 to F11, or Ctrl + Shift + a letter (not I, V or Z).</p>
                 <div className="flex flex-wrap items-center gap-2">
                   <select aria-label={title + " preset"} value={draft}
                     className="rounded-md border border-line bg-surface-2 px-2 py-1.5 text-fg"
                     onChange={(e) => { setDraft(e.target.value); setInvalid(""); }}>
-                    <option value="">Disabled</option>
+                    <option value="">Off</option>
                     {[...new Set([...VOICE_SHORTCUTS, draft])].filter(Boolean).map((value) => (
                       <option value={value} key={value}>{value.replace("Control", "Ctrl").replaceAll("+", " + ")}</option>
                     ))}
@@ -132,37 +128,11 @@ function VoiceShortcut() {
         );
       })}
       {error && <p role="alert" className="px-5 pb-3 text-small text-fg">{error}</p>}
-      <div className="border-t border-line p-4">
-        <VoiceLanguageFields
-          settings={voice}
-          save={(patch) => void update({ path: "voice", value: { ...voice, ...patch } })}
-        />
-      </div>
       <SettingRow
-        title="Push-to-Talk hold time"
-        description="Short taps cancel without uploading. Extra keys cancel the active hold. Global application conflicts cannot all be detected."
-        control={
-          <select
-            aria-label="Voice hold threshold"
-            value={voice.holdMs}
-            className="rounded-md border border-line bg-surface-2 px-2 py-1.5 text-small text-fg focus-visible:ring-2 focus-visible:ring-accent"
-            onChange={(event) =>
-              void update({ path: "voice", value: { ...voice, holdMs: Number(event.target.value) } })
-            }
-          >
-            {[200, 250, 300, 350].map((ms) => (
-              <option key={ms} value={ms}>
-                {ms} ms
-              </option>
-            ))}
-          </select>
-        }
-      />
-      <SettingRow
-        title="Automatic insertion for both voice shortcuts"
+        title="Insert the text automatically"
         description={voice.autoInsert
-          ? "On · Keep the cursor in place. TypeEase checks the field again before inserting. Some apps use a temporary clipboard paste. If the check fails, your text stays available to copy."
-          : "Off · Both shortcuts open your transcript for review and Copy. Turn on to insert directly into supported fields."}
+          ? "Keep your cursor in place. TypeEase checks the text field again first. In some apps it uses the clipboard for a moment. If the check fails, you can copy the text."
+          : "You check the text first, then copy it yourself."}
         control={
           <Toggle
             aria-label="Insert automatically after dictation"
@@ -171,12 +141,40 @@ function VoiceShortcut() {
           />
         }
       />
+    </SettingsGroup>
+    <Disclosure title="More voice options" description="Languages, hold time, recording window and sound">
+      <div className="p-5">
+        <VoiceLanguageFields
+          settings={voice}
+          save={(patch) => void update({ path: "voice", value: { ...voice, ...patch } })}
+        />
+      </div>
       <SettingRow
-        title="Keep floating indicator while processing"
-        description="The recording indicator is always visible while the microphone is active. Results and errors remain visible."
+        title="Push-to-Talk hold time"
+        description="How long to hold the keys before recording starts. Shorter presses are ignored and nothing is sent."
+        control={
+          <select
+            aria-label="Push-to-Talk hold time"
+            value={voice.holdMs}
+            className="rounded-md border border-line bg-surface-2 px-2 py-1.5 text-small text-fg focus-visible:ring-2 focus-visible:ring-accent"
+            onChange={(event) =>
+              void update({ path: "voice", value: { ...voice, holdMs: Number(event.target.value) } })
+            }
+          >
+            {[200, 250, 300, 350].map((ms) => (
+              <option key={ms} value={ms}>
+                {ms / 1000} seconds
+              </option>
+            ))}
+          </select>
+        }
+      />
+      <SettingRow
+        title="Show the recording window while the text is prepared"
+        description="It is always shown while the microphone is on, and for results and errors."
         control={
           <Toggle
-            aria-label="Keep floating indicator while processing"
+            aria-label="Show the recording window while the text is prepared"
             checked={voice.showOverlay}
             onCheckedChange={(showOverlay) =>
               void update({ path: "voice", value: { ...voice, showOverlay } })
@@ -185,11 +183,11 @@ function VoiceShortcut() {
         }
       />
       <SettingRow
-        title="Recording feedback sound"
-        description="Play a quiet tone when recording stops."
+        title="Sound when recording stops"
+        description="Plays a quiet tone."
         control={
           <Toggle
-            aria-label="Recording feedback sound"
+            aria-label="Sound when recording stops"
             checked={voice.feedbackSound}
             onCheckedChange={(feedbackSound) =>
               void update({ path: "voice", value: { ...voice, feedbackSound } })
@@ -197,7 +195,9 @@ function VoiceShortcut() {
           />
         }
       />
-    </>
+      <div className="px-5 py-3.5"><ProcessingRoute voice={voice} /></div>
+    </Disclosure>
+    </div>
   );
 }
 
@@ -205,7 +205,7 @@ function GlobalHotkeyStatus() {
   const status = useHelperStore((s) => s.status);
   const hotkey = status?.hotkey;
   if (!status || status.state !== "connected" || !hotkey) {
-    return <>Available while the TypeEase AI helper is running.</>;
+    return <>TypeEase AI is starting. The shortcut works in a moment.</>;
   }
   if (!hotkey.enabled) return <>Turned off in Settings → General.</>;
   if (!hotkey.registered)
@@ -215,7 +215,7 @@ function GlobalHotkeyStatus() {
       <Badge variant="success" size="sm" dot>
         Active
       </Badge>
-      Select text in a supported field, then press the shortcut.
+      Select text, then press the shortcut. Press it again to use the window with the keyboard.
     </span>
   );
 }

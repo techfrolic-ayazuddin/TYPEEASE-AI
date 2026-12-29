@@ -10,7 +10,8 @@ import { MAX_CHARS } from "../../shared/popup/types";
  *   - 20 s timeout per attempt, cancellation through the caller's AbortSignal
  *   - at most ONE automatic retry, with backoff, for temporary server/network failures
  *   - the script guard: one retry with stronger language instructions, then a warning
- *   - auth block: after a 401, no further requests until the key is changed or tested successfully
+ *   - auth block: after a 401, no further requests until the key is changed, tested successfully, or the user
+ *     explicitly retries (one request, after a growing cooldown)
  *   - privacy-safe logging: lengths, mode, languages, model, latency, tokens, error category. Never text.
  */
 import { LANGUAGE_WARNING } from "../../shared/ai/errors";
@@ -32,6 +33,9 @@ export const REQUEST_TIMEOUT_MS = 20_000;
 export const ALTERNATIVES_TIMEOUT_MS = 30_000;
 export const RETRY_BACKOFF_MS = 700;
 export const MAX_TRANSIENT_RETRIES = 1;
+/** Wait before an explicit retry may send a rejected key again. Doubles on every further rejection. */
+export const AUTH_RETRY_MS = 5_000;
+const AUTH_RETRY_MAX_MS = 5 * 60_000;
 
 type LogMeta = Record<string, string | number | boolean | null>;
 export interface AILogger {
@@ -83,12 +87,16 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export class AIService implements AIProvider {
-  /** Provider ids that returned 401 and are blocked until their key changes or a request succeeds. */
-  private readonly authBlocked = new Set<string>();
+  /** Providers that returned 401: blocked until the key changes or a request succeeds. `until` gates retries. */
+  private readonly authBlocked = new Map<string, { until: number; wait: number }>();
   private readonly cache: LruCache<CachedResult>;
 
   constructor(private readonly options: AIServiceOptions) {
     this.cache = options.cache ?? new LruCache<CachedResult>();
+  }
+
+  get routeIdentity() {
+    return this.options.provider().routeIdentity;
   }
 
   get id(): string {
@@ -111,6 +119,20 @@ export class AIService implements AIProvider {
   clearAuthBlock(providerId?: string): void {
     if (providerId) this.authBlocked.delete(providerId);
     else this.authBlocked.clear();
+  }
+
+  /** Refuse while blocked, unless this is an explicit retry whose cooldown has passed. */
+  private assertNotBlocked(id: string, reconnect: boolean | undefined, now: number): void {
+    const block = this.authBlocked.get(id);
+    if (!block || (reconnect && now >= block.until)) return;
+    throw new AIError("auth", "API key invalid (blocked)", { retryAfterMs: Math.max(0, block.until - now) || null });
+  }
+
+  /** Record a 401 and return the error to show, with the time until an explicit retry is allowed. */
+  private rejected(id: string, error: AIError, now: number): AIError {
+    const wait = Math.min((this.authBlocked.get(id)?.wait ?? AUTH_RETRY_MS / 2) * 2, AUTH_RETRY_MAX_MS);
+    this.authBlocked.set(id, { until: now + wait, wait });
+    return new AIError("auth", error.message, { ...error.options, retryAfterMs: wait });
   }
 
   clearCache(): void {
@@ -165,8 +187,8 @@ export class AIService implements AIProvider {
     });
 
     if (this.authBlocked.has(activeId) && provider.id !== "mock") {
-      this.options.logger.warn("AI request blocked until the API key is fixed", meta);
-      throw new AIError("auth", "API key invalid (blocked)");
+      this.options.logger.info("AI request while the API key is rejected", { ...meta, explicit: !!request.reconnect });
+      this.assertNotBlocked(activeId, request.reconnect, started);
     }
 
     const key = cacheKey({
@@ -186,7 +208,7 @@ export class AIService implements AIProvider {
       spokenCommands: request.spokenCommands,
     });
     // Voice conversions are session-only. Each requires a deliberate request.
-    const singlePass = !!request.voiceTransform && this.options.voicePolicy !== "offline-reusable";
+    const singlePass = provider.singlePass || (!!request.voiceTransform && this.options.voicePolicy !== "offline-reusable");
     const hit = singlePass ? undefined : this.cache.get(key);
     if (hit) {
       yield { type: "start", note: null };
@@ -229,7 +251,7 @@ export class AIService implements AIProvider {
         if (signal.aborted || (isCancellation(error) && !(error instanceof RequestTimeoutError))) {
           throw new GenerationCancelledError();
         }
-        const mapped = mapError(error, { online: this.options.online?.() ?? true });
+        let mapped = mapError(error, { online: this.options.online?.() ?? true });
         if (!singlePass && mapped.transient && transientRetries < MAX_TRANSIENT_RETRIES) {
           transientRetries++;
           this.options.logger.warn("AI request retrying", { ...meta, error: mapped.kind, attempt: attempts });
@@ -238,7 +260,7 @@ export class AIService implements AIProvider {
           continue;
         }
         if (mapped.kind === "auth") {
-          this.authBlocked.add(activeId);
+          mapped = this.rejected(activeId, mapped, now());
           report?.(false);
           this.options.onAuthFailed?.();
         }
@@ -347,8 +369,8 @@ export class AIService implements AIProvider {
     const generateAlternatives = provider.generateAlternatives?.bind(provider);
     if (!generateAlternatives) throw new AIError("bad-request", "This provider cannot generate alternatives");
     if (this.authBlocked.has(activeId) && provider.id !== "mock") {
-      this.options.logger.warn("AI alternatives blocked until the API key is fixed", meta);
-      throw new AIError("auth", "API key invalid (blocked)");
+      this.options.logger.info("AI alternatives while the API key is rejected", { ...meta, explicit: !!request.reconnect });
+      this.assertNotBlocked(activeId, request.reconnect, started);
     }
 
     let strict = false;
@@ -365,8 +387,8 @@ export class AIService implements AIProvider {
         if (signal.aborted || (isCancellation(error) && !(error instanceof RequestTimeoutError))) {
           throw new GenerationCancelledError();
         }
-        const mapped = mapError(error, { online: this.options.online?.() ?? true });
-        if (mapped.transient && transientRetries < MAX_TRANSIENT_RETRIES) {
+        let mapped = mapError(error, { online: this.options.online?.() ?? true });
+        if (!provider.singlePass && mapped.transient && transientRetries < MAX_TRANSIENT_RETRIES) {
           transientRetries++;
           this.options.logger.warn("AI alternatives retrying", {
             ...meta,
@@ -377,7 +399,7 @@ export class AIService implements AIProvider {
           continue;
         }
         if (mapped.kind === "auth") {
-          this.authBlocked.add(activeId);
+          mapped = this.rejected(activeId, mapped, now());
           report?.(false);
           this.options.onAuthFailed?.();
         }
@@ -406,7 +428,7 @@ export class AIService implements AIProvider {
           output: alternative.text,
         }),
       );
-      if (guards.some((guard) => !guard.ok) && !strict) {
+      if (!provider.singlePass && guards.some((guard) => !guard.ok) && !strict) {
         strict = true;
         this.options.logger.warn(
           "Script guard: retrying alternatives with stronger language instructions",

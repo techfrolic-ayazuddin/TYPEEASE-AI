@@ -9,13 +9,13 @@ export interface Transcriber {
   transcribe(audio: Uint8Array, settings: VoiceSettings, signal: AbortSignal): Promise<string>;
 }
 export function transcriptionError(status: number): string {
-  if (status === 401 || status === 403) return "The transcription key was rejected. Check Settings > AI.";
+  if (status === 401 || status === 403) return "Your API key was not accepted. Check it in Settings → AI.";
   if (status === 429)
-    return "Transcription rate or credit limit reached. Check your provider account before retrying.";
+    return "Too many requests, or no credit left. Check your account with the provider before you try again.";
   if (status === 400 || status === 404 || status === 422)
-    return "Transcription model or audio was rejected. Check the model and record again.";
-  if (status === 413) return "Audio exceeds the provider size limit. Record a shorter clip.";
-  return "Transcription provider is unavailable. Try again later.";
+    return "The provider did not accept this model or recording. Check the model in Voice typing and record again.";
+  if (status === 413) return "The recording is too long for this provider. Record a shorter one.";
+  return "The provider has a problem right now. Try again later.";
 }
 export function validateWebm(audio: Uint8Array): void {
   if (
@@ -26,7 +26,7 @@ export function validateWebm(audio: Uint8Array): void {
     audio[2] !== 0xdf ||
     audio[3] !== 0xa3
   )
-    throw new Error("Invalid or oversized WebM audio. Record again.");
+    throw new SpeechError("invalid-audio", "The recording could not be used. Record again.");
 }
 export class FileTranscriber implements Transcriber {
   constructor(
@@ -67,12 +67,12 @@ export class FileTranscriber implements Transcriber {
     format: "webm" | "wav",
     onDispatch?: () => void,
   ) {
-    if (signal.aborted) throw new SpeechError("cancelled", "Transcription cancelled or timed out.");
+    if (signal.aborted) throw new SpeechError("cancelled", "The request was cancelled or took too long.");
     const key = this.key(settings.provider);
     if (!key)
       throw new SpeechError(
         "credentials",
-        "Save this transcription provider's API key in Settings > AI first.",
+        "Save an API key for this provider in Settings → AI first.",
       );
     const form = new FormData();
     form.append(
@@ -84,7 +84,7 @@ export class FileTranscriber implements Transcriber {
     form.append("response_format", "json");
     if (settings.language !== "auto" && settings.language !== "mixed")
       form.append("language", settings.language);
-    if (signal.aborted) throw new SpeechError("cancelled", "Transcription cancelled or timed out.");
+    if (signal.aborted) throw new SpeechError("cancelled", "The request was cancelled or took too long.");
     onDispatch?.();
     let response: Response;
     try {
@@ -99,8 +99,8 @@ export class FileTranscriber implements Transcriber {
       throw new SpeechError(
         "network",
         signal.aborted
-          ? "Transcription cancelled or timed out."
-          : "Cannot reach the transcription provider. Check your connection.",
+          ? "The request was cancelled or took too long."
+          : "The provider could not be reached. Check your internet connection.",
       );
     }
     if (!response.ok) {
@@ -127,24 +127,24 @@ export class FileTranscriber implements Transcriber {
     }
     if (response.status === 206) {
       await response.body?.cancel().catch(() => undefined);
-      throw new SpeechError("incomplete", "Transcription returned an incomplete response.");
+      throw new SpeechError("incomplete", "The provider sent only part of the text. Try again.");
     }
     // Read a bounded response rather than trusting Content-Length or an unbounded json().
     const reader = response.body?.getReader();
-    if (!reader) throw new Error("Transcription returned no text.");
+    if (!reader) throw new Error("No speech was found in this recording.");
     const chunks: Uint8Array[] = [];
     let length = 0;
     try {
       for (let part = await reader.read(); !part.done; part = await reader.read()) {
         length += part.value.byteLength;
-        if (length > 128_000) throw new Error("Transcription response exceeds the review limit.");
+        if (length > 128_000) throw new Error("The answer of the provider is too long.");
         chunks.push(part.value);
       }
     } catch {
       throw new Error(
         length > 128_000
-          ? "Transcription response exceeds the review limit."
-          : "Could not read the transcription response. Record again.",
+          ? "The answer of the provider is too long."
+          : "The answer of the provider could not be read. Record again.",
       );
     } finally {
       await reader.cancel().catch(() => undefined);
@@ -153,9 +153,9 @@ export class FileTranscriber implements Transcriber {
     try {
       parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
     } catch {
-      throw new Error("Transcription returned an invalid response.");
+      throw new Error("The provider sent an answer that could not be read. Try again.");
     }
-    if (signal.aborted) throw new SpeechError("cancelled", "Transcription cancelled or timed out.");
+    if (signal.aborted) throw new SpeechError("cancelled", "The request was cancelled or took too long.");
     const envelope = z.object({
       text: z.string().trim().max(12000),
       error: z.null().optional(),
@@ -173,11 +173,11 @@ export class FileTranscriber implements Transcriber {
         ("complete" in parsed && parsed.complete === false) ||
         ("finish_reason" in parsed && parsed.finish_reason === "length"))
     )
-      throw new SpeechError("incomplete", "Transcription returned an incomplete response.");
+      throw new SpeechError("incomplete", "The provider sent only part of the text. Try again.");
     const data = envelope.safeParse(parsed);
     if (data.success && !data.data.text)
-      throw new SpeechError("empty", "Transcription returned no usable text.");
-    if (!data.success) throw new Error("Transcription returned no usable text.");
+      throw new SpeechError("empty", "No speech was found in this recording.");
+    if (!data.success) throw new Error("No speech was found in this recording.");
     return data.data.text;
   }
 }

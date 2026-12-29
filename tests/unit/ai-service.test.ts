@@ -190,10 +190,11 @@ describe("AIService", () => {
     const { svc } = service(provider);
     const pending = collect(svc.generate(request(), new AbortController().signal));
     const assertion = expect(pending).rejects.toMatchObject({ kind: "timeout" });
-    // One automatic retry is allowed for timeouts: two 20 s attempts plus a short backoff.
-    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS * 2 + 50);
+    // B19: reported after 20 s, not 41. The provider may bill a request it accepted, so nothing is resent.
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 50);
     await assertion;
-    expect(provider.calls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS * 2);
+    expect(provider.calls).toHaveLength(1);
   });
 
   it("retries a temporary server error exactly once", async () => {
@@ -332,7 +333,7 @@ describe("LRU cache", () => {
 });
 
 describe("API key storage", () => {
-  const KEY = "sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd";
+  const KEY = "sk-proj-" + "AbCdEfGh".repeat(5) + "abcd";
 
   /** Reversible fake standing in for Windows DPAPI. */
   const crypto = (available = true): SecretCrypto => ({
@@ -371,7 +372,7 @@ describe("API key storage", () => {
   it("stores a separate key per provider", () => {
     const store = new SecretStore(crypto(), memory().persistence);
     store.save("openai", KEY);
-    store.save("openrouter", "sk-or-v1-0000000000000000000000wxyz");
+    store.save("openrouter", "sk-or-v1-" + "0".repeat(22) + "wxyz");
     expect(store.read("openai")).toBe(KEY);
     expect(store.masked("openrouter")).toBe("••••••••••••wxyz");
     expect(store.configuredProviders().sort()).toEqual(["openai", "openrouter"]);
@@ -480,7 +481,7 @@ describe("AIService.generateAlternatives (Stage 8 More variations)", () => {
     const { svc } = service(provider, { timeoutMs: 1000 });
     const pending = svc.generateAlternatives(request(), 2, new AbortController().signal);
     const assertion = expect(pending).rejects.toMatchObject({ kind: "timeout" });
-    await vi.advanceTimersByTimeAsync(2 * 1000 + 50); // one transient retry for timeouts
+    await vi.advanceTimersByTimeAsync(1000 + 50); // B19: a timeout is not resent automatically
     await assertion;
 
     const controller = new AbortController();

@@ -20,9 +20,9 @@ describe("operation-specific editor guidance", () => {
     expect(captureFeedback("password-status-unverified").kind).toBe("unknown");
     expect(captureFeedback("private exception").message).not.toMatch(/password|private/);
   });
-  it.each(["one two three", "short", "    a b c    ", "कल फिर आएंगे", "kal fir aana", "hi team चलें", "a b " + "x".repeat(3997)])("uses the writing threshold %#", (text) => {
+  it.each(["one two three", "short", "    a b c    ", "कल फिर आएंगे", "kal fir aana", "hi team चलें", "42 %", "a b " + "x".repeat(3997)])("uses the writing threshold %#", (text) => {
     expect(writingFeedback(text).kind === "capture-available").toBe(validateLength(text) === "ok");
-    if (validateLength(text) === "too-short") expect(writingFeedback(text).message).toContain("3 words and 12 characters");
+    if (validateLength(text) === "too-short") expect(writingFeedback(text).message).toContain("at least one word");
   });
   it("defaults to inspection when a write may already have happened", () => {
     expect(refusalFeedback("selection-changed").kind).toBe("target-changed");

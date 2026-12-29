@@ -26,9 +26,12 @@ export class AIError extends Error {
     this.name = "AIError";
   }
 
-  /** Temporary failures that may succeed on one automatic retry. */
+  /**
+   * Temporary failures that may succeed on one automatic retry. A timeout is not one of them: the provider
+   * accepted the request and may bill it, so sending it again is the user's decision.
+   */
   get transient(): boolean {
-    return this.kind === "server" || this.kind === "timeout";
+    return this.kind === "server";
   }
 
   get retryAfterMs(): number | null {
@@ -75,6 +78,12 @@ export function retryAfterFromHeaders(headers: Headers | undefined | null, now =
   return Number.isFinite(date) ? Math.max(0, Math.min(date - now, 300_000)) : null;
 }
 
+/** 429 codes that mean "no money or budget left"; waiting does not help (OpenAI error guide, 2026-12). */
+const QUOTA_CODES =
+  /insufficient_quota|credit_balance_exhausted|spend_limit_(exceeded|reached)|usage_limit_exceeded|billing/;
+/** Google has answered 400 for a bad key; everyone else uses 401. */
+const INVALID_KEY = /api[_ ]key[_ ](not[_ ]valid|invalid|expired)|invalid_api_key/;
+
 export function isCancellation(error: unknown): boolean {
   return error instanceof GenerationCancelledError || error instanceof APIUserAbortError;
 }
@@ -97,7 +106,7 @@ export function mapError(error: unknown, context: { online: boolean } = { online
     const meta = { status, code };
     if (error instanceof AuthenticationError) return new AIError("auth", "Invalid API key", meta);
     if (error instanceof RateLimitError) {
-      if (code === "insufficient_quota" || error.type === "insufficient_quota") {
+      if (QUOTA_CODES.test(`${code ?? ""} ${error.type ?? ""}`)) {
         return new AIError("quota", "Quota exhausted", meta);
       }
       return new AIError("rate-limit", "Rate limit reached", {
@@ -105,9 +114,14 @@ export function mapError(error: unknown, context: { online: boolean } = { online
         retryAfterMs: retryAfterFromHeaders(error.headers),
       });
     }
-    if (error instanceof PermissionDeniedError || error instanceof NotFoundError) {
+    // 403 is about permission, region or project. The key itself was accepted, so it must not lock writing.
+    if (error instanceof PermissionDeniedError) return new AIError("permission", "Request refused", meta);
+    if (error instanceof NotFoundError) {
       return new AIError("model-access", "Model not available for this key", meta);
     }
+    if (status === 402) return new AIError("quota", "Insufficient credits", meta);
+    if (error instanceof BadRequestError && INVALID_KEY.test(`${code ?? ""} ${error.message}`.toLowerCase()))
+      return new AIError("auth", "Invalid API key", meta);
     if (error instanceof BadRequestError) return new AIError("bad-request", "Request rejected", meta);
     if (typeof status === "number" && status >= 500) return new AIError("server", "Server error", meta);
     return new AIError("unknown", "Unexpected API error", meta);
@@ -125,11 +139,13 @@ export function mapError(error: unknown, context: { online: boolean } = { online
 export function aiErrorFromStatus(status: number, bodyText = "", online = true): AIError {
   if (!online) return new AIError("offline", "No internet connection");
   const lower = bodyText.toLowerCase();
-  if (status === 401 || status === 403) return new AIError("auth", "Invalid API key", { status });
+  if (status === 401 || (status === 400 && INVALID_KEY.test(lower)))
+    return new AIError("auth", "Invalid API key", { status });
+  if (status === 403) return new AIError("permission", "Request refused", { status });
   if (status === 402) return new AIError("quota", "Insufficient credits", { status });
   if (status === 404) return new AIError("model-access", "Model not available", { status });
   if (status === 429) {
-    if (/quota|insufficient|credit|billing|exceeded your/.test(lower)) {
+    if (/quota|insufficient|credit|exceeded your/.test(lower) || QUOTA_CODES.test(lower)) {
       return new AIError("quota", "Quota exhausted", { status });
     }
     return new AIError("rate-limit", "Rate limit reached", { status });

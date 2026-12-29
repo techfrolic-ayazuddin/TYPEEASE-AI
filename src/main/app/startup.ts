@@ -25,11 +25,11 @@ export class StartupRegistration {
         supported: true,
         enabled,
         message: enabled
-          ? "Registered with Windows. Starts in the tray."
-          : "Not enabled in Windows. You can also check Windows Settings → Startup apps.",
+          ? "TypeEase AI starts with Windows, next to the clock."
+          : "Off. You can also check Windows Settings → Apps → Startup.",
       };
     } catch {
-      return { supported: true, enabled: false, message: "Could not read Windows startup registration." };
+      return { supported: true, enabled: false, message: "Windows did not report your startup setting." };
     }
   }
   apply(enabled: boolean): StartupStatus {
@@ -52,7 +52,7 @@ export class StartupRegistration {
       return {
         supported: true,
         enabled: false,
-        message: "Could not change Windows startup registration. Try again.",
+        message: "Your startup setting could not be changed. Try again.",
       };
     }
   }

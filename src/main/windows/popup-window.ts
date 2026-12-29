@@ -2,7 +2,7 @@
  * TypeEase AI - Floating assistant window (Stage 4).
  *
  * Frameless, transparent and always-on-top. Normally non-focusable and shown with showInactive().
- * Instruction editing explicitly enables focus only after the controller invalidates Apply for that capture.
+ * It takes focus only when the user asks for it: for typing instructions, or by pressing the capture shortcut again.
  * Created on demand. The card is drawn by the popup renderer; the window adds transparent
  * insets for the shadow (POPUP_INSETS).
  */
@@ -12,6 +12,7 @@ import { PopupActionSchema, type PopupAction, type PopupState } from "../../shar
 import { POPUP_CARD_WIDTH, POPUP_INSETS, POPUP_MIN_HEIGHT } from "../../shared/popup/types";
 import { logger } from "../utils/logging";
 import type { PopupView } from "../popup/popup-controller";
+import { denySessionPermissions } from "./session-permissions";
 import { contains, type DisplayInfo, type Placement, type Point } from "./positioning";
 
 export const POPUP_CHANNELS = {
@@ -39,7 +40,12 @@ export class PopupWindow implements PopupView {
   private lastState: PopupState | null = null;
   private ready = false;
 
-  constructor(private readonly onAction: (action: PopupAction) => void) {}
+  private focusable = false;
+
+  constructor(
+    private readonly onAction: (action: PopupAction) => void,
+    private readonly onFocus: (active: boolean) => void = () => undefined,
+  ) {}
 
   private idle?: NodeJS.Timeout;
   private requested = false;
@@ -85,7 +91,7 @@ export class PopupWindow implements PopupView {
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     contents.on("will-navigate", (event) => event.preventDefault());
     contents.on("will-attach-webview", (event) => event.preventDefault());
-    contents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+    denySessionPermissions(contents.session);
     // React can subscribe after did-finish-load. Replay only to this window's main frame.
     ipcMain.on("popup:subscribed", this.subscribed);
 
@@ -99,12 +105,14 @@ export class PopupWindow implements PopupView {
     ipcMain.on(POPUP_CHANNELS.action, this.handleAction);
     window.on("closed", () => {
       clearTimeout(this.idle);
-      this.requested = this.ready = false;
+      this.requested = this.ready = this.focusable = false;
       this.lastState = null;
       ipcMain.removeListener("popup:subscribed", this.subscribed);
       ipcMain.removeListener(POPUP_CHANNELS.action, this.handleAction);
       this.window = null;
     });
+    window.on("focus", () => this.onFocus(true));
+    window.on("blur", () => this.onFocus(false));
     this.window = window;
   }
 
@@ -138,26 +146,52 @@ export class PopupWindow implements PopupView {
   }
 
   setInstructionFocus(enabled: boolean): void {
-    this.window?.setFocusable(enabled);
+    this.setKeyboardFocus(enabled);
     if (enabled) this.window?.focus();
   }
 
-  ownsWindow(handle: string): boolean {
+  setKeyboardFocus(enabled: boolean): void {
+    const window = this.window;
+    if (!window || this.focusable === enabled) return;
+    this.focusable = enabled;
+    // Changing this on a visible window makes Electron activate the next window, often the taskbar. The user's
+    // editor would lose the focus, so an inactive popup is hidden for the change.
+    const reshow = !enabled && window.isVisible() && !window.isFocused();
+    if (reshow) window.hide();
+    window.setFocusable(enabled);
+    window.setSkipTaskbar(true); // Electron adds a taskbar button together with the focus.
+    if (reshow) window.showInactive();
+  }
+
+  focusContent(): void {
+    this.window?.webContents.focus();
+  }
+
+  hasFocus(): boolean {
+    return this.window?.isFocused() ?? false;
+  }
+
+  handle(): string | null {
     const native = this.window?.getNativeWindowHandle();
-    if (!native) return false;
+    if (!native) return null;
+    const value = native.length >= 8 ? native.readBigUInt64LE() : BigInt(native.readUInt32LE());
+    return `0x${value.toString(16).toUpperCase()}`;
+  }
+
+  ownsWindow(handle: string): boolean {
     try {
-      return (
-        BigInt(handle) === (native.length >= 8 ? native.readBigUInt64LE() : BigInt(native.readUInt32LE()))
-      );
+      const own = this.handle();
+      return own !== null && BigInt(own) === BigInt(handle);
     } catch {
       return false;
     }
   }
 
   hide(): void {
-    this.setInstructionFocus(false);
     this.requested = false;
+    // Hidden first: making a visible window non-focusable lets Windows activate whatever is below it.
     this.window?.hide();
+    this.setKeyboardFocus(false);
     clearTimeout(this.idle);
     if (this.window) this.idle = setTimeout(() => this.destroy(), 60_000);
   }

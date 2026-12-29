@@ -158,6 +158,8 @@ export class SegmentJob {
       available: !!r.original,
       format: ["uncertain", "failed"].includes(this.usage.formatStatus),
       waitSeconds: Math.max(0, Math.ceil((this.until - performance.now()) / 1000)),
+      held: this.held || undefined,
+      expiresAt: this.expiresAt,
       gaps: r.missing.map((sequence) => ({
         sequence,
         range: this.ranges[sequence],
@@ -182,7 +184,7 @@ export class SegmentJob {
   private expiresMono = 0;
   private expire() {
     this.dismiss();
-    this.show("Dictation expired. Audio and text are no longer available.", "error");
+    this.show("Five minutes are over. The recording and its text were deleted.", "error");
   }
   async recover(input: unknown) {
     const parsed = recoveryAction.safeParse(input);
@@ -210,6 +212,7 @@ export class SegmentJob {
       if (!indices.length || (!a.confirmCharge && indices.some((i) => this.uncertain.has(i)))) return false;
     }
     this.retry = new AbortController();
+    this.held = false;
     this.revision++;
     this.start = performance.now();
     try {
@@ -245,6 +248,7 @@ export class SegmentJob {
       this.copying = false;
     }
   }
+  private held = false;
   private formatting?: AbortController;
   cancelFormatting() { this.formatting?.abort(); }
   dismiss() {
@@ -300,10 +304,11 @@ export class SegmentJob {
     this.dismiss();
     if (this.started) {
       this.log("batch-cancel", "cancelled");
-      this.show("Processing cancelled", "cancelled");
+      this.show("Cancelled", "cancelled");
     }
   }
-  async run(claim: () => Finalized) {
+  /** With `hold`, the verified recording waits for an explicit request. Nothing is sent. */
+  async run(claim: () => Finalized, hold = "") {
     if (this.started) {
       this.log("batch-duplicate", "duplicate");
       throw new Error("Already processed");
@@ -339,6 +344,15 @@ export class SegmentJob {
         this.fingerprints.set(index, createHash("sha256").update(file.audio).digest("hex"));
       this.frames = batch.files.map(({ startFrame, endFrame }) => ({ startFrame, endFrame }));
       this.ranges = batch.files.map((f) => stamp(f.startFrame) + "–" + stamp(f.endFrame));
+      if (hold) {
+        const empty = assemble(this.session, this.settings, batch.files.length, [], this.ranges);
+        this.review = { ...empty, delivery: "review-only" };
+        this.held = true;
+        this.revision++;
+        this.retain();
+        this.show(hold, "review");
+        return "held";
+      }
       return await this.process(
         batch,
         batch.files.map((f) => f.sequence),
@@ -347,6 +361,13 @@ export class SegmentJob {
       if (!this.review) this.dismiss();
       this.log("batch-cleanup", this.retainedBytes ? "partial" : "released");
     }
+  }
+  /** Start the retention clock once. A retry never extends it. */
+  private retain() {
+    if (this.expiry) return;
+    this.expiresAt = Date.now() + budgets.review;
+    this.expiresMono = performance.now() + budgets.review;
+    this.expiry = setTimeout(() => this.expire(), budgets.review);
   }
   private async process(batch: Batch, indices: number[]) {
     const { provider, model, language } = this.settings;
@@ -532,23 +553,19 @@ export class SegmentJob {
     const cancelled = parent.aborted;
     this.retry = undefined;
     this.revision++;
-    if (!this.expiry) {
-      this.expiresAt = Date.now() + budgets.review;
-      this.expiresMono = performance.now() + budgets.review;
-      this.expiry = setTimeout(() => this.expire(), budgets.review);
-    }
+    this.retain();
     this.log("batch-complete", raw.status);
     const label = cancelled
       ? "Retry cancelled"
       : this.view?.format
-        ? "Formatting failed. Original available"
+        ? "Formatting failed. You can still copy your words."
         : this.usage.formatStatus === "unavailable"
-          ? "Formatting unavailable. Original ready"
+          ? "The text could not be formatted. You can still copy your words."
           : raw.status === "complete"
-            ? this.revision === 1 ? "Dictation ready" : "Recovered dictation. Review before copying."
+            ? this.revision === 1 ? "Dictation ready" : "Text recovered. Check it before you copy it."
             : raw.status === "partial"
-              ? "Partial transcription"
-              : "Transcription failed";
+              ? "Some parts are missing"
+              : "The recording could not be turned into text";
     const auth = raw.ordered.some(
       (r) => r?.status === "failed" && (r.failure === "credentials" || r.failure === "authentication"),
     );

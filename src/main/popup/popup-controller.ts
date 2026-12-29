@@ -26,7 +26,7 @@ import { detectLanguage } from "../language/detector";
 import { resolveAiErrorCopy } from "../../shared/ai/errors";
 import type { SelectionDetected } from "../../shared/types/helper";
 import type { TextReplaceResult as ApplyResult } from "../helper/protocol";
-import { canRegenerate, popupReducer, type PopupEvent } from "../../shared/popup/state";
+import { canRegenerate, popupReducer, type PopupEvent, type ShownResult } from "../../shared/popup/state";
 import {
   INITIAL_POPUP_STATE,
   POPUP_CARD_WIDTH,
@@ -59,6 +59,10 @@ export const CLOSE_AFTER_APPLY_MS = 1100;
  * once). Rapid chip clicks therefore send only the last request instead of one per click (cost control).
  */
 export const SWITCH_START_DELAY_MS = 150;
+/** After this long the popup says that it is still working. The request itself is left alone. */
+export const SLOW_REQUEST_MS = 8_000;
+/** Closing waits this many times for held keys, so a held Enter never reaches the editor. */
+const FOCUS_RETURN_TRIES = 3;
 
 const chipsOf = (items: Alternative[]) => items.map(({ id, label }) => ({ id, label }));
 
@@ -75,6 +79,13 @@ const APPLY_MESSAGE: Record<string, string> = {
 export interface PopupView {
   setInstructionFocus?(enabled: boolean): void;
   ownsWindow?(handle: string): boolean;
+  /** Allow the popup to have keyboard focus. Does not take it. */
+  setKeyboardFocus?(enabled: boolean): void;
+  /** The popup window has focus: put it inside the page as well. */
+  focusContent?(): void;
+  hasFocus?(): boolean;
+  /** Native window handle ("0x1A2B"), or null while there is no window. */
+  handle?(): string | null;
   send(state: PopupState): void;
   /** Apply a placement (physical pixels) and make sure the window is shown without activation. */
   show(placement: Placement): void;
@@ -105,8 +116,19 @@ export interface PopupEnvironment {
   copyText(text: string): Promise<boolean>;
   /** Stage 6: replace the captured selection with the result, safely, via the native helper. */
   applyText(capture: SelectionDetected, replacement: string): Promise<ApplyResult>;
+  /**
+   * Move keyboard focus from one window to another through the helper, which refuses unless `from` has it now.
+   * `toPid` is the captured app's process, or null when `to` is the popup.
+   */
+  moveFocus?(
+    from: string,
+    to: string,
+    toPid: number | null,
+  ): Promise<{ moved: boolean; reason?: string | null }>;
   openMainApp(): void;
   /** Open the main window at Settings → AI (API key, model). */
+  openUsage?(): void;
+  planUsage?(): PopupState["planUsage"];
   openSettings(): void;
   setTimer(callback: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
@@ -145,6 +167,10 @@ type SessionEntry =
 interface Session {
   id: number;
   targetWindow: string | null;
+  targetPid: number | null;
+  /** The user moved into the popup with the keyboard, so it stays focusable until it closes. */
+  keyboard: boolean;
+  movingFocus: boolean;
   shownAt: number;
   placement: Placement | null;
   userMoved: boolean;
@@ -159,6 +185,8 @@ interface Session {
   copying?: boolean;
   /** Stage 8: results generated in this session (memory only; dropped with the session). */
   cache: Map<string, SessionEntry>;
+  /** The result last shown for this selection, so a failed request never costs the user a good one. */
+  shown?: ShownResult;
 }
 
 export class PopupController {
@@ -171,6 +199,10 @@ export class PopupController {
   /** A switch-triggered generation waiting for SWITCH_START_DELAY_MS before it is sent. */
   private startTimer: unknown = null;
   private closeTimer: unknown = null;
+  private slowTimer: unknown = null;
+  private alternativesTimer: unknown = null;
+  /** Changes when a pending close is replaced or withdrawn, so a late focus return cannot hide a new popup. */
+  private closeId = 0;
 
   constructor(
     private readonly view: PopupView,
@@ -179,7 +211,8 @@ export class PopupController {
   ) {}
 
   get current(): PopupState {
-    return this.state;
+    const planUsage = this.env.planUsage?.();
+    return planUsage ? { ...this.state, planUsage } : this.state;
   }
 
   get isVisible(): boolean {
@@ -187,7 +220,7 @@ export class PopupController {
   }
 
   /** Open (or refresh in place) for a successful capture. */
-  open(capture: SelectionDetected, anchor: Point | null): void {
+  open(capture: SelectionDetected, anchor: Point | null, keyboardHint: string | null = null): void {
     const text = capture.text ?? "";
     const refresh = this.state.visible && !this.state.closing;
     this.cancelClose();
@@ -195,6 +228,7 @@ export class PopupController {
     const sameApp = refresh && process && process === this.session?.capture?.app?.processName.toLowerCase();
     const session = this.newSession(capture.app?.windowHandle ?? null, refresh);
     session.capture = capture;
+    session.targetPid = capture.app?.processId ?? null;
     const placement = this.placeSession(session, capture.rect ?? null, anchor);
     // Layer 1 (local, < 5 ms): the badge shows immediately; the AI model may confirm or correct it.
     const detection = detectLanguage(text);
@@ -211,6 +245,7 @@ export class PopupController {
       placement,
       reduceMotion: this.env.reduceMotion(),
       maxCardHeight: session.maxCardHeight,
+      keyboardHint,
     });
     if (capture.isEditable === false) this.dispatch({ type: "read-only" });
     this.refreshPreferredLanguage();
@@ -233,12 +268,14 @@ export class PopupController {
     anchor: Point | null,
     targetWindow: string | null,
     retryCapture: (() => void) | null,
+    target: { pid: number | null; keyboardHint: string | null } = { pid: null, keyboardHint: null },
   ): void {
     const refresh = this.state.visible && !this.state.closing;
     this.cancelClose();
     this.cancelGeneration();
     const session = this.newSession(targetWindow, refresh);
     session.retryCapture = retryCapture;
+    session.targetPid = target.pid;
     const placement = this.placeSession(session, null, anchor);
     this.dispatch({
       type: "open-error",
@@ -248,7 +285,65 @@ export class PopupController {
       placement,
       reduceMotion: this.env.reduceMotion(),
       maxCardHeight: session.maxCardHeight,
+      keyboardHint: target.keyboardHint,
     });
+  }
+
+  /**
+   * True when the capture shortcut was pressed again for the selection that is already on screen. The popup then
+   * takes the keyboard instead of starting over, so pressing twice never sends (or bills) a second request.
+   */
+  continues(capture: SelectionDetected): boolean {
+    const current = this.session?.capture;
+    if (!current || !this.state.visible || this.state.closing || !(this.state.selectionValid || this.state.readOnly))
+      return false;
+    return (
+      capture.text === current.text &&
+      capture.app?.windowHandle === current.app?.windowHandle &&
+      capture.app?.processId === current.app?.processId &&
+      (capture.runtimeId ?? null) === (current.runtimeId ?? null) &&
+      capture.rect?.x === current.rect?.x &&
+      capture.rect?.y === current.rect?.y
+    );
+  }
+
+  /** Give the popup keyboard focus. The editor keeps its selection and gets the focus back before Apply and on close. */
+  async enterKeyboard(): Promise<void> {
+    const session = this.session;
+    const popup = this.view.handle?.() ?? null;
+    if (!session?.targetWindow || !popup || !this.env.moveFocus || session.movingFocus || session.applying) return;
+    if (this.state.closing || this.view.hasFocus?.()) return;
+    session.movingFocus = true;
+    this.view.setKeyboardFocus?.(true);
+    const { moved } = await this.env.moveFocus(session.targetWindow, popup, null).catch(() => ({ moved: false }));
+    session.movingFocus = false;
+    if (this.session !== session || this.state.closing) return; // hide() takes the focus away again.
+    if (!moved) {
+      if (!session.keyboard) this.view.setKeyboardFocus?.(false);
+      return;
+    }
+    session.keyboard = true;
+    this.view.focusContent?.();
+  }
+
+  /** The popup window gained or lost keyboard focus (reported by Windows, whatever caused it). */
+  handleFocus(active: boolean): void {
+    if (this.state.visible && this.state.keyboard !== active) this.dispatch({ type: "keyboard", active });
+  }
+
+  /** Put the focus back into the captured editor. "returned" also when the editor never lost it. */
+  private async returnFocus(session: Session, tries = 1): Promise<"returned" | "held" | "refused"> {
+    if (!this.view.hasFocus?.()) return "returned";
+    const popup = this.view.handle?.() ?? null;
+    if (!popup || !session.targetWindow || !session.targetPid || !this.env.moveFocus) return "refused";
+    for (let attempt = 1; ; attempt++) {
+      const result = await this.env
+        .moveFocus(popup, session.targetWindow, session.targetPid)
+        .catch(() => ({ moved: false, reason: null }));
+      if (result.moved) return "returned";
+      if (result.reason !== "modifiers-held") return "refused";
+      if (attempt >= tries) return "held";
+    }
   }
 
   handleAction(action: PopupAction): void {
@@ -313,20 +408,13 @@ export class PopupController {
         return;
       case "cancel-instructions":
         if (action.sessionId !== this.state.sessionId || !this.state.editingInstructions) return;
-        this.view.setInstructionFocus?.(false);
+        this.leaveInstructions();
         this.dispatch({ type: "instruction-editor", editing: false });
         if (this.state.customReply) return this.dispatch({ type: "await-action" });
-        if (this.state.phase === "loading" || this.state.phase === "streaming")
-          this.dispatch({
-            type: "failed",
-            kind: "unknown",
-            message: "Generation cancelled. Retry when ready.",
-            canRetry: true,
-          });
-        return;
+        return this.showCancelled(); // Does nothing unless a request was running.
       case "custom-instructions":
         if (action.sessionId !== this.state.sessionId || !this.state.editingInstructions) return;
-        this.view.setInstructionFocus?.(false);
+        this.leaveInstructions();
         this.resetAlternatives();
         this.dispatch({ type: "custom-instructions", instruction: action.instruction });
         this.dispatch({
@@ -346,7 +434,8 @@ export class PopupController {
           action.mode === this.state.mode &&
           (!action.tone || action.tone === this.state.tone) &&
           this.state.variation === null &&
-          this.state.selectedAlternative === null
+          this.state.selectedAlternative === null &&
+          this.state.phase !== "choose-action"
         )
           return;
         if (action.mode !== this.state.mode || (action.tone && action.tone !== this.state.tone))
@@ -386,15 +475,24 @@ export class PopupController {
         return void this.apply();
       case "retry":
         if (this.state.retryAt !== null && this.env.now() < this.state.retryAt) return; // Respect retry-after.
-        if (this.session?.retryCapture) return this.session.retryCapture();
-        return this.regenerate();
+        if (this.session?.retryCapture) return this.retryCapture(this.session, this.session.retryCapture);
+        // Only this explicit click may try a rejected key again.
+        return this.regenerate(this.state.errorKind === "auth");
+      case "cancel":
+        return this.cancelRequest();
+      case "restore-result":
+        if (this.session?.shown) this.dispatch({ type: "restore-result", result: this.session.shown });
+        return;
       case "close":
         return this.close();
       case "open-app":
-        this.close();
+        this.close(false);
         return this.env.openMainApp();
+      case "manage-usage":
+        if (this.state.visible && this.current.planUsage === "active") this.env.openUsage?.();
+        return;
       case "open-settings":
-        this.close();
+        this.close(false);
         return this.env.openSettings();
       case "resize":
         return this.resize(action.height);
@@ -421,7 +519,7 @@ export class PopupController {
   }
 
   handleForegroundChange(windowHandle: string): void {
-    if (!this.state.selectionValid && this.view.ownsWindow?.(windowHandle)) return;
+    if (this.view.ownsWindow?.(windowHandle)) return; // The user moved into the popup itself.
     const decision = onForegroundChange(this.state, this.session?.targetWindow ?? null, windowHandle);
     if (decision === "close" && this.state.phase === "result" &&
         ["applying", "failed", "blocked"].includes(this.state.applyStatus)) {
@@ -437,25 +535,72 @@ export class PopupController {
     if (this.state.visible && this.state.pinned) this.dispatch({ type: "selection-invalid" });
   }
 
-  close(): void {
-    if (!this.state.visible || this.state.closing) return;
+  /** `returnFocus` is false when another TypeEase window takes over. */
+  close(returnFocus = true): void {
+    const session = this.session;
+    if (!this.state.visible || this.state.closing || !session) return;
     this.cancelGeneration();
     this.cancelAlternatives();
-    this.view.setInstructionFocus?.(false);
+    const back = returnFocus && !!this.env.moveFocus && !!this.view.hasFocus?.();
+    // The popup stays focusable until it is hidden: changing that while it is visible moves the focus elsewhere.
     this.dispatch({ type: "closing" });
     this.cancelClose();
+    const id = this.closeId;
+    const hide = () => {
+      if (this.closeId !== id) return;
+      this.view.hide();
+      this.session = null;
+      this.dispatch({ type: "hidden" });
+    };
     this.closeTimer = this.env.setTimer(
       () => {
         this.closeTimer = null;
-        this.view.hide();
-        this.session = null;
-        this.dispatch({ type: "hidden" });
+        if (back) void this.returnFocus(session, FOCUS_RETURN_TRIES).then(hide);
+        else hide();
       },
       this.state.reduceMotion ? 0 : CLOSE_ANIMATION_MS,
     );
   }
 
+  /** Mouse users get their editor back. Keyboard users stay in the popup. */
+  private leaveInstructions(): void {
+    const session = this.session;
+    if (!session || session.keyboard) return;
+    if (!this.env.moveFocus || !this.view.hasFocus?.()) return this.view.setInstructionFocus?.(false);
+    void this.returnFocus(session, FOCUS_RETURN_TRIES).then((focus) => {
+      if (focus === "returned" && this.session === session && !session.keyboard && !this.state.editingInstructions)
+        this.view.setInstructionFocus?.(false);
+    });
+  }
+
+  /** Capture again. The editor must have the focus for that, not the popup. */
+  private retryCapture(session: Session, retry: () => void): void {
+    if (!this.view.hasFocus?.()) return retry();
+    void this.returnFocus(session).then((focus) => {
+      if (focus === "returned" && this.session === session && !this.state.closing) retry();
+    });
+  }
+
+  /** Stop the running request. Nothing is sent again; the last good result comes back when there is one. */
+  private cancelRequest(): void {
+    if (this.state.phase === "loading" || this.state.phase === "streaming") {
+      this.cancelGeneration();
+      this.showCancelled();
+    } else if (this.state.alternativesStatus === "loading") {
+      this.cancelAlternatives();
+      this.dispatch({ type: "alternatives-reset" });
+    }
+  }
+
   // ---------------------------------------------------------------------------
+
+  private showCancelled(): void {
+    this.dispatch({
+      type: "cancelled",
+      result: this.session?.shown ?? null,
+      providerName: this.env.activeRoute().providerName,
+    });
+  }
 
   private newSession(targetWindow: string | null, refresh: boolean): Session {
     this.view.setInstructionFocus?.(false);
@@ -465,6 +610,9 @@ export class PopupController {
     this.session = {
       id: this.nextSessionId++,
       targetWindow,
+      targetPid: null,
+      keyboard: false,
+      movingFocus: false,
       // A refresh keeps the grace period from the original appearance and the user's position.
       shownAt: refresh && previous ? previous.shownAt : this.env.now(),
       placement: refresh && previous?.userMoved ? previous.placement : null,
@@ -598,15 +746,30 @@ export class PopupController {
 
     // Keep the Applying indicator visible briefly so a fast result does not flicker.
     const minVisible = new Promise<void>((resolve) => this.env.setTimer(resolve, APPLY_MIN_VISIBLE_MS));
+    const output = this.state.output;
     let result: ApplyResult;
     try {
-      result = await this.env.applyText(session.capture, this.state.output);
+      // With keyboard use the editor gets its focus back first. The helper then checks everything as usual.
+      const focus = await this.returnFocus(session);
+      if (this.session !== session || this.state.applyStatus !== "applying") {
+        session.applying = false;
+        return; // Closed or replaced while the focus moved: nothing is written.
+      }
+      if (focus === "held") {
+        session.applying = false;
+        return this.dispatch({ type: "apply-held" });
+      }
+      result = focus === "returned"
+        ? await this.env.applyText(session.capture, output)
+        : { outcome: "target-changed", reason: "focus-changed" };
     } catch {
       result = { outcome: "failed", reason: "helper-error" };
     }
     await minVisible;
     session.applying = false;
     if (this.state.sessionId !== sessionId || this.state.applyStatus !== "applying") return; // Superseded.
+    // A refused Apply leaves Copy as the way out, so keyboard users need the popup again.
+    if (result.outcome !== "applied" && session.keyboard) void this.enterKeyboard();
 
     if (result.outcome === "applied") {
       // Stage 9: record history/usage event before dispatching the state change.
@@ -642,9 +805,9 @@ export class PopupController {
     });
   }
 
-  private regenerate(): void {
+  private regenerate(reconnect = false): void {
     if (!canRegenerate(this.state) || !this.state.original) return;
-    this.generate(SWITCH_START_DELAY_MS);
+    this.generate(SWITCH_START_DELAY_MS, reconnect);
   }
 
   private refreshPreferredLanguage(): void {
@@ -725,13 +888,9 @@ export class PopupController {
       : `mode:${this.state.mode}:${this.state.mode === "change-tone" ? this.state.tone : ""}`;
   }
 
-  private generate(delayMs = 0): void {
+  private generate(delayMs = 0, reconnect = false): void {
     if (validateLength(this.state.original) !== "ok") return;
-    if (
-      this.state.phase === "choose-action" ||
-      (this.state.readOnly && this.state.mode !== "transliterate" && !isContentAction(this.state.mode))
-    )
-      return;
+    if (this.state.readOnly && this.state.mode !== "transliterate" && !isContentAction(this.state.mode)) return;
     if (this.state.customReply && !this.state.customInstruction.trim()) return;
     this.cancelGeneration();
     const session = this.session;
@@ -747,10 +906,14 @@ export class PopupController {
     const controller = new AbortController();
     this.generation = controller;
     const sessionId = this.state.sessionId;
-    const request = this.currentRequest();
+    const request = { ...this.currentRequest(), ...(reconnect && { reconnect }) };
     const stillCurrent = () => this.generation === controller && this.state.sessionId === sessionId;
     // Show the loading state at once (no stale text from a cancelled generation).
     this.dispatch({ type: "generation-started", note: null });
+    this.slowTimer = this.env.setTimer(() => {
+      this.slowTimer = null;
+      if (stillCurrent()) this.dispatch({ type: "slow", request: "result" });
+    }, SLOW_REQUEST_MS);
 
     if (delayMs > 0) {
       // A switch superseded within the delay (rapid chip clicks) never reaches the provider at all.
@@ -796,10 +959,11 @@ export class PopupController {
           message: copy.message,
           providerName: route.providerName,
           canRetry: copy.retry,
+          canRestore: !!session?.shown,
           retryAt: failure.retryAfterMs ? this.env.now() + failure.retryAfterMs : null,
         });
       } finally {
-        if (this.generation === controller) this.generation = null;
+        if (this.generation === controller) this.cancelGeneration(); // Finished: drops its timer.
       }
     })();
   }
@@ -831,9 +995,13 @@ export class PopupController {
     const controller = new AbortController();
     this.alternativesRequest = controller;
     const sessionId = this.state.sessionId;
-    const request = this.currentRequest(null);
+    const request = { ...this.currentRequest(null), ...(this.state.alternativesStatus === "error" && { reconnect: true }) };
     const stillCurrent = () => this.alternativesRequest === controller && this.state.sessionId === sessionId;
     this.dispatch({ type: "alternatives-started" });
+    this.alternativesTimer = this.env.setTimer(() => {
+      this.alternativesTimer = null;
+      if (stillCurrent()) this.dispatch({ type: "slow", request: "alternatives" });
+    }, SLOW_REQUEST_MS);
 
     void (async () => {
       try {
@@ -849,7 +1017,7 @@ export class PopupController {
           message: resolveAiErrorCopy(failure.kind, route.providerName).message,
         });
       } finally {
-        if (this.alternativesRequest === controller) this.alternativesRequest = null;
+        if (this.alternativesRequest === controller) this.cancelAlternatives();
       }
     })();
   }
@@ -889,16 +1057,21 @@ export class PopupController {
       this.env.clearTimer(this.startTimer);
       this.startTimer = null;
     }
+    if (this.slowTimer !== null) this.env.clearTimer(this.slowTimer);
+    this.slowTimer = null;
   }
 
   private cancelAlternatives(): void {
     this.alternativesRequest?.abort();
     this.alternativesRequest = null;
+    if (this.alternativesTimer !== null) this.env.clearTimer(this.alternativesTimer);
+    this.alternativesTimer = null;
   }
 
   private cancelClose(): void {
     if (this.closeTimer !== null) this.env.clearTimer(this.closeTimer);
     this.closeTimer = null;
+    this.closeId++;
   }
 
   private batchDepth = 0;
@@ -913,15 +1086,21 @@ export class PopupController {
       this.batchDepth--;
       if (this.batchDepth === 0 && this.batchDirty) {
         this.batchDirty = false;
-        this.view.send(this.state);
+        this.view.send(this.current);
       }
     }
   }
 
   private dispatch(event: PopupEvent): void {
     this.state = popupReducer(this.state, event);
+    if (["done", "cached-result", "select-alternative"].includes(event.type) && this.state.phase === "result" && this.session) {
+      const { output, warning, mode, tone, variation, outputLanguage, selectedAlternative, transliterationDirection,
+        contentSubtype, customReply, customInstruction } = this.state;
+      this.session.shown = { output, warning, mode, tone, variation, outputLanguage, selectedAlternative,
+        transliterationDirection, contentSubtype, customReply, customInstruction };
+    }
     if (this.batchDepth > 0) this.batchDirty = true;
-    else this.view.send(this.state);
+    else this.view.send(this.current);
   }
 
   /** Stage 9: emit a completed-action event to the history/usage recorder. */

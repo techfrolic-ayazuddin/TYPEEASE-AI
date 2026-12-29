@@ -43,7 +43,10 @@ function fixture() {
     isVisible: vi.fn(() => true),
     webContents: contents,
   };
-  const voice = { arm: vi.fn(), transcribe: vi.fn(), improve: vi.fn(), cancel: vi.fn(), copy: vi.fn() };
+  const voice = {
+    arm: vi.fn(), transcribe: vi.fn(), improve: vi.fn(), cancel: vi.fn(), copy: vi.fn(),
+    keep: vi.fn(() => ({ ok: false, error: "Recording stopped." })), retry: vi.fn(), recovery: undefined,
+  };
   const services = {
     voice,
     voiceShortcutStatus: () => "Disabled",
@@ -157,25 +160,36 @@ describe("voice IPC trust boundary", () => {
       { sender: { ...f.event.sender, mainFrame: untrustedFrame }, senderFrame: untrustedFrame },
       { ...f.event, senderFrame: null },
     ]) {
-      for (const channel of [CH.VOICE_ARM, CH.VOICE_TRANSCRIBE, CH.VOICE_IMPROVE, CH.VOICE_COPY])
+      for (const channel of [CH.VOICE_ARM, CH.VOICE_TRANSCRIBE, CH.VOICE_RETRY, CH.VOICE_RECOVERY, CH.VOICE_IMPROVE, CH.VOICE_COPY])
         await expect(f.invoke(channel, f.audio(), event as unknown as IpcMainInvokeEvent)).rejects.toThrow(
           "rejected",
         );
     }
     expect(f.voice.arm).not.toHaveBeenCalled();
     expect(f.voice.copy).not.toHaveBeenCalled();
+    expect(f.voice.keep).not.toHaveBeenCalled();
+    expect(f.voice.retry).not.toHaveBeenCalled();
   });
-  it("rejects hidden or unfocused recording and clears rejected transcription bytes", async () => {
+  it("rejects hidden or unfocused recording, and holds a finished clip instead of sending it", async () => {
     const f = fixture();
     f.window.isFocused.mockReturnValue(false);
     await expect(f.invoke(CH.VOICE_ARM)).rejects.toThrow("Open voice");
     const payload = f.audio();
     expect(await f.invoke(CH.VOICE_TRANSCRIBE, payload)).toMatchObject({ ok: false });
-    expect(payload.audio.every((n) => n === 0)).toBe(true);
+    expect(f.voice.keep).toHaveBeenCalledExactlyOnceWith(payload);
+    const retry = { session: payload.session, confirmCharge: true };
+    expect(await f.invoke(CH.VOICE_RETRY, retry)).toMatchObject({ ok: false });
+    expect(f.voice.retry).not.toHaveBeenCalled();
     f.window.isFocused.mockReturnValue(true);
     f.window.isVisible.mockReturnValue(false);
     await expect(f.invoke(CH.VOICE_ARM)).rejects.toThrow("Open voice");
     expect(f.voice.transcribe).not.toHaveBeenCalled();
+    f.window.isVisible.mockReturnValue(true);
+    await f.invoke(CH.VOICE_RETRY, retry);
+    expect(f.voice.retry).toHaveBeenCalledExactlyOnceWith(payload.session, true);
+    for (const bad of [{ ...retry, audio: payload.audio }, { session: "other", confirmCharge: true }, { session: payload.session }])
+      await expect(f.invoke(CH.VOICE_RETRY, bad)).rejects.toThrow();
+    expect(f.voice.retry).toHaveBeenCalledOnce();
   });
   it("rejects malformed audio, instructions and renderer-supplied Copy text", async () => {
     const f = fixture();

@@ -21,9 +21,18 @@ const RESULT_STYLE: Record<
 > = {
   shown: { label: "Button shown", variant: "accent" },
   captured: { label: "Captured", variant: "success" },
-  rejected: { label: "Rejected", variant: "neutral" },
+  rejected: { label: "Not shown", variant: "neutral" },
   failed: { label: "Failed", variant: "danger" },
-  duplicate: { label: "Duplicate", variant: "neutral" },
+  duplicate: { label: "Repeated", variant: "neutral" },
+};
+
+const TRIGGER_LABEL: Record<string, string> = {
+  drag: "Mouse",
+  "double-click": "Double-click",
+  "triple-click": "Triple-click",
+  hotkey: "Shortcut",
+  button: "Improve button",
+  debug: "Test",
 };
 
 export function CompatibilityLab() {
@@ -39,21 +48,15 @@ export function CompatibilityLab() {
   }, []);
 
   return (
-    <section className="space-y-2.5" aria-labelledby="lab-heading">
+    <section className="space-y-3 p-5" aria-label="Text detection log">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h3 id="lab-heading" className="flex items-center gap-2 text-small font-semibold text-fg">
-            <FlaskConical className="size-4 text-accent-fg" aria-hidden="true" />
-            Compatibility Lab
-          </h3>
-          <p className="mt-0.5 text-small text-fg-subtle">
-            The last 20 detection attempts. Selected text is never saved
-            {isDev ? "; previews (40 characters) appear in development builds only." : "."}
-          </p>
-        </div>
+        <p className="text-small text-fg-subtle">
+          Kept until you quit. Your selected text is never saved here
+          {isDev ? "; previews (40 characters) appear in development builds only." : "."}
+        </p>
         <div className="flex items-center gap-2">
           <Badge variant={helperTone(helper?.state)} dot>
-            Helper: {helper ? HELPER_STATE_LABEL[helper.state] : "Unknown"}
+            Text selection: {helper ? HELPER_STATE_LABEL[helper.state] : "Unknown"}
           </Badge>
           <Badge
             variant={
@@ -62,7 +65,7 @@ export function CompatibilityLab() {
             dot
             title={statusDetail(status)}
           >
-            Detection: {status.status === "active" ? "Active" : status.status === "paused" ? "Paused" : "Off"}
+            Improve button: {status.status === "active" ? "Active" : status.status === "paused" ? "Paused" : "Off"}
           </Badge>
           <Button variant="ghost" size="sm" onClick={refresh}>
             <RefreshCw />
@@ -85,8 +88,8 @@ export function CompatibilityLab() {
           <EmptyState
             compact
             icon={<FlaskConical />}
-            title="No detection attempts yet"
-            description="Select text with the mouse or use the capture shortcut. Each attempt appears here with its result."
+            title="Nothing here yet"
+            description="Select text in an app or press the capture shortcut. Each try appears here with its result."
           />
         ) : (
           <div className="overflow-x-auto">
@@ -94,11 +97,11 @@ export function CompatibilityLab() {
               <thead className="border-b border-line-subtle text-label text-fg-subtle">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Time</th>
-                  <th className="px-3 py-2.5 font-medium">Application</th>
-                  <th className="px-3 py-2.5 font-medium">Method</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Length</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Latency</th>
-                  <th className="px-3 py-2.5 font-medium">Editable</th>
+                  <th className="px-3 py-2.5 font-medium">App</th>
+                  <th className="px-3 py-2.5 font-medium">Read from</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Characters</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Time taken</th>
+                  <th className="px-3 py-2.5 font-medium">Can be changed</th>
                   <th className="px-3 py-2.5 font-medium">Result</th>
                 </tr>
               </thead>
@@ -110,7 +113,7 @@ export function CompatibilityLab() {
                       <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">
                         {new Date(a.at).toLocaleTimeString()}
                         <div className="text-caption text-fg-subtle">
-                          {a.kind === "probe" ? a.trigger : `${a.trigger} capture`}
+                          {TRIGGER_LABEL[a.trigger ?? ""] ?? a.trigger}
                         </div>
                       </td>
                       <td className="max-w-[240px] px-3 py-2.5">
@@ -129,7 +132,7 @@ export function CompatibilityLab() {
                         )}
                       </td>
                       <td className="px-3 py-2.5">
-                        {a.method === "uia" ? "UIA" : a.method === "clipboard" ? "Clipboard" : "—"}
+                        {a.method === "uia" ? "The app" : a.method === "clipboard" ? "Clipboard" : "—"}
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{a.textLength ?? "—"}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{a.latencyMs} ms</td>

@@ -106,8 +106,8 @@ describe("organizeProviders", () => {
     expect(organized.connected.map((v) => v.provider.id)).toEqual(["openrouter", "google"]);
     expect(organized.connected[0].isDefault).toBe(true);
     expect(organized.available.map((g) => [g.category, g.providers.map((v) => v.provider.id)])).toEqual([
-      ["compatible", ["groq"]],
       ["native", ["openai", "anthropic"]],
+      ["compatible", ["groq"]],
       ["custom", ["custom"]],
     ]);
   });
@@ -194,10 +194,12 @@ describe("Settings → AI parts (static render)", () => {
         onSetUp: () => undefined,
       }),
     );
-    expect(html).toContain("Default AI provider");
+    expect(html).toContain("Default API-key provider");
     expect(html).toContain("OpenRouter");
-    expect(html).toContain("Checked");
-    expect(html).toContain("Model access unverified");
+    expect(html).toContain("Key accepted");
+    // An accepted key says nothing about the model yet.
+    expect(html).toContain("The model is checked with your first request.");
+    expect(html).not.toContain("already answered a request");
     expect(html).toContain("particle-ai/particle-1:free");
     expect(html).toContain("Change model");
     expect(html).not.toContain("Set up OpenRouter");
@@ -212,12 +214,12 @@ describe("Settings → AI parts (static render)", () => {
         onSetUp: () => undefined,
       }),
     );
-    expect(html).toContain("Not configured");
+    expect(html).toContain("Not set up");
     expect(html).toContain("Set up OpenAI");
     expect(html).not.toContain("Change model");
   });
 
-  it("connected list: only configured providers, Default badge, Make default for the others, no key shown", () => {
+  it("connected list: only configured providers, one In use badge, Use for writing for the others, no key shown", () => {
     const html = renderToStaticMarkup(
       createElement(ConnectedProviders, {
         views: organized.connected,
@@ -228,8 +230,8 @@ describe("Settings → AI parts (static render)", () => {
     expect(html).toContain('data-testid="connected-openrouter"');
     expect(html).toContain('data-testid="connected-google"');
     expect(html).not.toContain('data-testid="connected-anthropic"');
-    expect(html.match(/>Default</g)).toHaveLength(1);
-    expect(html).toContain("Make default");
+    expect(html.match(/>In use</g)).toHaveLength(1);
+    expect(html).toContain("Use for writing");
     expect(html).not.toContain("a775"); // the masked key lives in the drawer, never in the list
   });
 
@@ -241,20 +243,20 @@ describe("Settings → AI parts (static render)", () => {
         onSetDefault: () => undefined,
       }),
     );
-    expect(html).toContain("No provider keys saved yet");
+    expect(html).toContain("No API key saved yet");
   });
 
-  it("available providers: grouped, responsive (container queries), full descriptions, protocol badges", () => {
+  it("available providers: grouped, responsive (container queries), full descriptions, no protocol names", () => {
     const html = renderToStaticMarkup(
       createElement(AvailableProviders, { groups: organized.available, onConfigure: () => undefined }),
     );
-    expect(html).toContain("OpenAI-compatible providers");
-    expect(html).toContain("Native API providers");
-    expect(html).toContain("Custom provider");
+    expect(html).toContain("OpenAI, Google and Anthropic");
+    expect(html).toContain("More providers");
+    expect(html).toContain("For experts");
     expect(html).toContain("@container");
     expect(html).toContain("@lg:grid-cols-2");
-    expect(html).toContain("Messages API");
-    expect(html).toContain("Check plan");
+    expect(html).not.toMatch(/Messages API|Responses API|Chat Completions/);
+    expect(html).toContain("May offer free use");
     expect(html).not.toMatch(/line-clamp|truncate[^"]*">[^<]*description/);
     expect(html).toContain("must never be truncated in the card layout.");
   });
@@ -277,13 +279,13 @@ describe("Settings → AI parts (static render)", () => {
     );
     expect(html).toContain(">Listed free<");
     expect(html).not.toContain(">FREE<");
-    expect(html).toContain(">PAID<");
-    expect(html).toContain(">UNKNOWN<");
+    expect(html).toContain(">Paid<");
+    expect(html).toContain(">Price not listed<");
     expect(html).toContain('aria-selected="true"');
     expect(html).toContain("Selected");
-    expect(html).toContain("33K context");
-    expect(html).toContain("Suggested (not verified)");
-    expect(html).toContain("Listed by provider");
+    expect(html).toContain("reads up to 33K tokens");
+    expect(html).toContain("Suggested, not checked");
+    expect(html).toContain("In your account's list".replace("'", "&#x27;"));
 
     const empty = renderToStaticMarkup(
       createElement(ModelList, {

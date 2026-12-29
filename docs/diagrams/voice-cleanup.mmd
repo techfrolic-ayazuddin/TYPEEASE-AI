@@ -1,0 +1,14 @@
+%% Cancellation and fault handling
+flowchart LR
+  classDef step fill:#ffffff,stroke:#9ab3c8,color:#172e45;
+  N1["Cancel or fault<br/>Invalidate session work"]:::step
+  N2["End capture<br/>Stop tracks and drain timer"]:::step
+  N1 --> N2
+  N3["Disconnect<br/>Release port and context"]:::step
+  N2 --> N3
+  N4["Stop pending work<br/>Abort active requests"]:::step
+  N3 --> N4
+  N5["Release memory<br/>Discard job and buffers"]:::step
+  N4 --> N5
+  N6["Terminal state<br/>No automatic restart"]:::step
+  N5 --> N6

@@ -3,12 +3,21 @@ import { VoiceLanguageFields } from "./VoiceLanguageFields";
 /** Voice workspace: explicit consent and recording, separate original and optional writing review. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Mic } from "lucide-react";
+import { Disclosure } from "../../../shared/ui/Disclosure";
 import { Drawer } from "../../../shared/ui/Drawer";
 import { Button } from "../../../shared/ui/Button";
 import { Input } from "../../../shared/ui/Input";
 import { Toggle } from "../../../shared/ui/Toggle";
 import { useSettingsStore } from "../stores/settingsStore";
-import { VoiceModeSchema, type VoiceSettings } from "../../../shared/voice";
+import {
+  VoiceModeSchema,
+  voiceStartErrors,
+  type VoiceRecovery,
+  type VoiceResult,
+  type VoiceSettings,
+  type VoiceSuspendReason,
+} from "../../../shared/voice";
+import { KeptRecording } from "./KeptRecording";
 import { microphoneError, VoiceRecorder } from "./recorder";
 
 const modes = {
@@ -19,6 +28,7 @@ const modes = {
   concise: "Concise",
   custom: "Custom Instructions",
 };
+const combo = (keys?: string) => (keys ? keys.replace("Control", "Ctrl").replaceAll("+", " + ") : "off");
 const control =
   "w-full rounded-md border border-line bg-surface-2 p-2 text-body text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-45";
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -48,7 +58,7 @@ export function VoiceTyping() {
         onClose={() => setOpen(false)}
         title="Voice typing"
         icon={<Mic />}
-        description="Record your voice, then review and copy the transcript."
+        description="Speak, check the text, then copy it."
         width={520}
       >
         {open && <VoiceWorkspace />}
@@ -70,6 +80,14 @@ function VoiceWorkspace() {
   const instruction = settings.instruction;
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [shortcut, setShortcut] = useState("");
+  const [recovery, setRecovery] = useState<VoiceRecovery | null>(null);
+  const kept = useRef(false);
+  kept.current = !!recovery;
+  // Set once this panel starts or continues a session. Until then closing it must not touch a kept recording.
+  const owned = useRef(false);
+  const phaseNow = useRef(phase);
+  phaseNow.current = phase;
+  const interrupted = useRef<() => void>(() => undefined);
   const id = useRef(""),
     epoch = useRef(0);
   const finishAtLimit = useRef<() => void>(() => undefined);
@@ -89,6 +107,7 @@ function VoiceWorkspace() {
       },
       () => finishAtLimit.current(),
     );
+  const speech = settings.provider === "groq" ? "Groq" : "OpenAI";
   const busy = phase !== "idle",
     recording = phase === "recording";
   const save = (patch: Partial<VoiceSettings>) =>
@@ -101,30 +120,50 @@ function VoiceWorkspace() {
     void window.electronAPI.voice
       .shortcutStatus()
       .then(setShortcut)
-      .catch(() => setShortcut("Unavailable"));
+      .catch(() => setShortcut(""));
   }, [settings.shortcut, settings.handsFreeShortcut, settings.enabled]);
   useEffect(() => {
     const generation = epoch;
-    const suspend = () => {
+    // A recording can outlive this drawer, so a key can be fixed in Settings before Retry.
+    let mounted = true;
+    void window.electronAPI.voice.recovery().then((found) => {
+      if (!mounted || !found || phaseNow.current !== "idle") return;
+      id.current = found.session;
+      setRecovery(found);
+    }, () => undefined);
+    const suspend = (reason: VoiceSuspendReason) => {
+      if (reason === "focus") {
+        // Capture ends now and the clip waits here. Work the user already asked for goes on.
+        if (phaseNow.current === "recording") interrupted.current();
+        else if (phaseNow.current === "arming") {
+          epoch.current++;
+          recorder.current?.cancel();
+          void window.electronAPI.voice.cancel();
+          setPhase("idle");
+          setNotice("Recording did not start because you switched windows.");
+        }
+        return;
+      }
+      const lost = phaseNow.current !== "idle" || kept.current;
       epoch.current++;
       recorder.current?.cancel();
       setPhase("idle");
       setLevel(0);
-      setNotice(
-        "Recording or processing stopped because the window lost focus. Available review text is kept.",
-      );
+      setRecovery(null);
+      if (lost) setNotice("Recording discarded because Windows was locked or went to sleep.");
     };
     const off = window.electronAPI.voice.onSuspend(suspend);
     const visibility = () => {
-      if (document.hidden) suspend();
+      if (document.hidden) suspend("focus");
     };
     document.addEventListener("visibilitychange", visibility);
     return () => {
+      mounted = false;
       off();
       document.removeEventListener("visibilitychange", visibility);
       generation.current++;
       recorder.current?.cancel();
-      void window.electronAPI.voice.cancel();
+      if (owned.current && !kept.current) void window.electronAPI.voice.cancel();
     };
   }, []);
   useEffect(() => {
@@ -134,12 +173,16 @@ function VoiceWorkspace() {
       setPhase("idle");
       setOriginal("");
       setResult("");
+      setRecovery(null);
     }
   }, [settings.enabled]);
   const improve = async (session: string, generation: number) => {
     setPhase("improving");
     setResult("");
     setError("");
+    // Writing requests need this window in front. Wait for the user instead of failing.
+    if (!document.hasFocus()) await new Promise((resolve) => window.addEventListener("focus", resolve, { once: true }));
+    if (generation !== epoch.current) return;
     const answer = await window.electronAPI.voice.improve({
       session,
       mode: settings.mode,
@@ -148,11 +191,12 @@ function VoiceWorkspace() {
     });
     if (generation !== epoch.current) return;
     if (answer.ok) setResult(answer.text);
-    else setError(settings.output === "preserve" ? "Writing improvement failed. You can copy the original." : "Conversion failed. You can copy the original.");
+    else setError(settings.output === "preserve" ? "Formatting failed. You can copy the original text." : "Translation failed. You can copy the original text.");
     setPhase("idle");
   };
   const start = async () => {
     const generation = ++epoch.current;
+    owned.current = true;
     setError("");
     setNotice("");
     setOriginal("");
@@ -164,13 +208,13 @@ function VoiceWorkspace() {
       if (generation !== epoch.current) return;
       if (armed.overlay) {
         setPhase("idle");
-        setNotice("Use Stop or Cancel in the recording overlay. Keep this window focused.");
+        setNotice("Use Stop or Cancel in the small recording window. Keep this window in front.");
         return;
       }
       id.current = armed.session;
       finishAtLimit.current = () => {
         if (generation !== epoch.current) return;
-        setNotice("Recording limit reached. Processing the captured clip.");
+        setNotice("The time limit was reached. Your recording is being turned into text.");
         void stop();
       };
       await recorder.current!.start(settings.deviceId);
@@ -179,14 +223,18 @@ function VoiceWorkspace() {
         return;
       }
       setPhase("recording");
+      interrupted.current = () => {
+        if (generation === epoch.current) void stop();
+      };
+      // Focus can leave while the microphone opens. Main has already ended the grant.
+      if (!document.hasFocus()) void stop();
       const available = await navigator.mediaDevices.enumerateDevices().catch(() => []);
       if (generation === epoch.current) setDevices(available.filter((d) => d.kind === "audioinput"));
     } catch (e) {
       if (generation === epoch.current) {
         recorder.current?.cancel();
-        setError(e instanceof Error && e.message.includes("Finish the active recording first.")
-          ? "Finish the active recording first."
-          : microphoneError(e));
+        const known = e instanceof Error && voiceStartErrors.find((message) => e.message.includes(message));
+        setError(known || microphoneError(e));
         setPhase("idle");
         await window.electronAPI.voice.cancel();
       }
@@ -209,24 +257,10 @@ function VoiceWorkspace() {
         duration: clip.duration,
         audio: Uint8Array.from(clip.audio),
       });
-      if (generation !== epoch.current) return;
-      if (!answer.ok) {
-        setError(answer.error);
-        setPhase("idle");
-        return;
-      }
-      setOriginal(answer.text);
-      setResult(answer.text);
-      if (settings.mode !== "original" || settings.output !== "preserve")
-        await improve(id.current, generation).catch(() => {
-          if (generation !== epoch.current) return;
-          setError("Processing failed. You can copy the original.");
-          setPhase("idle");
-        });
-      else setPhase("idle");
+      await accept(answer, generation);
     } catch {
       if (generation === epoch.current) {
-        setError(audio ? "Voice request failed. Check your connection before recording again."
+        setError(audio ? "The request failed. Check your internet connection before you record again."
           : "Could not finish recording. Check your microphone and try again.");
         if (!audio) void window.electronAPI.voice.cancel();
         setPhase("idle");
@@ -235,8 +269,54 @@ function VoiceWorkspace() {
       audio?.fill(0);
     }
   };
+  /** One path for the first answer and for every retry. */
+  const accept = async (answer: VoiceResult, generation: number) => {
+    if (generation !== epoch.current) return;
+    if (!answer.ok) {
+      setRecovery(answer.recovery ?? null);
+      if (answer.recovery?.held) setNotice(answer.error);
+      else setError(answer.error);
+      setPhase("idle");
+      return;
+    }
+    setRecovery(null);
+    setOriginal(answer.text);
+    setResult(answer.text);
+    if (settings.mode !== "original" || settings.output !== "preserve")
+      await improve(id.current, generation).catch(() => {
+        if (generation !== epoch.current) return;
+        setError("Formatting failed. You can copy the original text.");
+        setPhase("idle");
+      });
+    else setPhase("idle");
+  };
+  const retry = async (confirmCharge: boolean) => {
+    const generation = epoch.current;
+    const previous = recovery;
+    if (!previous || phase !== "idle") return;
+    owned.current = true;
+    setError("");
+    setNotice("");
+    setRecovery(null);
+    setPhase("transcribing");
+    try {
+      await accept(await window.electronAPI.voice.retry({ session: previous.session, confirmCharge }), generation);
+    } catch {
+      const current = await window.electronAPI.voice.recovery().catch(() => null);
+      if (generation !== epoch.current) return;
+      setRecovery(current);
+      setError("The request failed. Try again.");
+      setPhase("idle");
+    }
+  };
+  const expire = () => {
+    setRecovery(null);
+    setNotice("");
+    setError("The kept recording expired and was deleted. Record again.");
+  };
   const cancel = () => {
     epoch.current++;
+    setRecovery(null);
     recorder.current?.cancel();
     void window.electronAPI.voice.cancel();
     setPhase("idle");
@@ -244,21 +324,16 @@ function VoiceWorkspace() {
     setResult("");
     setLevel(0);
     setError("");
-    setNotice("Voice session cancelled. Audio discarded.");
+    setNotice("Cancelled. The recording was deleted.");
   };
   const copy = async (which: "original" | "result") => {
     const generation = epoch.current;
     const ok = await window.electronAPI.voice.copy(which).catch(() => false);
     if (generation !== epoch.current) return;
-    setNotice(ok ? "Copied." : "Copy failed. Check the clipboard before trying again.");
+    setNotice(ok ? "Copied." : "The text could not be copied. Try again in a moment.");
   };
   return (
     <div className="space-y-5 pb-8">
-      <p className="text-small text-fg-subtle">
-        Stop sends your recording for transcription. Voice clips and transcripts stay out of writing history.
-        Copy puts text on the Windows clipboard.
-      </p>
-      <ProcessingRoute voice={settings} />
       <div className="flex items-center justify-between gap-3">
         <span className="text-body text-fg">Enable voice typing</span>
         <Toggle
@@ -268,149 +343,51 @@ function VoiceWorkspace() {
           disabled={busy}
         />
       </div>
-      <fieldset disabled={busy} className="grid gap-4 disabled:opacity-70">
-        <Field label="Extended dictation (Beta)">
-          <select className={control} aria-label="Maximum recording time" value={settings.minutes}
-            onChange={e => save({minutes:Number(e.target.value) as VoiceSettings["minutes"]})}>
-            <option value="2">2 minutes (standard)</option>
-            {[5,10,15].map(n=><option key={n} value={n}>{n} minutes</option>)}
-          </select>
-          <span className="text-small text-fg-muted">
-            Record for up to 15 minutes. Longer recordings are processed in smaller sections so you can recover available text if transcription fails.
-            {settings.minutes > 2 && <> At Stop or {settings.minutes} minutes, TypeEase sends one request per minute or partial minute to {settings.provider === "groq" ? "Groq" : "OpenAI"}. Charges may apply. Partial or retried results require review. Text and failed audio stay in memory for up to five minutes after processing.</>}
-          </span>
-        </Field>
-        <Field label="Transcription provider">
-          <select
-            className={control}
-            value={settings.provider}
-            onChange={(e) =>
-              save({
-                provider: e.target.value as VoiceSettings["provider"],
-                model: e.target.value === "groq" ? "whisper-large-v3-turbo" : "gpt-4o-mini-transcribe",
-              })
-            }
-          >
-            <option value="openai">OpenAI</option>
-            <option value="groq">Groq</option>
-          </select>
-        </Field>
-        <Field label="Transcription model">
-          <Input
-            aria-label="Transcription model"
-            value={settings.model}
-            onChange={(e) => {
-              const model = e.target.value;
-              if (/^[a-zA-Z0-9._/-]+$/.test(model)) save({ model });
-            }}
-          />
-        </Field>
-        <p className="text-caption text-fg-subtle">
-          Uses the key saved for this provider in Settings → AI. Writing models are configured separately.
-        </p>
-        <Field label="Microphone">
-          <select
-            className={control}
-            value={settings.deviceId}
-            onChange={(e) => save({ deviceId: e.target.value })}
-          >
-            <option value="">System default</option>
-            {settings.deviceId && !devices.some((d) => d.deviceId === settings.deviceId) && (
-              <option value={settings.deviceId}>Saved device (connect or choose default)</option>
-            )}
-            {devices.map((d, i) => (
-              <option key={d.deviceId || i} value={d.deviceId}>
-                {d.label || `Microphone ${i + 1}`}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <p className="text-caption text-fg-subtle">
-          Device names become available after your first explicit microphone permission.
-        </p>
-        <VoiceLanguageFields settings={settings} save={save} disabled={busy} />
-        <Field label="Smart Formatting">
-          <select
-            className={control}
-            aria-label="Smart Formatting"
-            value={settings.mode}
-            onChange={(e) => save({ mode: VoiceModeSchema.parse(e.target.value) })}
-          >
-            {Object.entries(modes).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <p className="text-small text-fg-muted">
-          Original Transcript with Keep Original skips writing AI. Smart Clean adds punctuation
-          and removes hesitation. Formatting or language conversion can add one paid writing request.
-        </p>
-        <label className="flex items-center gap-2 text-body text-fg">
-          <input type="checkbox" checked={settings.spokenCommands} disabled={busy || settings.mode === "original"}
-            onChange={(e) => save({ spokenCommands: e.target.checked })} />
-          Spoken formatting commands
-        </label>
-        <p className="text-caption text-fg-subtle">
-          In formatted modes, say “new paragraph” or “नई लाइन” to change the layout. Commands only edit text.
-        </p>
-        {settings.mode === "custom" && (
-          <Field label="Custom Instructions">
-            <textarea
-              className={control}
-              maxLength={2000}
-              rows={3}
-              value={instruction}
-              onChange={(e) => save({ instruction: e.target.value })}
-              placeholder="Describe how to improve this transcript"
-            />
-            <span className="text-small text-fg-muted">Saved in local settings. Sent with the transcript for custom writing. Keep secrets out.</span>
-          </Field>
-        )}
-      </fieldset>
-      <div
-        role="status"
-        aria-live="polite"
-        className="rounded-lg border border-line bg-surface-2 p-4 text-body text-fg"
-      >
-        <div className="flex justify-between">
+      <section aria-label="Recording" className="rounded-xl border border-line bg-surface-2 p-4">
+        <div role="status" aria-live="polite" className="flex justify-between text-body font-medium text-fg">
           <span>
             {recording
-              ? "● Microphone recording"
+              ? "● Recording"
               : phase === "arming"
-                ? "Requesting microphone…"
-                : phase === "stopping" ? "Stopping…" : phase === "transcribing"
-                  ? "Transcribing…"
-                  : phase === "improving"
-                    ? "Improving transcript…"
-                    : "Ready to record"}
+                ? "Opening the microphone…"
+                : phase === "stopping"
+                  ? "Stopping…"
+                  : phase === "transcribing"
+                    ? "Turning speech into text…"
+                    : phase === "improving"
+                      ? "Formatting the text…"
+                      : settings.enabled
+                        ? "Ready to record"
+                        : "Voice typing is off"}
           </span>
-          <span className="tabular-nums">
+          <span className="tabular-nums" aria-hidden={!busy}>
             {Math.floor(elapsed / 60000)}:{String(Math.floor(elapsed / 1000) % 60).padStart(2, "0")}
           </span>
         </div>
-        <meter aria-label="Microphone activity" min={0} max={1} value={level} className="mt-3 h-2 w-full" />
-        <p className="mt-2 text-caption text-fg-subtle">
-          {settings.minutes > 2 ? "Use the overlay to stop extended recording." : "Maximum 2 minutes / 8 MB."} Losing window focus stops recording and processing.
-        </p>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {recording ? (
-          <Button onClick={() => void stop()}>Stop & transcribe</Button>
-        ) : (
-          <Button
-            disabled={!settings.enabled || busy || (settings.mode === "custom" && !instruction.trim())}
-            onClick={() => void start()}
-          >
-            <Mic aria-hidden="true" />
-            {original ? "Record again" : "Record"}
+        <meter aria-label="Microphone activity" min={0} max={1} value={level} className="voice-level mt-3 h-1.5 w-full" />
+        <div className="mt-3 flex flex-wrap gap-2">
+          {recording ? (
+            <Button onClick={() => void stop()}>Stop and get text</Button>
+          ) : (
+            <Button
+              disabled={!settings.enabled || busy || !!recovery || (settings.mode === "custom" && !instruction.trim())}
+              onClick={() => void start()}
+            >
+              <Mic aria-hidden="true" />
+              {original ? "Record again" : "Record"}
+            </Button>
+          )}
+          <Button variant="secondary" onClick={cancel} disabled={!busy && !original}>
+            Cancel
           </Button>
-        )}
-        <Button variant="secondary" onClick={cancel} disabled={!busy && !original}>
-          Cancel
-        </Button>
-      </div>
+        </div>
+        <p className="mt-3 text-caption text-fg-subtle">
+          Up to {settings.minutes} minutes.
+          {settings.minutes > 2 &&
+            ` Use the small recording window to stop. ${speech} gets one request per minute, which may cost money.`}{" "}
+          Switching windows stops the recording and keeps it for five minutes.
+        </p>
+      </section>
       {(error || settingsError) && (
         <p role="alert" className="text-small text-danger">
           {error || settingsError}
@@ -421,9 +398,19 @@ function VoiceWorkspace() {
           {notice}
         </p>
       )}
+      {recovery && (
+        <KeptRecording
+          key={recovery.session + recovery.uncertain + recovery.waitSeconds}
+          recovery={recovery}
+          provider={speech}
+          onRetry={(confirmCharge) => void retry(confirmCharge)}
+          onDiscard={cancel}
+          onExpired={expire}
+        />
+      )}
       {original && (
         <section className="space-y-2">
-          <h3 className="text-small font-semibold text-fg">Original transcript</h3>
+          <h3 className="text-small font-semibold text-fg">Your words</h3>
           <p
             className="whitespace-pre-wrap break-words rounded-lg border border-line p-3 text-body text-fg"
             dir="auto"
@@ -431,13 +418,13 @@ function VoiceWorkspace() {
             {original}
           </p>
           <Button variant="secondary" size="sm" onClick={() => void copy("original")}>
-            Copy original
+            Copy your words
           </Button>
         </section>
       )}
       {result && result !== original && (
         <section className="space-y-2">
-          <h3 className="text-small font-semibold text-fg">Writing result</h3>
+          <h3 className="text-small font-semibold text-fg">Formatted text</h3>
           <p
             className="whitespace-pre-wrap break-words rounded-lg border border-line p-3 text-body text-fg"
             dir="auto"
@@ -445,7 +432,7 @@ function VoiceWorkspace() {
             {result}
           </p>
           <Button size="sm" onClick={() => void copy("result")}>
-            Copy result
+            Copy formatted text
           </Button>
         </section>
       )}
@@ -456,20 +443,154 @@ function VoiceWorkspace() {
           onClick={() => {
             setError("");
             void improve(id.current, epoch.current).catch(() => {
-              setError("Writing request failed. Your original transcript is available.");
+              setError("The request failed. You can still copy your words.");
               setPhase("idle");
             });
           }}
         >
-          Apply language / writing settings again
+          Format again with the current settings
         </Button>
       )}
+      <fieldset disabled={busy} className="grid gap-4 disabled:opacity-70">
+        <VoiceLanguageFields settings={settings} save={save} disabled={busy} />
+        <Disclosure
+          title="Formatting"
+          description={modes[settings.mode]}
+          open={settings.mode === "custom"}
+          className="space-y-4 divide-y-0 p-5"
+        >
+          <Field label="Smart Formatting">
+            <select
+              className={control}
+              aria-label="Smart Formatting"
+              value={settings.mode}
+              onChange={(e) => save({ mode: VoiceModeSchema.parse(e.target.value) })}
+            >
+              {Object.entries(modes).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <span className="text-caption text-fg-subtle">
+              Original Transcript keeps your words as spoken. Smart Clean adds punctuation and removes “um” and
+              “uh”. Every choice except Original Transcript sends one more request to your writing AI.
+            </span>
+          </Field>
+          {settings.mode === "custom" && (
+            <Field label="Custom Instructions">
+              <textarea
+                className={control}
+                maxLength={2000}
+                rows={3}
+                value={instruction}
+                onChange={(e) => save({ instruction: e.target.value })}
+                placeholder="Describe how the text should be written"
+              />
+              <span className="text-caption text-fg-subtle">
+                Saved on this PC and sent with your text. Do not enter passwords or other secrets.
+              </span>
+            </Field>
+          )}
+          <label className="flex items-start gap-2 text-body text-fg">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={settings.spokenCommands}
+              disabled={busy || settings.mode === "original"}
+              onChange={(e) => save({ spokenCommands: e.target.checked })}
+            />
+            <span>
+              Spoken formatting commands
+              <span className="block text-caption text-fg-subtle">
+                Say “new paragraph” or “नई लाइन” to change the layout. Not available with Original Transcript.
+              </span>
+            </span>
+          </label>
+        </Disclosure>
+        <Disclosure
+          title="Recording and transcription"
+          description={`${speech} · up to ${settings.minutes} minutes`}
+          className="space-y-4 divide-y-0 p-5"
+        >
+          <Field label="Microphone">
+            <select
+              className={control}
+              value={settings.deviceId}
+              onChange={(e) => save({ deviceId: e.target.value })}
+            >
+              <option value="">System default</option>
+              {settings.deviceId && !devices.some((d) => d.deviceId === settings.deviceId) && (
+                <option value={settings.deviceId}>Saved microphone (not connected right now)</option>
+              )}
+              {devices.map((d, i) => (
+                <option key={d.deviceId || i} value={d.deviceId}>
+                  {d.label || `Microphone ${i + 1}`}
+                </option>
+              ))}
+            </select>
+            <span className="text-caption text-fg-subtle">The full list appears after your first recording.</span>
+          </Field>
+          <Field label="Longest recording">
+            <select
+              className={control}
+              aria-label="Longest recording"
+              value={settings.minutes}
+              onChange={(e) => save({ minutes: Number(e.target.value) as VoiceSettings["minutes"] })}
+            >
+              <option value="2">2 minutes (standard)</option>
+              {[5, 10, 15].map((n) => (
+                <option key={n} value={n}>
+                  {n} minutes (Extended dictation, Beta)
+                </option>
+              ))}
+            </select>
+            {settings.minutes > 2 && (
+              <span className="text-caption text-fg-subtle">
+                When you stop, or after {settings.minutes} minutes, TypeEase AI sends one request for each started minute
+                to {speech}. Charges may apply. If a part fails, you can still review the rest. Text and failed audio stay
+                in memory for up to five minutes.
+              </span>
+            )}
+          </Field>
+          <Field label="Transcription provider">
+            <select
+              className={control}
+              value={settings.provider}
+              onChange={(e) =>
+                save({
+                  provider: e.target.value as VoiceSettings["provider"],
+                  model: e.target.value === "groq" ? "whisper-large-v3-turbo" : "gpt-4o-mini-transcribe",
+                })
+              }
+            >
+              <option value="openai">OpenAI</option>
+              <option value="groq">Groq</option>
+            </select>
+          </Field>
+          <Field label="Transcription model">
+            <Input
+              aria-label="Transcription model"
+              value={settings.model}
+              onChange={(e) => {
+                const model = e.target.value;
+                if (/^[a-zA-Z0-9._/-]+$/.test(model)) save({ model });
+              }}
+            />
+            <span className="text-caption text-fg-subtle">
+              Uses the API key you saved for this provider in Settings → AI.
+            </span>
+          </Field>
+        </Disclosure>
+      </fieldset>
+      <ProcessingRoute voice={settings} />
       <p className="text-caption text-fg-subtle">
-        In this window, use Copy and paste the result into your chosen app yourself.
+        Recordings and voice text are not saved in your history. Copy places the text on the Windows clipboard, and
+        you paste it yourself.
       </p>
       <p className="text-caption text-fg-subtle">
-        Push-to-Talk {settings.shortcut || "off"} · Hands-free {settings.handsFreeShortcut || "off"} · {shortcut}.
-        Change either in Settings → Shortcuts. Hold and release for Push-to-Talk. Press Hands-free once to record and again to transcribe.
+        Shortcuts for other apps: Push-to-Talk {combo(settings.shortcut)}, Hands-free{" "}
+        {combo(settings.handsFreeShortcut)}. {shortcut.endsWith(".") && shortcut + " "}Change them in Settings → Shortcuts.
       </p>
     </div>
   );

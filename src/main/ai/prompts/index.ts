@@ -17,6 +17,7 @@ import {
   type WritingMode,
   type Tone,
 } from "../../../shared/ai/types";
+import { isShortText } from "../../../shared/popup/types";
 import { AIError } from "../errors";
 import type { Alternative, GenerateRequest } from "../types";
 import { SYSTEM_PROMPT, SYSTEM_PROMPT_TEXT, systemPromptAlternatives } from "./system";
@@ -81,6 +82,15 @@ export function styleInstruction(
   if (request.variation) return VARIATION_PROMPTS[request.variation];
   const prompt = MODE_PROMPTS[request.mode];
   return request.mode === "change-tone" ? [prompt, TONE_PROMPTS[request.tone ?? "polite"]].join(" ") : prompt;
+}
+
+/** With only a word or two, models tend to answer with a sentence, a definition or an example. */
+function shortTextRules(request: GenerateRequest): string[] {
+  if (request.voiceTransform || request.variation || !["improve", "grammar"].includes(request.mode)) return [];
+  if (!isShortText(request.text)) return [];
+  return [
+    "The selection is a single word or a very short phrase. Return only that word or phrase, corrected or translated as asked. Do not turn it into a sentence. Add no definition, example, alternative or punctuation. If nothing needs to change, return it unchanged.",
+  ];
 }
 
 const OPEN_TAG = "<selected_text>";
@@ -184,6 +194,7 @@ export function buildPrompt(request: GenerateRequest): BuiltPrompt {
   const instructions = [
     transliterationSystem(contentSystem(SYSTEM_PROMPT, request), request),
     styleInstruction(request),
+    ...shortTextRules(request),
     preferenceRules(request),
     languageRules,
     ...(request.voiceTransform === "styled" ? [dictationRules(request.spokenCommands)] : []),
@@ -206,6 +217,7 @@ export function buildMessages(request: GenerateRequest): {
   const system = [
     transliterationSystem(contentSystem(SYSTEM_PROMPT_TEXT, request), request),
     styleInstruction(request),
+    ...shortTextRules(request),
     preferenceRules(request),
     languageRules,
     ...(request.voiceTransform === "styled" ? [dictationRules(request.spokenCommands)] : []),

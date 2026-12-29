@@ -63,6 +63,9 @@ export interface HistoryListResult {
 export const HistoryDeleteParamsSchema = z.object({ id: z.string().uuid() }).strict();
 export const HistoryGetParamsSchema = z.object({ id: z.string().uuid() }).strict();
 
+/** Copy one stored text. The renderer names the entry; it never supplies the text. */
+export const HistoryCopyParamsSchema = z.object({ id: z.string().uuid(), field: z.enum(["original", "result"]) }).strict();
+
 export const HistorySetEnabledSchema = z.object({ enabled: z.boolean() }).strict();
 export const HistorySetRetentionSchema = z.object({ retention: RetentionPeriodSchema }).strict();
 

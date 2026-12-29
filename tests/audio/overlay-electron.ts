@@ -220,7 +220,7 @@ async function check() {
     await wait(950);
     await snap("hands-free");
     await run("stats.quiet=true;stats.offset=6000");
-    await until('document.body.innerText.includes("Quiet input")');
+    await until('document.body.innerText.includes("Very quiet")');
     await snap("quiet");
     await run("stats.offset=111000");
     await until('document.body.innerText.includes("s left")');
@@ -346,9 +346,9 @@ async function check() {
     );
     await shot(theme + "-partial");
   }
-  await click("Reveal transcript");
-  await click("Hide transcript");
-  await click("Reveal transcript");
+  await click("Show text");
+  await click("Hide text");
+  await click("Show text");
   assert(
     await run(
       'document.querySelector(".voice-text").scrollHeight>document.querySelector(".voice-text").clientHeight && document.body.innerText.includes("Sample 1")',
@@ -362,7 +362,7 @@ async function check() {
   assert(await run('!document.body.innerText.includes("Sample")'));
   await click("Copy with gaps");
   assert(copied && calls === 15);
-  await click("Retry failed segments");
+  await click("Retry missing sections");
   assert.equal(calls, 15);
   await run('document.querySelector(".voice-review").scrollTop=1000');
   await wait(300);
@@ -372,7 +372,7 @@ async function check() {
   assert.equal(job.read()?.status, "complete");
   assert.equal(Number(calls), 17);
   assert.equal(job.retainedBytes, 0);
-  await click("Discard dictation");
+  await click("Discard recording");
   assert(!job.pending && !host.reveal());
   host.close();
   // Verify control hit testing and the command sent. Never touch the OS clipboard.
@@ -387,9 +387,9 @@ async function check() {
   const reviewState = {...host.state, phase:"review", processed:"Improved text", recovery:undefined};
   wc.send("voice-ptt:state",reviewState);
   await wait(250);
-  await click("Copy original");
-  await click("Copy result");
-  await click("Close Voice Typing");
+  await click("Copy your words");
+  await click("Copy formatted text");
+  await click("Close voice typing");
   const recovery = {revision:2,available:true,busy:false,format:false,waitSeconds:0,
     gaps:[{sequence:3,range:"03:00 - 04:00",eligible:true,unknown:false}]};
   wc.send("voice-ptt:state",{...reviewState,recovery});

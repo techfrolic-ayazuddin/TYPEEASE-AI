@@ -132,7 +132,7 @@ async function check() {
     );
     if (theme !== "system") await shot(theme);
   }
-  await click("Reveal transcript");
+  await click("Show text");
   assert(
     await run(
       'document.querySelector(".voice-text").scrollHeight>document.querySelector(".voice-text").clientHeight && document.body.innerText.includes("Sample 1")',
@@ -146,7 +146,7 @@ async function check() {
   assert(await run('!document.body.innerText.includes("Sample")'));
   await click("Copy with gaps");
   assert(copied && calls === 15);
-  await click("Retry failed segments");
+  await click("Retry missing sections");
   assert.equal(calls, 15);
   await run('document.querySelector(".voice-review").scrollTop=1000');
   await wait(300);
@@ -156,7 +156,7 @@ async function check() {
   assert.equal(job.read()?.status, "complete");
   assert.equal(Number(calls), 17);
   assert.equal(job.retainedBytes, 0);
-  await click("Discard dictation");
+  await click("Discard recording");
   assert(!job.pending && !host.reveal());
   host.close();
   console.log(

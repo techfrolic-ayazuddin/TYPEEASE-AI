@@ -535,8 +535,8 @@ describe("PopupController", () => {
     expect(view.last.selectionValid).toBe(false);
   });
 
-  it("does not generate for a too-short selection", async () => {
-    controller.open(capture("Hi there"), null);
+  it("does not generate for a selection without any words", async () => {
+    controller.open(capture("12 : 30"), null);
     await vi.advanceTimersByTimeAsync(2000);
     expect(view.last.phase).toBe("too-short");
     expect(view.last.output).toBe("");
@@ -593,7 +593,7 @@ describe("PopupController", () => {
     controller.handleAction({ type: "copy" });
     controller.handleForegroundChange("another-window");
     await vi.advanceTimersByTimeAsync(APPLY_MIN_VISIBLE_MS + 10);
-    expect(view.last.applyAdvice).toContain("Check the original editor");
+    expect(view.last.applyAdvice).toContain("Check your document");
     expect(view.last).toMatchObject({ selectionValid: false, output: IMPROVED });
     controller.handleAction({ type: "apply" });
     expect(env.applied).toHaveLength(1);

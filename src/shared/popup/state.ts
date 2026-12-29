@@ -7,13 +7,22 @@ import type { ContentSubtype } from "../ai/content-actions";
  */
 import type { AIErrorKind } from "../ai/errors";
 import type { Language, OutputLanguage, Script, Tone, Variation, WritingMode } from "../ai/types";
+import { resolveAiErrorCopy } from "../ai/errors";
 import {
   type AlternativeChip,
   INITIAL_POPUP_STATE,
+  isShortText,
   POPUP_MAX_HEIGHT,
   type PopupState,
   validateLength,
 } from "./types";
+
+/** Everything that identifies a result on screen, so it can be shown again exactly as it was. */
+export type ShownResult = Pick<
+  PopupState,
+  | "output" | "warning" | "mode" | "tone" | "variation" | "outputLanguage" | "selectedAlternative"
+  | "transliterationDirection" | "contentSubtype" | "customReply" | "customInstruction"
+>;
 
 export type PopupEvent =
   | { type: "transliterate"; direction: TransliterationDirection }
@@ -37,6 +46,7 @@ export type PopupEvent =
       reduceMotion: boolean;
       /** Tallest card that fits the display (DIP); defaults to POPUP_MAX_HEIGHT. */
       maxCardHeight?: number;
+      keyboardHint?: string | null;
     }
   | {
       type: "open-error";
@@ -46,7 +56,14 @@ export type PopupEvent =
       placement: "below" | "above";
       reduceMotion: boolean;
       maxCardHeight?: number;
+      keyboardHint?: string | null;
     }
+  /** The popup window gained or lost keyboard focus. */
+  | { type: "keyboard"; active: boolean }
+  /** The request is still running after SLOW_REQUEST_MS. */
+  | { type: "slow"; request: "result" | "alternatives" }
+  /** The user cancelled a running request. The last good result comes back when there is one. */
+  | { type: "cancelled"; result: ShownResult | null; providerName: string }
   /** Stage 8: a result already generated in this session is shown at once (no request, no loading flash). */
   | { type: "cached-result"; text: string; warning: string | null }
   | { type: "alternatives-started" }
@@ -69,8 +86,11 @@ export type PopupEvent =
       message: string;
       providerName?: string | null;
       canRetry: boolean;
+      canRestore?: boolean;
       retryAt?: number | null;
     }
+  /** Back to the last good result after a failure, with the choices that produced it. */
+  | { type: "restore-result"; result: ShownResult }
   | { type: "set-mode"; mode: WritingMode; tone?: Tone }
   | { type: "set-variation"; variation: Variation | null }
   | { type: "set-output-language"; language: OutputLanguage }
@@ -81,6 +101,8 @@ export type PopupEvent =
   | { type: "copied" | "copy-failed" }
   | { type: "apply-started" }
   | { type: "applied"; warning?: string }
+  /** The key that chose Apply was still down, so nothing was tried and Apply stays available. */
+  | { type: "apply-held" }
   | { type: "apply-blocked"; message: string; advice?: string }
   | { type: "apply-failed"; message: string; advice?: string }
   | { type: "closing" }
@@ -104,8 +126,55 @@ export function canRegenerate(state: PopupState): boolean {
   );
 }
 
+/** Put an earlier result back. selectionValid stays as it is: a result can come back, a stale selection cannot. */
+function withResult(state: PopupState, result: ShownResult): PopupState {
+  return {
+    ...state,
+    ...result,
+    selectedAlternative: state.alternatives.some((a) => a.id === result.selectedAlternative)
+      ? result.selectedAlternative
+      : null,
+    phase: "result",
+    error: null,
+    errorKind: null,
+    canRestore: false,
+    retryAt: null,
+    note: null,
+    slow: false,
+    copied: false,
+    copyFailed: false,
+    applyStatus: "idle",
+    applyMessage: null,
+  };
+}
+
 export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
   switch (event.type) {
+    case "keyboard":
+      return state.visible ? { ...state, keyboard: event.active } : state;
+    case "slow":
+      if (!state.visible) return state;
+      if (event.request === "alternatives")
+        return state.alternativesStatus === "loading" ? { ...state, alternativesSlow: true } : state;
+      return state.phase === "loading" || state.phase === "streaming" ? { ...state, slow: true } : state;
+    case "cancelled": {
+      if (!state.visible || (state.phase !== "loading" && state.phase !== "streaming")) return state;
+      if (event.result)
+        return { ...withResult(state, event.result), note: "Cancelled. This is your previous result." };
+      const copy = resolveAiErrorCopy("cancelled", event.providerName);
+      return {
+        ...state,
+        phase: "error",
+        output: "",
+        slow: false,
+        error: copy.message,
+        errorKind: "cancelled",
+        providerName: event.providerName,
+        canRetry: copy.retry,
+        canRestore: false,
+        retryAt: null,
+      };
+    }
     case "transliterate":
       return {
         ...state,
@@ -164,13 +233,17 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
       };
     case "open": {
       const length = validateLength(event.original);
+      const short = length === "ok" && isShortText(event.original);
       // A refresh of an already visible popup keeps pin and view options (no close/reopen, no flicker).
       const keep = state.visible && !state.closing;
       return {
         ...INITIAL_POPUP_STATE,
         sessionId: event.sessionId,
         visible: true,
-        phase: length === "ok" ? "loading" : length,
+        phase: length !== "ok" ? length : short ? "choose-action" : "loading",
+        shortText: short,
+        keyboard: keep && state.keyboard,
+        keyboardHint: event.keyboardHint ?? null,
         original: event.original,
         inputLanguage: event.inputLanguage,
         inputScript: event.inputScript,
@@ -180,18 +253,20 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         placement: event.placement,
         reduceMotion: event.reduceMotion,
         maxCardHeight: clampMaxHeight(event.maxCardHeight),
-        mode:
-          event.defaultMode ??
-          (keep &&
-          state.mode !== "custom-instructions" &&
-          state.mode !== "transliterate" &&
-          !isContentAction(state.mode)
-            ? state.mode
-            : "improve"),
+        // Correcting is the only default that suits one or two words. Nothing is sent until the user chooses.
+        mode: short
+          ? "grammar"
+          : (event.defaultMode ??
+            (keep &&
+            state.mode !== "custom-instructions" &&
+            state.mode !== "transliterate" &&
+            !isContentAction(state.mode)
+              ? state.mode
+              : "improve")),
         tone: keep && !event.defaultMode ? state.tone : "polite",
         showChanges: keep ? state.showChanges : false,
         pinned: keep ? state.pinned : false,
-        outputLanguage: keep ? state.outputLanguage : "same",
+        outputLanguage: keep && !short ? state.outputLanguage : "same",
       };
     }
     case "open-error":
@@ -206,6 +281,8 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         placement: event.placement,
         reduceMotion: event.reduceMotion,
         maxCardHeight: clampMaxHeight(event.maxCardHeight),
+        keyboard: state.visible && !state.closing && state.keyboard,
+        keyboardHint: event.keyboardHint ?? null,
         pinned: state.visible && !state.closing ? state.pinned : false,
       };
     case "cached-result":
@@ -219,6 +296,7 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         errorKind: null,
         retryAt: null,
         note: null,
+        slow: false,
         copied: false,
         copyFailed: false,
         applyStatus: "idle",
@@ -226,7 +304,7 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
       };
     case "alternatives-started":
       return state.visible
-        ? { ...state, alternativesStatus: "loading", alternativesError: null, alternatives: [] }
+        ? { ...state, alternativesStatus: "loading", alternativesSlow: false, alternativesError: null, alternatives: [] }
         : state;
     case "alternatives-ready":
       return state.visible
@@ -257,6 +335,7 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         errorKind: null,
         retryAt: null,
         note: null,
+        slow: false,
         copied: false,
         copyFailed: false,
         applyStatus: "idle",
@@ -268,8 +347,10 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
         ...state,
         phase: "loading",
         output: "",
+        slow: false,
         error: null,
         errorKind: null,
+        canRestore: false,
         retryAt: null,
         warning: null,
         copied: false,
@@ -302,19 +383,24 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
       return { ...state, phase: "streaming", output: state.output + event.text };
     case "done":
       if (state.phase !== "loading" && state.phase !== "streaming") return state;
-      return { ...state, phase: "result", output: event.text, warning: event.warning ?? null };
+      return { ...state, phase: "result", output: event.text, warning: event.warning ?? null, slow: false };
     case "failed":
       if (!state.visible) return state;
       return {
         ...state,
         phase: "error",
         output: "",
+        slow: false,
         error: event.message,
         errorKind: event.kind,
         providerName: event.providerName ?? null,
         canRetry: event.canRetry,
+        canRestore: event.canRestore ?? false,
         retryAt: event.retryAt ?? null,
       };
+    case "restore-result":
+      if (!state.visible || state.phase !== "error" || !state.canRestore) return state;
+      return withResult(state, event.result);
     case "set-mode":
       return {
         ...state,
@@ -343,10 +429,14 @@ export function popupReducer(state: PopupState, event: PopupEvent): PopupState {
     case "copied":
       return state.phase === "result" ? { ...state, copied: true, copyFailed: false } : state;
     case "apply-started":
-      return state.phase === "result" ? { ...state, applyStatus: "applying", applyMessage: null } : state;
+      return state.phase === "result" ? { ...state, applyStatus: "applying", applyMessage: null, note: null } : state;
     case "applied":
       return state.applyStatus === "applying"
         ? { ...state, applyStatus: "applied", warning: event.warning ?? state.warning }
+        : state;
+    case "apply-held":
+      return state.applyStatus === "applying"
+        ? { ...state, applyStatus: "idle", note: "Let go of the key, then choose Apply again. Your text was not changed." }
         : state;
     case "apply-blocked":
       return state.applyStatus === "applying"

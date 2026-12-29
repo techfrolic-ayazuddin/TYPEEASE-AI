@@ -8,7 +8,7 @@ const wait = require("node:timers/promises").setTimeout;
 const base = path.resolve("out/main");
 const dir = fs.mkdtempSync(path.resolve("out/j-profile-"));
 console.log(path.basename(dir));
-const shots = path.resolve(process.argv.includes("--j2") ? "docs/future/qa15j2" : "docs/future/qa15j");
+const shots = path.resolve(process.env.TYPEEASE_QA_OUT || "out/application-qa");
 fs.mkdirSync(shots, { recursive: true });
 app.setPath("userData", dir);
 process.env.TYPEEASE_USER_DATA_DIR = dir;
@@ -83,7 +83,10 @@ async function check() {
   await wait(700);
   console.log("fresh", getSettings().privacy.keepHistory, await labels());
   await shot("first");
-  await click("Skip setup");
+  assert.equal(getSettings().privacy.keepHistory, false);
+  await click("Try Offline Demo");
+  assert(await run("document.body.innerText.includes('Yesterday, I sent the updated design to the client.')"));
+  await click("Set Up Later");
   await wait(400);
   mainWindow.setSize(...mainWindow.getMinimumSize());
   await wait(350);
@@ -117,10 +120,14 @@ async function check() {
     if (["AI", "Writing Style", "Privacy"].includes(page)) await shot(page.replace(" ", "-"));
   }
   await nav("Dashboard");
-  await nav("Open guide");
+  await nav("Resume guide");
   await wait(300);
   console.log("reopened", await labels());
-  assert((await labels()).includes("Skip setup"));
+  assert((await labels()).includes("Set Up Later"));
+  assert((await labels()).includes("Show original"));
+  await click("Get Started");
+  assert(await run("document.body.innerText.includes('2 of 3')"));
+  await shot("connection");
   const open = async (value) => {
     popup.open(
       {
@@ -208,7 +215,7 @@ async function check() {
     await result(mode);
   }
   await click("More actions");
-  await click("Custom Instructions · once");
+  await click("Custom Instructions");
   await run(
     '(()=>{const el=document.querySelector("textarea");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(el,"Use shorter sentences.");el.dispatchEvent(new Event("input",{bubbles:true}))})()',
   );
@@ -228,8 +235,10 @@ async function check() {
   for (const [value, phase, direction] of [
     ["", "too-short"],
     ["  \n ", "too-short"],
-    ["one two abc", "too-short"],
-    ["one two abcd", "result", "ltr"],
+    ["123 ?!", "too-short"],
+    // Short text waits for a choice, so a double-clicked word never starts a paid request.
+    ["hello", "choose-action"],
+    ["one two abcd e", "result", "ltr"],
     [long + "x", "too-long"],
     [long, "result", "ltr"],
     ["براہ کرم رپورٹ کل بھیج دیں۔", "result", "rtl"],

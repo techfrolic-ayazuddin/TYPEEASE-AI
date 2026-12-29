@@ -48,3 +48,9 @@ export function resolveInitialBounds(saved: Rect | undefined, workAreas: Rect[],
   }
   return centeredBounds(primary);
 }
+
+/** Keep the requested value for every side that still has the value Windows reported when the window opened. */
+export function unchangedBounds(wanted: Rect, opened: Rect, now: Rect): Rect {
+  const side = (key: keyof Rect) => (now[key] === opened[key] ? wanted[key] : now[key]);
+  return { x: side("x"), y: side("y"), width: side("width"), height: side("height") };
+}
