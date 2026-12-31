@@ -78,6 +78,7 @@ export const NativeHoldDiagnosticSchema = z.enum([
   "focus-monitor-veto", "key-monitor-veto", "key-released", "foreground-check-failed", "lifetime-expired",
   "controller-cancel-requested", "editor-anchor-missing", "editor-anchor-outside-host",
   "editor-anchor-process-mismatch", "editor-process-unverified", "native-focus-changed",
+  "editor-anchor-recovered", "editor-review-only",
   "editor-focus-recovered", "editor-focus-unverified", "editor-writeability-unverified",
   "editor-recheck-failed", "editor-changed-during-setup",
 ]);
@@ -104,7 +105,7 @@ export const NativeVoiceBeginSchema = z
     nativeMs: z.number().int().nonnegative().optional(),
     reason: z.string().max(100),
     diagnostic: NativeHoldDiagnosticSchema.optional(),
-    host: z.enum(["chatgpt-desktop", "chrome", "edge", "firefox", "brave", "teams", "word", "notepad", "other"]).optional(),
+    host: z.enum(["chatgpt-desktop", "chrome", "edge", "firefox", "brave", "teams", "slack", "word", "notepad", "other"]).optional(),
     adapter: z.enum(["none", "native-edit", "notepad-rich-edit", "uia-text", "hosted-uia-text", "word-nativeom"]).optional(),
     insertable: z.boolean(),
     rect: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).strict(),
@@ -112,5 +113,5 @@ export const NativeVoiceBeginSchema = z
   .strict();
 export type NativeVoiceBegin = z.infer<typeof NativeVoiceBeginSchema>;
 export const NativeVoiceInsertSchema = z
-  .object({ inserted: z.boolean(), reason: z.string().max(100) })
+  .object({ inserted: z.boolean(), reason: z.string().max(100), method: z.enum(["direct-edit", "unicode-input", "guarded-paste"]).optional() })
   .strict();

@@ -7,7 +7,7 @@ import type { VoiceDiagnosticTrace } from "../../src/main/voice/hold-diagnostics
 import type { AIProvider, GenerateRequest } from "../../src/main/ai/types";
 import type { Transcriber } from "../../src/main/voice/transcription";
 
-function fixture(answer = "Improved words", beforeBegin?: () => Promise<unknown>, trace?: VoiceDiagnosticTrace) {
+function fixture(answer = "Improved words", beforeBegin?: () => Promise<unknown>, trace?: VoiceDiagnosticTrace, delay?: () => Promise<void>) {
   const prefs = SettingsSchema.parse({ voice: { enabled: true } });
   const requests: GenerateRequest[] = [];
   const ai: AIProvider = {
@@ -15,6 +15,7 @@ function fixture(answer = "Improved words", beforeBegin?: () => Promise<unknown>
     supportsVariations: true,
     async *generate(request) {
       requests.push(request);
+      if (delay) await delay();
       yield { type: "done", text: answer };
     },
   };
@@ -75,6 +76,29 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("background voice lifecycle", () => {
+  it("shows one target failure until release and ignores late errors after dismissal", async () => {
+    const f = fixture();
+    f.native.beginVoice.mockResolvedValueOnce({
+      ok: false, reason: "target-changed", insertable: false, rect: { x: 0, y: 0, width: 1, height: 1 },
+    });
+    await f.start();
+    const session = f.ptt.state.session;
+    expect(f.ptt.state.message).toContain("which window is active");
+    f.ptt.cancel(true, "duplicate");
+    f.ptt.cancel(false, "", "overlay-cancel");
+    f.ptt.cancel(true, "late");
+    for (let i = 0; i < 50; i++) await f.ptt.begin(i + 2);
+    expect(f.ptt.state.phase).toBe("cancelled");
+    expect(f.view.send.mock.calls.filter(([s]) => s.phase === "error")).toHaveLength(1);
+    expect(f.native.beginVoice).toHaveBeenCalledTimes(1);
+    await f.allUp();
+    await f.start();
+    expect(f.ptt.state.session).not.toBe(session);
+    await f.ptt.report({ type: "error", session: f.ptt.state.session, reason: "permission" });
+    expect(f.ptt.state.message).toContain("Microphone access");
+    expect(f.view.send.mock.calls.filter(([s]) => s.phase === "error")).toHaveLength(2);
+  });
+
   it.each(["microphone-empty", "foreground-changed", "overlay-hidden", "released-before-listening"])(
     "retains only the first cancellation reason %s when cleanup and stale events follow",
     async (reason) => {
@@ -445,6 +469,33 @@ describe("background voice lifecycle", () => {
     expect(f.native.insertVoice).toHaveBeenCalledWith(expect.any(String), "मैं कल कार्यालय आऊंगा।");
     expect(f.ptt.state.phase).toBe("completed");
   });
+  it.each([
+    ["copy-only", "original cursor"],
+    ["clipboard-or-target-changed", "protecting your clipboard"],
+    ["clipboard-not-restorable", "preserve everything"],
+    ["clipboard-busy", "clipboard was busy"],
+    ["clipboard-changed", "clipboard changed"],
+    ["helper-unavailable", "Windows helper"],
+    ["input-not-applied", "didn’t accept the text"],
+    ["input-interrupted", "Part of the text may be there"],
+    ["insertion-mismatch", "Check your document"],
+    ["readback-unavailable", "Check your document"],
+    ["target-changed-after-input", "Check your document"],
+  ])("identifies %s after translation without making a second write", async (reason, explanation) => {
+    const f = fixture("मैं कल कार्यालय आऊंगा।");
+    f.prefs.voice.mode = "original";
+    f.prefs.voice.output = "hi";
+    f.prefs.voice.autoInsert = true;
+    f.native.insertVoice.mockResolvedValue({ inserted: false, reason });
+    await f.listen();
+    f.release();
+    await f.ptt.report(f.audio());
+    expect(f.ptt.state).toMatchObject({ phase: "review", text: "मैं कल कार्यालय आऊंगा।" });
+    expect(f.ptt.state.message).toContain("Translation complete.");
+    expect(f.ptt.state.message).toContain(explanation);
+    expect(f.native.insertVoice).toHaveBeenCalledOnce();
+    expect(f.native.copyText).not.toHaveBeenCalled();
+  });
   it("keeps the original for Copy and never inserts an invalid output", async () => {
     const f = fixture("میں کل دفتر آؤں گا۔");
     f.prefs.voice.mode = "original";
@@ -651,7 +702,7 @@ describe("background voice lifecycle", () => {
     expect(f.ptt.state.phase).toBe(supported ? "completed" : "review");
     if (!supported)
       expect(f.ptt.state.message).toBe(
-        "TypeEase could not confirm where your cursor was. Your text is ready to copy.",
+        "Your text is ready. Copy your text, then paste it where you want it.",
       );
     if (supported) {
       expect(f.ptt.state.message).toBe("Inserted");
@@ -802,9 +853,13 @@ it.each([200, 250, 300, 350])("honors configured deliberate hold %i ms", async (
 });
 
 describe("hands-free voice typing", () => {
-  async function prepare() {
+  async function prepare(reviewOnly = false) {
     const f = fixture();
     f.prefs.voice.handsFreeShortcut = "Control+Shift+H";
+    if (reviewOnly) f.native.beginVoice.mockResolvedValueOnce({
+      ok: true, reason: "caret-insertion-unverified",
+      insertable: false, rect: { x: 0, y: 0, width: 900, height: 700 },
+    });
     f.prefs.voice.autoInsert = true;
     f.native.voiceGesture.mockImplementation(async (_, session, finish) => finish ? "sealed" : session ? "latched" : "held");
     await f.ptt.begin(1, true);
@@ -813,6 +868,18 @@ describe("hands-free voice typing", () => {
     expect(f.ptt.state.phase).toBe("preparing");
     return { ...f, session };
   }
+  it("reviews hands-free dictation without touching an unverified destination", async () => {
+    const f = await prepare(true);
+    await f.ptt.report({ type: "stream-ready", session: f.session });
+    await f.ptt.report({ type: "listening", session: f.session });
+    await f.allUp();
+    await f.ptt.begin(2, true);
+    await f.ptt.report(f.audio());
+    expect(f.ptt.state.phase).toBe("review");
+    expect(f.ptt.state.message).toContain("Copy your text");
+    expect(f.native.insertVoice).not.toHaveBeenCalled();
+    expect(f.native.copyText).not.toHaveBeenCalled();
+  });
   async function recording() {
     const f = await prepare();
     expect(f.ptt.state.handsFree).toBe(true);
@@ -1053,7 +1120,7 @@ describe("deliberate transcript recovery", () => {
     await f.listen();
     f.release();
     await f.ptt.report(f.audio());
-    expect(f.ptt.state.message).toContain("Conversion failed");
+    expect(f.ptt.state.message).toContain("translate to Hindi");
     expect(f.ptt.reveal()).toEqual({ original: "Spoken words", result: "" });
     expect(f.native.insertVoice).not.toHaveBeenCalled();
     expect(f.requests).toHaveLength(1);
@@ -1081,10 +1148,80 @@ describe("deliberate transcript recovery", () => {
   });
 });
 
+describe("automatic dictation", () => {
+  const sentences = [
+    "Hello.", "Hello, kaise hain aap?", "Aap kya kar rahe ho?", "Please send me the updated design.",
+    "Kal morning mein meeting schedule kar dena.", "मेरा नाम रिया है।", "Send 12 reports by 5 PM.",
+    "The meeting is on Monday, sorry, Tuesday.", "This is a test of automatic voice typing.",
+    "Please review the homepage design and send me feedback.",
+  ];
+  for (const mode of ["original", "improve"] as const) {
+    it.each(sentences)(mode + " delivers exactly once: %s", async words => {
+      const f = fixture(words);
+      f.transcribe.mockResolvedValue(words);
+      Object.assign(f.prefs.voice, {mode, autoInsert: true});
+      await f.listen();
+      f.release();
+      await f.ptt.report(f.audio());
+      expect(f.requests).toHaveLength(mode === "original" ? 0 : 1);
+      expect(f.native.insertVoice).toHaveBeenCalledExactlyOnceWith(expect.any(String), words);
+      expect(f.ptt.state.phase).toBe("completed");
+      expect(f.ptt.state.recovery).toBeUndefined();
+      expect(f.native.copyText).not.toHaveBeenCalled();
+    });
+  }
+  it.each(["", "Send 99 reports by 5 PM."])("falls back on invalid output %s", async answer => {
+    const f = fixture(answer);
+    f.transcribe.mockResolvedValue(sentences[6]);
+    Object.assign(f.prefs.voice, {mode:"improve", autoInsert:true});
+    await f.listen();
+    f.release();
+    await f.ptt.report(f.audio());
+    expect(f.requests).toHaveLength(1);
+    expect(f.native.insertVoice).toHaveBeenCalledExactlyOnceWith(expect.any(String), sentences[6]);
+    expect(f.ptt.state.phase).toBe("completed");
+  });
+  it("ignores a late formatter after a single timed fallback", async () => {
+    const f = fixture("Different words", undefined, undefined, () => new Promise(resolve => setTimeout(resolve, 15000)));
+    Object.assign(f.prefs.voice, {mode:"improve", autoInsert:true});
+    await f.listen();
+    f.release();
+    const pending = f.ptt.report(f.audio());
+    await vi.advanceTimersByTimeAsync(10001);
+    expect(f.native.insertVoice).toHaveBeenCalledExactlyOnceWith(expect.any(String), "Spoken words");
+    await vi.advanceTimersByTimeAsync(6000);
+    await pending;
+    expect(f.requests).toHaveLength(1);
+    expect(f.native.insertVoice).toHaveBeenCalledOnce();
+  });
+  it("does not substitute a different language for an explicit conversion", async () => {
+    const f = fixture("");
+    Object.assign(f.prefs.voice, {mode:"improve", output:"en", autoInsert:true});
+    vi.spyOn(f.voice, "improve").mockResolvedValueOnce({ok:false,error:"offline",formatIssue:"plan-login"});
+    await f.listen();
+    f.release();
+    await f.ptt.report(f.audio());
+    expect(f.ptt.state.message).toContain("ChatGPT");
+    expect(f.ptt.reveal()?.original).toBe("Spoken words");
+    expect(f.native.insertVoice).not.toHaveBeenCalled();
+  });
+  it("retains the original after a failed fallback target check without retrying", async () => {
+    const f = fixture("");
+    Object.assign(f.prefs.voice, {mode:"improve", autoInsert:true});
+    f.native.insertVoice.mockResolvedValue({inserted:false, reason:"target-changed"});
+    await f.listen();
+    f.release();
+    await f.ptt.report(f.audio());
+    expect(f.native.insertVoice).toHaveBeenCalledOnce();
+    expect(f.ptt.reveal()?.original).toBe("Spoken words");
+    expect(f.ptt.state.phase).toBe("review");
+  });
+});
+
 it("retries only formatting and keeps the original outside editor delivery", async () => {
   const f = fixture();
   f.prefs.voice.mode = "improve";
-  f.prefs.voice.autoInsert = true;
+  f.prefs.voice.autoInsert = false;
   vi.spyOn(f.voice, "improve").mockResolvedValueOnce({ok:false,error:"offline"});
   await f.listen();
   f.release();

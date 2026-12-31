@@ -1,3 +1,4 @@
+import { failureMessage, issueOf, translationTimer } from "./translation-feedback";
 import { fitsVoiceBudget } from "./smart-format";
 import { createHash } from "node:crypto";
 import type { PttState } from "../../shared/voice-ptt";
@@ -5,7 +6,7 @@ import { rate } from "../../shared/capture-policy";
 /** Post-stop processing. No IPC, microphone, editor or clipboard authority. */
 import { recoveryAction, type RecoveryView } from "../../shared/recovery";
 import { validateSegment, validateSegments } from "../../shared/audio-segments";
-import { VoiceSettingsSchema, type VoiceSettings } from "../../shared/voice";
+import { optionalFormatting, VoiceSettingsSchema, type VoiceSettings } from "../../shared/voice";
 import type { VoiceDiagnosticTrace, VoiceDiagnosticStep } from "./hold-diagnostics";
 import { assemble, type Outcome } from "./segment-results";
 import { SpeechError, wavPolicy, type Failure } from "./speech-policy";
@@ -104,8 +105,10 @@ export class SegmentJob {
   }
   // Only the initial, gap-free result may go through the original editor check.
   firstDelivery() {
-    if (this.revision !== 1 || !this.valid() || this.review?.status !== "complete" ||
-        !["skipped", "complete"].includes(this.usage.formatStatus)) return;
+    if (this.revision !== 1 || !this.valid() || this.review?.status !== "complete" || this.formatCancelled) return;
+    if (this.settings.mode !== "original" || this.settings.output !== "preserve") {
+      if (!this.review.formatted && !optionalFormatting(this.settings)) return;
+    }
     return this.review.formatted ?? this.review.original;
   }
   read() {
@@ -156,6 +159,7 @@ export class SegmentJob {
       revision: this.revision,
       busy: !!this.retry,
       available: !!r.original,
+      translation: this.settings.output !== "preserve" || undefined,
       format: ["uncertain", "failed"].includes(this.usage.formatStatus),
       waitSeconds: Math.max(0, Math.ceil((this.until - performance.now()) / 1000)),
       held: this.held || undefined,
@@ -250,7 +254,11 @@ export class SegmentJob {
   }
   private held = false;
   private formatting?: AbortController;
-  cancelFormatting() { this.formatting?.abort(); }
+  private formatCancelled = false;
+  cancelFormatting() {
+    this.formatCancelled = true;
+    this.formatting?.abort();
+  }
   dismiss() {
     this.controller.abort(new SpeechError("cancelled", "Processing cancelled"));
     this.retry?.abort();
@@ -516,6 +524,7 @@ export class SegmentJob {
     );
     if (!this.valid()) return "cancelled";
     let formatted: string | undefined;
+    let issue: ReturnType<typeof issueOf>;
     const { mode, output, instruction } = this.settings;
     if (!parent.aborted && raw.status === "complete" && (mode !== "original" || output !== "preserve")) {
       const format = this.options.format;
@@ -524,7 +533,10 @@ export class SegmentJob {
         const formatAbort = this.formatting = new AbortController();
         const abortFormat = () => formatAbort.abort();
         parent.addEventListener("abort", abortFormat, {once:true});
-        this.show("Formatting", "improving");
+        this.show(output === "preserve" ? "Formatting" : "Processing…", "improving");
+        const timer = translationTimer(output, message => {
+          if (this.valid() && !formatAbort.signal.aborted) this.show(message, "improving");
+        });
         try {
           const value = await bounded(formatAbort.signal, budgets.format, (signal) =>
             format(raw.original, this.settings, signal, () => {
@@ -539,10 +551,12 @@ export class SegmentJob {
           formatted = value.trim();
           this.usage.formatStatus = "complete";
           this.log("format-result", "complete");
-        } catch {
+        } catch (error) {
+          issue = issueOf(error);
           this.usage.formatStatus = sent ? "uncertain" : "failed";
-          this.log("format-result", "failed");
+          this.log("format-result", issue ?? "failed");
         } finally {
+          clearTimeout(timer);
           parent.removeEventListener("abort", abortFormat);
           this.formatting = undefined;
         }
@@ -551,6 +565,7 @@ export class SegmentJob {
     if (!this.valid()) return "cancelled";
     this.review = { ...raw, formatted, delivery: "review-only" };
     const cancelled = parent.aborted;
+    if (cancelled) this.formatCancelled = true;
     this.retry = undefined;
     this.revision++;
     this.retain();
@@ -558,7 +573,7 @@ export class SegmentJob {
     const label = cancelled
       ? "Retry cancelled"
       : this.view?.format
-        ? "Formatting failed. You can still copy your words."
+        ? failureMessage(output, issue)
         : this.usage.formatStatus === "unavailable"
           ? "The text could not be formatted. You can still copy your words."
           : raw.status === "complete"

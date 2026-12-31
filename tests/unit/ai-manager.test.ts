@@ -1,3 +1,4 @@
+import { formatVoice } from "../../src/main/voice/format-voice";
 import { AIService } from "../../src/main/ai/ai-service";
 import { FileTranscriber } from "../../src/main/voice/transcription";
 import { VoiceSession } from "../../src/main/voice/voice-session";
@@ -1019,4 +1020,122 @@ describe("privacy at the transport boundary", () => {
       checkLogs();
     },
   );
+});
+
+describe("OpenRouter dictation through the SDK with offline transport", () => {
+  function run(source: string, target: "en" | "hi", content: string, finish = "stop", model = "openrouter/auto", usage?: unknown) {
+    const settings = memorySettings({ activeProvider: "openrouter" });
+    settings.setModel("openrouter", model);
+    const transport = vi.fn(async (_url: unknown, _init?: RequestInit) =>
+      Response.json({ usage, choices: [{ message: { content, reasoning: "private" }, finish_reason: finish }] })
+    );
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const { manager: m } = manager({
+      settings, logger,
+      createOpenAIClient: (apiKey, baseURL) => new OpenAI({ apiKey, baseURL, maxRetries: 0, fetch: transport }),
+    });
+    m.saveKey("openrouter", "sk-or-v1-abcdefabcdef1234");
+    const result = formatVoice(source, { mode: "original", output: target, instruction: "" },
+      new AbortController().signal, m.provider(), DEFAULT_SETTINGS.writingStyle);
+    return { transport, result, logger };
+  }
+
+  it("logs bounded counts only and withholds even plausible partial answers at the cap", async () => {
+    vi.stubEnv("TYPEEASE_VOICE_DIAGNOSTICS", "1");
+    try {
+      const { transport, result, logger } = run("नमस्ते", "en", "Hello", "length", "openrouter/auto", {
+        completion_tokens: 4096, completion_tokens_details: { reasoning_tokens: "sensitive" },
+      });
+      await expect(result).rejects.toMatchObject({ options: { code: "voice-length" } });
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(logger.info).toHaveBeenCalledWith("Voice translation response", {
+        provider: "openrouter", status: 200, limit: 4096, lengthLimited: true, completionTokens: 4096,
+        reasoningTokens: null,
+      });
+      expect(JSON.stringify(logger.info.mock.calls)).not.toMatch(/नमस्ते|Hello|sensitive|private|sk-or-v1/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    ["हेलो भाई, क्या हाल चाल है?", "Hey bro, how are you?"],
+    ["क्या कर रहे हो आजकल?", "What have you been up to lately?"],
+    ["कल सुबह दस बजे मीटिंग है।", "The meeting is at 10 tomorrow morning."],
+    ["आज मुझे वेबसाइट का डिजाइन पूरा करना है।", "I need to finish the website design today."],
+    ["Please send me the updated file.", "कृपया मुझे अपडेट की गई फ़ाइल भेजें।"],
+    ["Kal client ke saath meeting hai.", "There's a meeting with the client tomorrow."],
+    ["Rahul ko 12 reports bhej dena.", "Send Rahul 12 reports."],
+    ["मेरा नाम रिया है।", "My name is Riya."],
+    ["I will complete this by tomorrow evening.", "मैं इसे कल शाम तक पूरा कर दूँगा।"],
+    ["भाई आज ऑफिस आ रहे हो क्या?", "Bro, are you coming to the office today?"],
+    ["नमस्ते", "Hello"],
+  ])("accepts complete plain text for %s", async (source, translation) => {
+    const { transport, result } = run(source, /[ऀ-ॿ]/.test(translation) ? "hi" : "en", translation);
+    await expect(result).resolves.toBe(translation);
+    expect(transport).toHaveBeenCalledTimes(1);
+    const [url, init] = transport.mock.calls[0];
+    expect(String(url)).toBe("https://openrouter.ai/api/v1/chat/completions");
+    const payload = JSON.parse(String(init?.body));
+    expect(payload).toMatchObject({ stream: false, model: "openrouter/auto" });
+    expect(payload.max_tokens).toBe(4096);
+    expect(payload.reasoning).toEqual({ effort: "low" });
+    expect(payload).not.toHaveProperty("response_format");
+  });
+
+  it.each([
+    ["10", "10 AM tomorrow"],
+    ["१०", "10:00 a.m. tomorrow"],
+    ["दस", "10 a.m. tomorrow"],
+    ["10", "ten tomorrow morning"],
+    ["दस", "ten o’clock tomorrow morning"],
+    ["10", "tomorrow morning at 10"],
+  ])("preserves an equivalent Hindi time %s in a complete English response with %s", async (hour, clock) => {
+    const source = `हेलो भाई, क्या हाल चाल है? क्या कर रहे हो आजकल? आज मुझे वेबसाइट का डिजाइन पूरा करना है। कल सुबह ${hour} बजे मीटिंग है।`;
+    const answer = `Hey bro, how are you? What have you been up to lately? I need to finish the website design today. There's a meeting ${clock.startsWith("tomorrow") ? "" : "at "}${clock}.`;
+    const { result, transport } = run(source, "en", answer);
+    await expect(result).resolves.toBe(answer);
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["eleven tomorrow morning", "ten tomorrow evening", "10:30 AM tomorrow", "10 PM tomorrow", "10 AM tomorrow with 2 clients", "10 AM tomorrow and 10 AM Friday"])("refuses a changed morning hour or added quantity at %s", async clock => {
+    await expect(run("कल सुबह दस बजे मीटिंग है।", "en", "The meeting is at " + clock + ".").result)
+      .rejects.toMatchObject({ options: { code: "voice-validation" } });
+  });
+
+  it("keeps two spoken questions separate without requiring a second translation", async () => {
+    const answer = "Hey bro, how are you? What have you been up to lately?";
+    const { transport, result } = run("हेलो भाई क्या हाल चाल है क्या कर रहे हो आजकल", "en", answer);
+    await expect(result).resolves.toBe(answer);
+    expect(transport).toHaveBeenCalledTimes(1);
+    const payload = JSON.parse(String(transport.mock.calls[0][1]?.body));
+    expect(payload.messages[0].content).toContain("Punctuate each question once");
+  });
+
+  it("does not force Auto reasoning settings onto a pinned OpenRouter model", async () => {
+    const { transport, result } = run("नमस्ते", "en", "Hello", "stop", "openai/gpt-4o-mini");
+    await expect(result).resolves.toBe("Hello");
+    const payload = JSON.parse(String(transport.mock.calls[0][1]?.body));
+    expect(payload.model).toBe("openai/gpt-4o-mini");
+    expect(payload.reasoning).toBeUndefined();
+    expect(payload.max_tokens).toBeLessThan(4096);
+  });
+
+  it.each(["The meeting is at 11 tomorrow morning.", "The meeting is at 9:10 tomorrow morning.", "The meeting is at 10 PM tomorrow.", "Send 10 reports tomorrow morning."])("blocks incorrect time or extra quantity %s", async text => {
+    await expect(run("कल सुबह दस बजे मीटिंग है।", "en", text).result).rejects.toMatchObject({ options: { code: "voice-validation" } });
+  });
+
+  it.each([
+    ["", "stop", "voice-empty"],
+    ["Send 12 files.", "length", "voice-length"],
+    ["Send 12 files.", "content_filter", "voice-refusal"],
+    ["Send 12 files.", "error", "voice-upstream"],
+    ["Send files.", "stop", "voice-validation"],
+    ["12 फ़ाइलें भेजें।", "stop", "voice-validation"],
+    ["Send 12 files.\nExplanation: literal.", "stop", "voice-envelope"],
+  ])("rejects %s / %s without retry", async (content, finish, code) => {
+    const { transport, result } = run("12 फ़ाइलें भेजें।", "en", content, finish);
+    await expect(result).rejects.toMatchObject({ options: { code } });
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
 });

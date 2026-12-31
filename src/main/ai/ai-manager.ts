@@ -489,7 +489,29 @@ export class AIManager extends EventEmitter<{ state: [AIState]; "key-changed": [
       reasoningEffort: null,
       maxOutputTokensCap: DEFAULT_MAX_OUTPUT,
     };
-    return { client: client as unknown as ChatClient, model, jsonMode: def.capabilities.jsonMode };
+    return {
+      client: client as unknown as ChatClient, model, jsonMode: def.capabilities.jsonMode,
+      completeVoice: def.id !== "openrouter" ? undefined : async (body, signal) => {
+        try {
+          const { data, response } = await client.chat.completions.create(body, { signal }).withResponse();
+          if (process.env.TYPEEASE_VOICE_DIAGNOSTICS === "1") {
+            const count = (n: unknown) =>
+              typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= 1_000_000 ? n : null;
+            this.options.logger.info("Voice translation response", {
+              provider: "openrouter", status: response.status, limit: count(body.max_tokens),
+              lengthLimited: data?.choices?.[0]?.finish_reason === "length",
+              completionTokens: count(data?.usage?.completion_tokens),
+              reasoningTokens: count(data?.usage?.completion_tokens_details?.reasoning_tokens),
+            });
+          }
+          return { data, status: response.status };
+        } catch (error) {
+          if (error instanceof SyntaxError)
+            throw new AIError("bad-response", "Invalid completion envelope", { code: "voice-envelope" });
+          throw error;
+        }
+      },
+    };
   }
 
   /** GET {base}{keyCheckPath} with the provider's auth; any non-2xx becomes the matching AIError (no tokens). */

@@ -116,8 +116,8 @@ public class EditFixtureTests
                 rich ? VoiceEditKind.NotepadRichEdit : VoiceEditKind.Edit);
             SendMessageW(h, 0xb1, 1, 4);
             var target = Read()!;
-            Assert.Equal(!rich, target.Direct);
             var text = rich ? "नमस्ते 👋 kal" : "नमस्ते 👋\nkal";
+            Assert.Equal(!rich, target.CanReplaceDirectly(text));
             VoiceInsertResult Write(bool live) => target.Replace(text, () => true, () => live, Read);
             Assert.False(Write(false).Inserted);
             SendMessageW(h, 0xb1, 2, 4);
@@ -140,6 +140,44 @@ public class EditFixtureTests
                 Read()!.Replace("x", () => true, () => true, () => null).Reason);
         }
         finally { DestroyWindow(h); }
+    }
+
+    [Theory]
+    [InlineData("", 0, "Hey bro, how are you? What have you been up to lately?")]
+    [InlineData("AB", 1, " What's up? I need to finish the website design today. The meeting is tomorrow at 10 AM. ")]
+    [InlineData("AB", 1, " I’m working on the website. What’s up? ")]
+    [InlineData("पहले\r\nAB", 6, " Hello! There's a meeting tomorrow at 10 a.m. ")]
+    [InlineData("AB", 1, " “Hey bro,” she said — at 10:00… ")]
+    [InlineData("AB", 1, null)]
+    public void RichEnglishCaretWriteAndOneUndo(string initial, int caret, string? text)
+    {
+        text ??= new string('a', 11998) + ". ";
+        NativeLibrary.Load(Path.Combine(Environment.SystemDirectory, "msftedit.dll"));
+        var h = CreateWindowExW(0, "RICHEDIT50W", initial, 0x00800044, 0, 0, 300, 100, 0, 0, 0, 0);
+        Assert.NotEqual(0, h);
+        try
+        {
+            var app = new AppIdentity(h, (uint)Environment.ProcessId, "notepad.exe", null, "RichEditD2DPT", false);
+            VoiceTarget? Read() => VoiceTarget.ReadControl(app, "fixture", h, VoiceEditKind.NotepadRichEdit);
+            SendMessageW(h, 0xb1, caret, caret);
+            var target = Read()!;
+            Assert.Equal(caret, target.Start);
+            Assert.Equal(caret, target.End);
+            Assert.True(target.CanReplaceDirectly(text));
+            Assert.False((target with { End = caret + 1 }).CanReplaceDirectly(text));
+            Assert.False((target with { App = app with { ProcessName = "other.exe" } }).CanReplaceDirectly(text));
+            foreach (var unsafeRun in new[] { "हैलो", "Hi 👋", "Hi\rthere", "Hi\nthere", "a\tb", "\u202ehello" })
+                Assert.False(target.CanReplaceDirectly(unsafeRun));
+            Assert.False(target.Replace(text, () => false, () => true, Read).Inserted);
+            Assert.False(target.Replace(text, () => true, () => false, Read).Inserted);
+            Assert.True(target.Matches(Read()));
+            Assert.True(target.Replace(text, () => true, () => true, Read).Inserted);
+            Assert.False(target.Replace(text, () => true, () => true, Read).Inserted);
+            Assert.True(target.Applied(Read(), text));
+            Assert.NotEqual(0, SendMessageW(h, 0x304, 0, 0));
+            Assert.Equal(target.Text, Read()!.Text);
+        }
+        finally { Assert.True(DestroyWindow(h)); }
     }
 
     [Fact]

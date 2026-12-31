@@ -45,7 +45,9 @@ internal sealed class VoiceKeyState(int[] keys, bool handsFree = false)
         var sample = Check(down);
         lock (_transition)
         {
-            if (Invalidated || Released || handsFree || _stopKeys != null) return Veto ?? (_stopKeys == null ? Release : null);
+            // A toggle survives its activating key-up. Extra keys and injected input still veto.
+            if (Invalidated || handsFree || _stopKeys != null) return Veto;
+            if (Released) return Release;
             if (_missing != null) return _missing;
             if (sample is "primary-state-unconfirmed" or "modifier-state-unconfirmed")
             {
@@ -56,10 +58,29 @@ internal sealed class VoiceKeyState(int[] keys, bool handsFree = false)
         }
     }
 
-    internal void Observe(nuint message, int key, int flags)
+    // Hands-free keeps this hook through delivery. Recognize only the helper's own
+    // one-shot batch, never unrelated injected input or a physical gesture.
+    private nuint _deliveryTag;
+    internal nuint BeginDelivery()
+    {
+        lock (_transition)
+        {
+            if (Invalidated || _deliveryTag != 0) return 0;
+            var bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(IntPtr.Size);
+            _deliveryTag = MemoryMarshal.Read<nuint>(bytes) | 1;
+            return _deliveryTag;
+        }
+    }
+
+    internal void Observe(nuint message, int key, int flags, nuint extraInfo = 0)
     {
         if (message is not (0x100 or 0x104 or 0x101 or 0x105)) return;
-        lock (_transition) ObserveKey(message, key, flags);
+        lock (_transition)
+        {
+            if ((flags & 0x10) != 0 && _deliveryTag != 0 && extraInfo == _deliveryTag &&
+                key is 0xE7 or 0x11 or 0xA2 or 0x56) return; // VK_PACKET, Ctrl, V
+            ObserveKey(message, key, flags);
+        }
     }
 
     private void ObserveKey(nuint message, int key, int flags)
@@ -96,7 +117,8 @@ internal sealed class VoiceKeyWatch : IDisposable
                 var key = Marshal.ReadInt32(data);
                 // Injected input is not an intentional dictation hold. No key value escapes this callback.
                 var flags = Marshal.ReadInt32(data, 8);
-                state.Observe(message, key, flags);
+                // KBDLLHOOKSTRUCT.dwExtraInfo follows four DWORDs.
+                state.Observe(message, key, flags, (nuint)Marshal.ReadIntPtr(data, 16));
             }
             return CallNextHookEx(0, code, message, data);
         };

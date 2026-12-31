@@ -1,5 +1,7 @@
 import { usePlan } from "../settings/sections/usePlan";
+import { useAIState } from "../../voice/useAIState";
 import { SetupGuide } from "./SetupGuide";
+import { VoiceCard } from "./VoiceCard";
 import { languageName, modeName } from "../../../../shared/ai/labels";
 /**
  * TypeEase AI - Dashboard (Stage 9).
@@ -36,7 +38,7 @@ import { EmptyState } from "../../../../shared/ui/EmptyState";
 import { KeyCombo } from "../../../../shared/ui/Kbd";
 import { cn } from "../../../../shared/ui/cn";
 import { PageHeader, SectionTitle } from "../../components/PageHeader";
-import { greetingFor } from "../../components/utils";
+import { greetingFor, shortcutKeys } from "../../components/utils";
 import { statusDetail, useAppStore } from "../../stores/appStore";
 import type { AppStatus } from "../../../../shared/types/ipc";
 import { useStore } from "../../stores/uiStore";
@@ -102,7 +104,7 @@ export function DashboardScreen() {
       <PageHeader
         eyebrow={greetingFor(new Date())}
         title="Welcome to TypeEase AI"
-        description="Select text in any supported app, improve it, and put it back. TypeEase sends the text you choose to your AI provider."
+        description="Speak or select text in the app you are writing in. Your speech and selected text go to the providers you choose in Settings."
         actions={
           <Button variant="secondary" onClick={() => openSettings("general")}>
             <Settings2 />
@@ -124,6 +126,7 @@ export function DashboardScreen() {
           </div>
         </Card>
       )}
+      <VoiceCard />
       <StatusPanel status={status} />
 
       {error && <Card><div role="alert" className="flex items-center justify-between"><span>{error}</span>
@@ -360,12 +363,32 @@ function StatusPanel({ status }: { status: AppStatus }) {
         </Badge>
       </div>
       <dl className="grid grid-cols-4 divide-x divide-line-subtle">
-        <StatusItem label="Desktop app" value="Running" tone="success" />
-        <StatusItem label="System tray" value="Ready" tone="success" />
-        <HelperStatusItem />
+        <VoiceStatusItems />
         <AssistantStatusItem />
+        <HelperStatusItem />
       </dl>
     </Card>
+  );
+}
+
+function VoiceStatusItems() {
+  const voice = useSettingsStore((s) => s.settings.voice);
+  const speech = useAIState()?.statuses.find((s) => s.id === voice.provider);
+  const provider = voice.provider === "groq" ? "Groq" : "OpenAI";
+  const rejected = speech?.connection === "invalid";
+  return (
+    <>
+      <StatusItem
+        label="Voice typing"
+        value={!voice.enabled ? "Off" : voice.shortcut ? shortcutKeys(voice.shortcut).join(" + ") : "On"}
+        tone={voice.enabled ? "success" : "accent"}
+      />
+      <StatusItem
+        label="Speech to text"
+        value={!speech ? "…" : !speech.configured ? `Add ${provider} key` : rejected ? "Key rejected" : provider}
+        tone={!speech ? "accent" : !speech.configured ? "warning" : rejected ? "danger" : "success"}
+      />
+    </>
   );
 }
 
@@ -412,7 +435,7 @@ function AssistantStatusItem() {
           ? ["Key rejected", "danger"]
           : status.connection === "offline"
             ? ["Offline", "warning"]
-            : ["Key saved, not tested", "accent"];
+            : ["Not tested yet", "accent"];
   if (plan.writing) {
     const ready = account.status === "connected" && !!plan.model && !plan.problem;
     return (
@@ -441,7 +464,7 @@ function StatusItem({
       <dd className="mt-1 flex items-center gap-2 text-small font-medium text-fg">
         <span
           className={cn(
-            "size-1.5 rounded-full",
+            "size-1.5 shrink-0 rounded-full",
             { success: "bg-success", accent: "bg-accent", warning: "bg-warning", danger: "bg-danger" }[tone],
           )}
           aria-hidden="true"
@@ -535,7 +558,7 @@ function HowItWorks() {
       <SectionTitle>
         <span id="how-heading" className="flex items-center gap-2">
           <Sparkles className="size-4 text-accent-fg" aria-hidden="true" />
-          How TypeEase AI works
+          Improve text you have already written
         </span>
       </SectionTitle>
       <ol className="grid gap-3 md:grid-cols-3">

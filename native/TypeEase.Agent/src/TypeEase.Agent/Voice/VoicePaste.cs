@@ -22,10 +22,11 @@ internal static class VoicePaste
         {
             if (!valid()) return new(false, reason);
             snapshot = snapshotClipboard();
-            if (!CanRestore(snapshot) || !valid() || sequenceNow() != snapshot.SequenceNumber)
-                return new(false, "clipboard-or-target-changed");
+            if (!CanRestore(snapshot)) return new(false, "clipboard-not-restorable");
+            if (!valid()) return new(false, "target-changed");
+            if (sequenceNow() != snapshot.SequenceNumber) return new(false, "clipboard-changed");
             sequence = write(snapshot);
-            if (!clipboardFree()) return new(false, "clipboard-or-target-changed");
+            if (!clipboardFree()) return new(false, "clipboard-busy");
             // UIA/COM validation may take time. Recheck clipboard ownership after it returns too.
             if (sequenceNow() == sequence && valid() && sequenceNow() == sequence)
             {

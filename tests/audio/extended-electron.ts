@@ -18,7 +18,9 @@ import type { PttState } from "../../src/shared/voice-ptt";
 const trace = process.argv.includes("--trace");
 const rounds = Number(process.argv.find(s=>s.startsWith("--rounds="))?.split("=")[1] ?? 0);
 const startToggle = process.argv.includes("--toggle");
-const edit = process.argv.includes("--edit");
+const translateEdit = process.argv.includes("--translate-edit");
+const smartEdit = translateEdit || process.argv.includes("--smart-edit");
+const edit = smartEdit || process.argv.includes("--edit");
 const realtime = process.argv.includes("--timing");
 const profiling = process.argv.includes("--profile");
 // Real-time sessions of the same length, one after another: --sessions=8 --seconds=300 --sample. For the memory trend.
@@ -33,6 +35,8 @@ const defaultLimit = process.argv.includes("--default-limit");
 const limits = process.argv.includes("--limits");
 const matrix = limits ? [300,600,900,300,600,900] : idleProbe && !rounds ? [2] : profiling ? [10,30,60,120,180,300,600,900] : stress ? [...Array(100).fill(2),...Array(10).fill(900),...Array(20).fill(2)] : edit ? [180,240,300,900,180,240,300,900] : process.argv.includes("--matrix") ? [10,30,60,119,120,121,180,240,300,600,900,10,30,60,119,120,121,180,240,300,600,900] : [];
 const accelerated = process.argv.includes("--accelerated");
+if (smartEdit) matrix.fill(10);
+if (translateEdit) matrix[3] = matrix[7] = 180;
 if (accelerated && matrix.length) throw new Error("Use --accelerated alone. Matrix runs supply their own audio.");
 const long = accelerated || process.argv.includes("--long");
 const cycles = defaultLimit ? 2 : realtime ? 1 : process.argv.includes("--win32") ? 3 : process.argv.includes("--repeat") ? 20 : 5;
@@ -92,7 +96,11 @@ async function check() {
   const prefs = structuredClone(DEFAULT_SETTINGS);
   assert.equal(prefs.voice.minutes, 2);
   Object.assign(prefs.voice, { minutes: defaultLimit ? 2 : 15, autoInsert: edit, enabled: true, handsFreeShortcut: "Control+F9" });
-  if(measured)prefs.voice.mode="improve";
+  if(measured || smartEdit)prefs.voice.mode="improve";
+  if (translateEdit) Object.assign(prefs.voice,{mode:"original",language:"hi",output:"en"});
+  const greeting = translateEdit ? "Hey bro, how are you? What have you been up to lately?" : "Hello, kaise hain aap?";
+  const hindi = ["हेलो भाई, क्या हाल चाल है?", "क्या कर रहे हो आजकल?", "कल सुबह दस बजे मीटिंग है।"];
+  let scenario = 0, formats = 0, writes = 0;
   let start = performance.now(),
     listening = 0,
     stop = 0,
@@ -125,13 +133,27 @@ async function check() {
           log("response",elapsed());
         }
         if (long && [4, 11].includes(call)) return Response.json({ incomplete: true });
-        return Response.json({ text: "Blue seven " + calls });
+        return Response.json({ text: translateEdit ? (duration === 180 ? hindi[calls-1] : hindi.slice(0,2).join(" ")) : smartEdit ? (scenario === 3 ? greeting.slice(0,-1) : greeting) : "Blue seven " + calls });
       },
     ),
     {
       id: "mock",
       supportsVariations: false,
       async *generate(request) {
+        if (smartEdit) {
+          formats++;
+          log("smart-fixture",scenario,elapsed());
+          if (translateEdit) {
+            assert.equal(request.outputLanguage, "en");
+            assert.equal(request.voiceTransform, "original");
+            assert.equal(request.text.replace(/\s+/gu," "), hindi.slice(0,duration===180 ? 3 : 2).join(" "));
+            yield {type:"done", text:duration === 180 ? greeting + " The meeting is tomorrow at ten in the morning." : greeting};
+            return;
+          }
+          if (!scenario) throw Error("Offline formatter unavailable");
+          yield {type:"done",text:scenario === 2 ? "" : greeting};
+          return;
+        }
         if (!measured) throw Error("Unexpected formatting");
         log("format-start",elapsed());
         await sample("format");
@@ -177,7 +199,10 @@ async function check() {
       insertVoice: async (_session, text) => {
         const insertionStart=performance.now();
         assert(edit && fixture && done);
-        assert.equal((text.match(/Blue seven/g) ?? []).length, calls);
+        if (smartEdit) {
+          assert.equal(++writes,1);
+          assert.equal(text,translateEdit && duration===180 ? greeting + " The meeting is tomorrow at ten in the morning." : greeting);
+        } else assert.equal((text.match(/Blue seven/g) ?? []).length, calls);
         fixture.stdin!.end(JSON.stringify(text)+"\n");
         const result = (await done).trim().split(/\r?\n/).pop()!;
         log("edit",result,performance.now()-insertionStart);
@@ -459,6 +484,8 @@ async function check() {
   for (let i = 0; i < (matrix.length || (rounds || sessions || (long ? 1 : cycles))); i++) {
     start = performance.now();
     duration=matrix[i] ?? 0;
+    scenario=i%4;
+    formats=writes=0;
     if (limits) {
       prefs.voice.minutes = ([5, 10, 15] as const)[i % 3];
       await run("window.testLimit=true");
@@ -554,7 +581,8 @@ async function check() {
         await sample("cancel-clean");
         continue;
       }
-      if(stress && i<50 && !locked){
+      if(smartEdit && locked) { held=false; await wait(160); }
+      if((stress && i<50 && !locked) || (smartEdit && i===2)){
         await click("Lock");
         assert(host.state.locked);
         log("converted",i);
@@ -563,13 +591,15 @@ async function check() {
       while(!(await run("window.paused"))){assert(elapsed()<30000);await wait(25);}
       assert.equal(calls,0);
       log("stop-request",elapsed());
-      if(locked) await click("Stop");
+      if(smartEdit && locked && scenario%2===0) { held=true; await host.begin(100+i,true); }
+      else if(locked) await click("Stop");
       else {held=false;host.nativeEvent({session:host.state.session,phase:"released",reason:"released"});}
       }
       const automatic = edit && matrix[i] !== 900;
       await until(automatic ? "completed" : "review",30000);
       if (limits) assert.match(host.state.message ?? "", /limit reached/i);
       if (automatic) assert.equal(host.state.message,"Inserted");
+      if (smartEdit) { assert.equal(formats,1); assert.equal(writes,1); }
       if (edit && !automatic) {
         assert.equal(host.state.phase,"review");
         fixture?.stdin?.end();

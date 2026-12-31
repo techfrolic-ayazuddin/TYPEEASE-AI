@@ -13,6 +13,8 @@ interface UIState {
   sidebarCollapsed: boolean;
   /** Incremented to ask the History search field to take focus. */
   searchFocusRequest: number;
+  voiceOpen: boolean;
+  setVoiceOpen: (open: boolean) => void;
   setActiveScreen: (screen: ScreenId) => void;
   openSettings: (section?: SettingsSectionId) => void;
   setSettingsSection: (section: SettingsSectionId) => void;
@@ -28,6 +30,8 @@ export const useStore = create<UIState>()(
       settingsSection: "general",
       sidebarCollapsed: false,
       searchFocusRequest: 0,
+      voiceOpen: false,
+      setVoiceOpen: (open) => set({ voiceOpen: open }),
       setActiveScreen: (screen) => set({ activeScreen: screen }),
       openSettings: (section) =>
         set((state) => ({ activeScreen: "settings", settingsSection: section ?? state.settingsSection })),

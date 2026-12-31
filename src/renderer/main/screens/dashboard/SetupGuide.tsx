@@ -128,7 +128,7 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
           <Card padding="md">
             <div className="flex flex-wrap items-center gap-3">
               <div className="min-w-0 flex-1">
-                <h2 ref={heading} tabIndex={-1} className="font-semibold focus-visible:outline-accent">
+                <h2 ref={heading} tabIndex={-1} className="font-semibold outline-none">
                   {activity ? "Writing shortcuts" : "Start with a sentence"}
                 </h2>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-small text-fg-muted">
@@ -207,7 +207,7 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
           id="guide-title"
           tabIndex={-1}
           ref={heading}
-          className="text-2xl font-semibold tracking-tight text-fg focus-visible:outline-accent"
+          className="text-2xl font-semibold tracking-tight text-fg outline-none"
         >
           {page === 1
             ? "Write better. Anywhere."
@@ -373,7 +373,7 @@ export function SetupGuide({ activity, children }: { activity: boolean | null; c
             id="guide-title"
             ref={heading}
             tabIndex={-1}
-            className="text-2xl font-semibold tracking-tight text-fg focus-visible:outline-accent"
+            className="text-2xl font-semibold tracking-tight text-fg outline-none"
           >
             {titles[step - 1]}
           </h1>

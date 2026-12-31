@@ -21,11 +21,38 @@ internal static class VoiceFocus
     internal static string? OwnershipFailure(AutomationElement editor, AppIdentity app, nint anchor)
     {
         var pid = (uint)editor.Properties.ProcessId.ValueOrDefault;
+        if (pid != app.ProcessId && WebViewIsland.Anchors(pid, app, anchor)) return null;
         var hwnd = (HWND)anchor;
         return OwnershipFailure(pid, app.ProcessId, anchor,
             anchor != 0 && PInvoke.GetAncestor(hwnd, Windows.Win32.UI.WindowsAndMessaging.GET_ANCESTOR_FLAGS.GA_ROOT) == (HWND)app.Hwnd,
             AppIdentity.GetWindowProcessId(hwnd),
             pid == app.ProcessId ? app.ProcessName : AppIdentity.ProcessNameOf(pid));
+    }
+
+    // Deep or initializing web editors can publish their owning HWND late. Retry
+    // once, with the same focused element. Never substitute an arbitrary HWND.
+    internal static bool MayRetryAnchor(string? failure, uint pid, uint owner, uint host) =>
+        pid != 0 && host != 0 && (failure == "editor-anchor-missing" ||
+            failure == "editor-anchor-process-mismatch" && owner == host);
+
+    internal static AutomationElement? RecheckAnchor(UIA3Automation automation, AppIdentity app,
+        AutomationElement editor, nint anchor, string failure, nint focus, Func<bool>? stillHeld)
+    {
+        if (stillHeld is null) return null;
+        try
+        {
+            var pid = (uint)editor.Properties.ProcessId.Value;
+            if (!MayRetryAnchor(failure, pid, AppIdentity.GetWindowProcessId((HWND)anchor), app.ProcessId) ||
+                !SameForeground(app, focus) || !stillHeld() || !editor.Properties.HasKeyboardFocus.Value ||
+                editor.Properties.IsPassword.Value || !editor.Properties.IsEnabled.Value) return null;
+            var id = UiaVoiceEditor.Id(editor);
+            var next = automation.FocusedElement();
+            return next is not null && (uint)next.Properties.ProcessId.Value == pid &&
+                UiaVoiceEditor.Id(next) == id && next.Properties.ControlType.Value == editor.Properties.ControlType.Value &&
+                OwnershipFailure(next, app, UiaVoiceEditor.Anchor(automation, next, 64)) is null &&
+                SameForeground(app, focus) && stillHeld() ? next : null;
+        }
+        catch { return null; }
     }
 
     internal static bool SameForeground(AppIdentity app, nint focus) =>

@@ -214,12 +214,126 @@ public class VoiceTests
     [Theory]
     [InlineData("ChatGPT.exe", "chatgpt-desktop")]
     [InlineData("chrome.exe", "chrome")]
+    [InlineData("Slack.exe", "slack")]
     [InlineData("private-company-tool.exe", "other")]
     public void HoldTraceUsesOnlyClosedHostNames(string process, string expected) =>
         Assert.Equal(expected, VoiceHold.DiagnosticHost(process));
 
+    [Theory]
+    [InlineData("uia-text", "Hello, how are you?", true)]
+    [InlineData("hosted-uia-text", "कल सुबह दस बजे।", true)]
+    [InlineData("word", "No", false)]
+    [InlineData("none", "No", false)]
+    [InlineData("uia-text", " \r\n", false)]
+    [InlineData("uia-text", "hello\nsend", false)]
+    [InlineData("uia-text", "hello\t", false)]
+    [InlineData("uia-text", "hello\u2028send", false)]
+    [InlineData("uia-text", "hello\u2029send", false)]
+    [InlineData("uia-text", "hello\u202esend", false)]
+    [InlineData("uia-text", "  /call", false)]
+    [InlineData("uia-text", "Hi @everyone", false)]
+    public void TypeOnlyShortOrdinaryEditorText(string adapter, string text, bool accepted)
+    {
+        Assert.Equal(accepted, VoiceEditorSession.CanType(adapter, text));
+    }
+
+    [Fact]
+    public void TypeLimitsIncludeBoundaryWhitespace()
+    {
+        Assert.True(VoiceEditorSession.CanType("uia-text", new string('a', 500)));
+        Assert.False(VoiceEditorSession.CanType("uia-text", new string('a', 500) + " "));
+        Assert.False(VoiceEditorSession.CanType("uia-text", "a\ud800"));
+    }
+
+    [Theory]
+    [InlineData(true, true, true, "inserted")]
+    [InlineData(false, true, true, "target-changed")]
+    [InlineData(true, false, true, "insertion-unverified-check-target")]
+    [InlineData(true, true, false, "insertion-unverified-check-target")]
+    public void TypeDispatchRequiresFinalGuardAndReadback(bool live, bool complete, bool exact, string expected)
+    {
+        int sent = 0, checkedCount = 0;
+        var result = VoiceEditorSession.TypeOnce(ready => {
+            if (!ready()) return false;
+            sent++;
+            return complete;
+        }, () => live, () => { checkedCount++; return exact; });
+        Assert.Equal(live ? 1 : 0, sent);
+        Assert.Equal(live && complete ? 1 : 0, checkedCount);
+        Assert.Equal(expected, result.Reason);
+        Assert.Equal(expected == "inserted", result.Inserted);
+    }
+
+    [Fact]
+    public void TypingStopsAtTheFirstFailedStepCheck()
+    {
+        var text = new string('a', 15) + "\U0001F600" + new string('b', 30);
+        var steps = new List<string>();
+        Assert.True(TypeEase.Agent.Input.KeyboardInput.TypeSteps(text, () => true, s => { steps.Add(s); return true; }));
+        Assert.Equal(text, string.Concat(steps));
+        Assert.All(steps, s => Assert.True(s.Length <= TypeEase.Agent.Input.KeyboardInput.GuardedUnits && !char.IsHighSurrogate(s[^1])));
+        int checks = 0; steps.Clear();
+        Assert.False(TypeEase.Agent.Input.KeyboardInput.TypeSteps(text, () => ++checks < 2, s => { steps.Add(s); return true; }));
+        Assert.Single(steps);
+        Assert.False(TypeEase.Agent.Input.KeyboardInput.TypeSteps(text, () => true, _ => false));
+        steps.Clear();
+        Assert.False(TypeEase.Agent.Input.KeyboardInput.TypeSteps("ok\r", () => true, s => { steps.Add(s); return true; }));
+        Assert.Empty(steps);
+    }
+
+    [Theory]
+    [InlineData(1, "target-changed")]
+    [InlineData(2, "input-interrupted")]
+    public void InterruptedTypingIsNeverReportedAsUntouched(int failAt, string expected)
+    {
+        int checks = 0, sent = 0;
+        var result = VoiceEditorSession.TypeOnce(ready => TypeEase.Agent.Input.KeyboardInput.TypeSteps(new string('a', 40), ready, _ => { sent++; return true; }),
+            () => ++checks != failAt, () => true, () => "input-interrupted");
+        Assert.False(result.Inserted);
+        Assert.Equal(expected, result.Reason);
+        Assert.Equal(failAt - 1, sent);
+    }
+
+    [Theory]
+    [InlineData(0xE7)]
+    [InlineData(0xA2)]
+    [InlineData(0x56)]
+    public void OnlyOwnTaggedDeliverySurvivesHandsFreeHook(int key)
+    {
+        var input = new VoiceKeyState([0x11, 0x78], true);
+        var tag = input.BeginDelivery();
+        Assert.NotEqual((nuint)0, tag);
+        input.Observe(0x100, key, 0x10, tag);
+        input.Observe(0x101, key, 0x10, tag);
+        Assert.False(input.Invalidated);
+        Assert.Equal((nuint)0, input.BeginDelivery());
+        input.Observe(0x100, key, 0x10, tag ^ 1);
+        Assert.True(input.Invalidated);
+    }
+
+    [Fact]
+    public void TaggedEnterAndPriorVetoRemainBlocked()
+    {
+        var input = new VoiceKeyState([0x11, 0x78], true);
+        input.Observe(0x100, 0x0D, 0x10, input.BeginDelivery());
+        Assert.True(input.Invalidated);
+        var veto = new VoiceKeyState([0x11, 0x78], true);
+        veto.Observe(0x100, 0xE7, 0x10);
+        Assert.Equal((nuint)0, veto.BeginDelivery());
+    }
+
     private static AppIdentity App => new(100, 12345, "draft.exe", null, "Window", false);
     private static VoiceTarget Target => new(App, "runtime", 101, "Hello world", 6, 11);
+
+    [Theory]
+    [InlineData("Hi", "there.", "Next", " there. ")]
+    [InlineData("Hi ", "there.", " Next", "there.")]
+    [InlineData("Hi", ",", "next", ", ")]
+    [InlineData("Hello\n", "Hello.", "\r\n", "Hello.")]
+    [InlineData("मेरा", "नाम", "है।", " नाम ")]
+    [InlineData("你", "好", "吗", "好")]
+    public void DictationRespectsCaretBoundaries(string before, string text, string after, string expected)
+        => Assert.Equal(expected, EditorSnapshot.Spaced(before, text, after));
     private static UiaReadResult Safe => new(UiaStatus.EmptySelection, IsEditable: true, IsPassword: false,
         IsEnabled: true, IsKeyboardFocusable: true, RuntimeId: "runtime");
     private static AppRuleSet Rules => new(AppMode.UiaAuto, new Dictionary<string, AppMode>());
@@ -251,7 +365,10 @@ public class VoiceTests
         state.Observe(0x100, 0xA0, 0);
         state.Observe(0x101, 0x48, 0);
         Assert.Null(state.Check(_ => false));
+        Assert.Null(state.PollRelease(_ => false));
+        Assert.Null(state.PollRelease(_ => false));
         state.Observe(0x100, 0x41, 0);
+        Assert.Equal("extra-key-down", state.PollRelease(_ => false));
         Assert.Equal("extra-key-down", state.Check(_ => true));
         var injected = new VoiceKeyState(keys, true);
         injected.Observe(0x100, 0x48, 0x10);
@@ -367,6 +484,15 @@ public class VoiceTests
         Assert.False(VoiceHold.Allowed(App with { ProcessName = "1password.exe" }, Rules, 99));
         Assert.False(VoiceHold.Allowed(App, new(AppMode.UiaAuto, new Dictionary<string, AppMode> { ["draft.exe"] = AppMode.Disabled }), 99));
     }
+    [Fact] public void EveryRefusedAppGetsItsOwnReason()
+    {
+        var off = new AppRuleSet(AppMode.UiaAuto, new Dictionary<string, AppMode> { ["draft.exe"] = AppMode.Disabled });
+        Assert.Null(VoiceHold.PolicyReason(App, Rules, 99));
+        Assert.Equal("own-window", VoiceHold.PolicyReason(App, off, 12345));
+        Assert.Equal("app-protected", VoiceHold.PolicyReason(App with { ProcessName = "powershell.exe", IsElevated = true }, Rules, 99));
+        Assert.Equal("app-elevated", VoiceHold.PolicyReason(App with { IsElevated = null }, Rules, 99));
+        Assert.Equal("app-policy", VoiceHold.PolicyReason(App, off, 99));
+    }
     [Fact] public void SelectedAppRestrictionCannotOverrideSafetyOrPerAppDisable()
     {
         var rules = new AppRuleSet(AppMode.Disabled, new Dictionary<string, AppMode>
@@ -471,9 +597,9 @@ public class VoiceTests
     }
     [Fact] public void ChangedClipboardOrUnrestorableFormatsPreventWrite()
     {
-        var f = new PasteFixture { Sequence = 12 }; Assert.False(f.Run().Inserted); Assert.Equal(0, f.Writes);
+        var f = new PasteFixture { Sequence = 12 }; Assert.Equal(new(false, "clipboard-changed"), f.Run()); Assert.Equal(0, f.Writes);
         f = new PasteFixture(); f.Snapshot = f.Snapshot with { SkippedFormats = [0x200] };
-        Assert.False(f.Run().Inserted); Assert.Equal(0, f.Writes);
+        Assert.Equal(new(false, "clipboard-not-restorable"), f.Run()); Assert.Equal(0, f.Writes);
     }
     [Fact] public void TargetChangeAfterWriteRestoresWithoutPaste()
     {
@@ -482,7 +608,7 @@ public class VoiceTests
     }
     [Fact] public void ClipboardHeldByAnotherProgramRestoresWithoutPaste()
     {
-        var f = new PasteFixture { Free = false }; Assert.Equal(new(false, "clipboard-or-target-changed"), f.Run());
+        var f = new PasteFixture { Free = false }; Assert.Equal(new(false, "clipboard-busy"), f.Run());
         Assert.Equal(1, f.Writes); Assert.Equal(0, f.Pastes); Assert.Equal(1, f.Restores);
     }
     [Fact] public void NewUserCopyIsNeverOverwritten()

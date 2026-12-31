@@ -7,6 +7,7 @@
  * on-device detector (layer 1), and the script guard still validates the result. Tolerant cleanup unwraps a
  * stray code fence / JSON object the model may add. Provider SDKs stay inside src/main/ai.
  */
+import { routerVoiceText, type CompleteVoice } from "./router-voice";
 import { BadRequestError } from "openai";
 import type {
   ChatCompletionChunk,
@@ -37,6 +38,7 @@ export interface ChatClient {
 
 export interface ChatConnection {
   client: ChatClient;
+  completeVoice?: CompleteVoice;
   model: ModelConfig;
   /** The provider documents `response_format: {type: "json_object"}` (registry capability). */
   jsonMode?: boolean;
@@ -105,11 +107,26 @@ export class OpenAICompatibleProvider implements AIProvider {
   constructor(private readonly connect: () => Promise<ChatConnection>) {}
 
   async *generate(request: GenerateRequest, signal: AbortSignal): AsyncIterable<GenerateEvent> {
-    const { client, model } = await this.connect();
+    const { client, model, completeVoice } = await this.connect();
     if (signal.aborted) throw new GenerationCancelledError();
     yield { type: "start", note: null };
 
-    const stream = await client.chat.completions.create(buildChatBody(request, model), { signal });
+    const body = buildChatBody(request, model);
+    // Dictation consumes only a final answer. Auto can route to a model that uses
+    // the same completion budget for reasoning and visible text.
+    if (request.voiceTransform && completeVoice) {
+      const { data, status } = await completeVoice({
+        ...body,
+        stream: false,
+        ...(model.id === "openrouter/auto"
+          ? { max_tokens: model.maxOutputTokensCap, reasoning: { effort: "low" as const } }
+          : { max_tokens: Math.min(model.maxOutputTokensCap, (body.max_tokens ?? 256) + 1024) }),
+      }, signal);
+      if (signal.aborted) throw new GenerationCancelledError();
+      yield { type: "done", text: routerVoiceText(data, status, request.text) };
+      return;
+    }
+    const stream = await client.chat.completions.create(body, { signal });
 
     let raw = ""; // Everything the model has produced so far.
     let emitted = ""; // What we have already streamed to the popup (cleaned).

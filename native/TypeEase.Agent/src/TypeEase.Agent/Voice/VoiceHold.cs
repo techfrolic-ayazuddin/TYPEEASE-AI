@@ -23,9 +23,25 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
         process.Equals("code.exe", StringComparison.OrdinalIgnoreCase) ||
         process.Equals("code - insiders.exe", StringComparison.OrdinalIgnoreCase);
 
+    internal static bool CanRecord(UiaReadResult read) => VoiceTarget.Safe(read) ||
+        read is { Status: UiaStatus.VoiceReviewOnly, VoiceCopyOnly: true, IsPassword: false, IsEditable: null,
+            IsEnabled: true, IsKeyboardFocusable: true, RuntimeId.Length: > 0, NativeFocus: not 0,
+            ControlType: "Edit" or "Document" or "Group" };
+
+    // No field could be verified, but Windows reported an ordinary element in this window. Recording may go on
+    // because nothing is ever written: the text waits in TypeEase with Copy. An unknown password state still stops.
+    internal static bool CanReview(UiaReadResult read) => read is { IsPassword: false, NativeFocus: not 0 } &&
+        read.Status is not (UiaStatus.PasswordField or UiaStatus.PasswordStatusUnverified or UiaStatus.Timeout);
+
+    // Web apps can publish their focused field shortly after the first question. Known answers never wait.
+    internal static bool Unsettled(UiaReadResult read) => !CanRecord(read) &&
+        read.Status is UiaStatus.NoFocusedElement or UiaStatus.Error or UiaStatus.FocusMismatch &&
+        read.VoiceDiagnostic is null or "editor-focus-unverified" or "editor-anchor-missing" or "native-focus-changed";
+    private const int SettleMs = 500;
+
     internal static AdapterSetup PlanAdapter(UiaReadResult read, bool wordCandidate, bool autoInsert)
     {
-        if (!VoiceTarget.Safe(read))
+        if (!CanRecord(read))
         {
             if (!wordCandidate) return AdapterSetup.Reject;
             return autoInsert ? AdapterSetup.Insertion : AdapterSetup.WordEligibility;
@@ -74,9 +90,17 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
     };
     private static bool Keys(int[] keys) => keys.All(Down);
     private static bool ExtraModifier(int[] keys) => new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }.Any(key => !keys.Contains(key) && Down(key));
-    internal static bool Allowed(AppIdentity app, AppRuleSet rules, int parentPid) =>
-        app.ProcessId != parentPid && app.ProcessId != Environment.ProcessId && app.IsElevated == false &&
-        rules.Resolve(app.ProcessName) is { Mode: not AppMode.Disabled, BlockedReason: null };
+    internal static bool Allowed(AppIdentity app, AppRuleSet rules, int parentPid) => PolicyReason(app, rules, parentPid) is null;
+
+    // Why this app may not record. The user can change only an app rule, so each cause gets its own message.
+    internal static string? PolicyReason(AppIdentity app, AppRuleSet rules, int parentPid)
+    {
+        if (app.ProcessId == parentPid || app.ProcessId == Environment.ProcessId) return "own-window";
+        var rule = rules.Resolve(app.ProcessName);
+        if (rule.BlockedReason is not null) return "app-protected";
+        if (app.IsElevated != false) return "app-elevated";
+        return rule.Mode == AppMode.Disabled ? "app-policy" : null;
+    }
 
     // A one-shot sample never installs a hook. Only an active, matching session can
     // use a held sample to authorize microphone startup.
@@ -182,7 +206,7 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
             if (new VoiceKeyState(keys).Check(Down) is { } missing) return Reject(missing, missing);
             if (ExtraModifier(keys)) return Reject("target-unavailable", "extra-modifier");
             if (app is null) return Reject("target-unavailable", "no-foreground");
-            if (!Allowed(app, rules(), parentPid)) return Reject("target-unavailable", "app-policy");
+            if (PolicyReason(app, rules(), parentPid) is { } policy) return Reject(policy, "app-policy");
             // Install vetoes before the potentially slow UIA read. No gap during target validation.
             var current = new Session(id, app, keys, authorized, null, diagnostics, handsFree) { Minutes = minutes };
             _session = current;
@@ -196,12 +220,29 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
                 bool StillHeld() => ReferenceEquals(Volatile.Read(ref _session), current) && !current.Invalidated &&
                     !current.Input.Invalidated && (handsFree ? OnInputDesktop() : !current.Input.Released && Keys(keys)) && !ExtraModifier(keys) && Foreground(current);
                 var read = uia.Read(app, TimeSpan.FromMilliseconds(700), forVoice: true, holdStillActive: StillHeld);
+                while (Unsettled(read) && clock.ElapsedMilliseconds < SettleMs && StillHeld())
+                {
+                    Thread.Sleep(40);
+                    read = uia.Read(app, TimeSpan.FromMilliseconds(300), forVoice: true, holdStillActive: StillHeld);
+                }
                 var word = WordCandidate(app, read);
                 var earlyVeto = HoldVeto(current);
                 if (earlyVeto is not null) { End(); return Reject(earlyVeto, earlyVeto); }
                 readyDiagnostic = read.VoiceDiagnostic ?? "monitor-ready";
                 var setup = PlanAdapter(read, word, authorized && !AmbiguousCommandHost(app.ProcessName));
-                if (setup == AdapterSetup.Reject) { End(); return Reject(ReadFailure(read), readyDiagnostic); }
+                var reviewing = false;
+                // From here this session can only record. It keeps no field, so nothing can be inserted.
+                void Review()
+                {
+                    reviewing = true;
+                    current.Target = null;
+                    current.Editor?.Dispose();
+                    current.Editor = null;
+                    current.NativeFocus = 0;
+                    current.RuntimeId = null;
+                    if (readyDiagnostic == "monitor-ready") readyDiagnostic = "editor-review-only";
+                }
+                if (setup == AdapterSetup.Reject && !CanReview(read)) { End(); return Reject(ReadFailure(read), readyDiagnostic); }
                 stage = "adapter-setup";
                 current.NativeFocus = read.NativeFocus;
                 current.RuntimeId = read.RuntimeId;
@@ -210,7 +251,9 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
                     current.Editor = new VoiceEditorSession(app, () => new WordVoiceEditor(app, read.RuntimeId!, metadataOnly: true), true);
                 else if (setup == AdapterSetup.Insertion && current.Target is null)
                     current.Editor = new VoiceEditorSession(app, read.RuntimeId!, word);
-                if (!VoiceTarget.Safe(read) && current.Editor?.Writable != true)
+                if (setup == AdapterSetup.Reject) Review();
+                else if (!CanRecord(read) && current.Editor?.Writable != true && CanReview(read)) Review();
+                else if (!CanRecord(read) && current.Editor?.Writable != true)
                 {
                     var reason = current.Editor?.Reason ?? "adapter-unavailable";
                     End();
@@ -220,16 +263,34 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
                 // verified editor, even when no exact insertion adapter is available.
                 var setupVeto = HoldVeto(current);
                 if (setupVeto is not null) { End(); return Reject(setupVeto, setupVeto); }
-                stage = "editor-recheck";
-                var verified = uia.Read(app, TimeSpan.FromMilliseconds(300), forVoice: true, holdStillActive: StillHeld);
-                setupVeto = HoldVeto(current);
-                if (setupVeto is not null) { End(); return Reject(setupVeto, setupVeto); }
-                if (!VoiceTarget.Safe(verified) && !(word && WordCandidate(app, verified) && current.Editor?.Writable == true))
-                { End(); return Reject(ReadFailure(verified), verified.VoiceDiagnostic ?? "editor-recheck-failed"); }
-                if (read.NativeFocus != verified.NativeFocus)
-                { End(); return Reject("native-focus-changed", "native-focus-changed"); }
-                if (read.RuntimeId != verified.RuntimeId || read.VoiceCopyOnly != verified.VoiceCopyOnly)
-                { End(); return Reject("editor-changed-during-setup", "editor-changed-during-setup"); }
+                if (!reviewing)
+                {
+                    stage = "editor-recheck";
+                    var verified = uia.Read(app, TimeSpan.FromMilliseconds(300), forVoice: true, holdStillActive: StillHeld);
+                    setupVeto = HoldVeto(current);
+                    if (setupVeto is not null) { End(); return Reject(setupVeto, setupVeto); }
+                    var (reason, detail) =
+                        !CanRecord(verified) && !(word && WordCandidate(app, verified) && current.Editor?.Writable == true)
+                            ? (ReadFailure(verified), verified.VoiceDiagnostic ?? "editor-recheck-failed")
+                        : read.NativeFocus != verified.NativeFocus ? ("native-focus-changed", "native-focus-changed")
+                        : read.RuntimeId != verified.RuntimeId || read.ControlType != verified.ControlType
+                            ? ("editor-changed-during-setup", "editor-changed-during-setup") : ("", "");
+                    if (reason.Length > 0)
+                    {
+                        // The field moved during setup. An ordinary one can still be recorded for Copy.
+                        if (!CanReview(verified)) { End(); return Reject(reason, detail); }
+                        readyDiagnostic = detail;
+                        Review();
+                    }
+                    // Neither read may upgrade a Copy-only session to insertion.
+                    else if (verified.VoiceCopyOnly)
+                    {
+                        current.Target = null;
+                        current.Editor?.Dispose();
+                        current.Editor = null;
+                        readyDiagnostic = verified.VoiceDiagnostic ?? readyDiagnostic;
+                    }
+                }
             }
             catch
             {
@@ -241,7 +302,8 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
             if (veto is not null) { End(); return Reject(veto, veto); }
             current.Timer = new Timer(_ => Tick(current), null, 25, 25);
             PInvoke.GetWindowRect((HWND)app.Hwnd, out var rect);
-            var insertable = authorized && (current.Target is not null || current.Editor?.Insertable == true);
+            var insertable = authorized && (current.Target is { } captured
+                ? captured.Start == captured.End : current.Editor?.Insertable == true);
             var reasonCode = !authorized ? "auto-insert-disabled" : insertable ? "" : "caret-insertion-unverified";
             var bounds = new { x = rect.left, y = rect.top, width = rect.right - rect.left, height = rect.bottom - rect.top };
             return diagnostics
@@ -260,6 +322,7 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
         "firefox.exe" => "firefox",
         "brave.exe" => "brave",
         "ms-teams.exe" or "teams.exe" => "teams",
+        "slack.exe" => "slack",
         "winword.exe" => "word",
         "notepad.exe" => "notepad",
         _ => "other",
@@ -375,6 +438,12 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
                     !Expired(s.Clock.ElapsedMilliseconds, s.Released, s.StoppedAt, s.Minutes) && OnInputDesktop() && Foreground(s);
                 bool Fits() => s.Target?.CanAccept(text) ?? s.Editor!.CanAccept(text);
                 if (!Live()) return new { inserted = false, reason = "target-changed" };
+                if (s.Target is { } target)
+                {
+                    if (target.Start != target.End) return new { inserted = false, reason = "target-changed" };
+                    text = EditorSnapshot.Spaced(target.Text.AsSpan(0, target.Start), text, target.Text.AsSpan(target.End));
+                }
+                else text = s.Editor!.SpaceAtCaret(text);
                 if (!Fits()) return new { inserted = false, reason = "editor-limits" };
                 bool Released() => !Down(0x11) && !Down(0x12) && !s.Keys.Any(Down) &&
                     !Down(0x10) && !Down(0x5B) && !Down(0x5C);
@@ -382,16 +451,30 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
                 {
                     if (!Live() || !Released()) return false;
                     var read = uia.Read(s.App, TimeSpan.FromMilliseconds(500), forVoice: true);
+                    if (read.VoiceCopyOnly) return false;
                     var same = s.Target is not null ? s.Target.Matches(VoiceTarget.Capture(s.App, read)) :
                         read.RuntimeId == s.RuntimeId && (VoiceTarget.Safe(read) || WordCandidate(s.App, read)) && s.Editor!.Matches();
                     return same && Fits() && Live();
                 }
-                if (s.Target is { } native && native.Direct)
+                if (s.Target is { } native && native.CanReplaceDirectly(text))
                 {
                     var direct = native.Replace(text, Valid, () => Live() && Released() &&
                         VoiceTarget.Focus(s.App) == native.Control, () => Live() ? VoiceTarget.Capture(s.App,
                         uia.Read(s.App, TimeSpan.FromMilliseconds(500), forVoice: true)) : null);
+                    if (s.Diagnostics) return new { inserted = direct.Inserted, reason = direct.Reason, method = "direct-edit" };
                     return new { inserted = direct.Inserted, reason = direct.Reason };
+                }
+                if (s.Target is null && s.Editor is { Insertable: true } editor && VoiceEditorSession.CanType(editor.Adapter, text))
+                {
+                    var typed = editor.TypeAndVerify(text, s.Input, Valid, () => Live() && Released());
+                    if (s.Diagnostics) return new { inserted = typed.Inserted, reason = typed.Reason, method = "unicode-input" };
+                    return new { inserted = typed.Inserted, reason = typed.Reason };
+                }
+                if (s.Target is null && s.Editor is { Insertable: true } document && VoiceEditorSession.CanEdit(document.Adapter, text))
+                {
+                    var edited = document.EditAndVerify(text, Valid, () => Live() && Released());
+                    if (s.Diagnostics) return new { inserted = edited.Inserted, reason = edited.Reason, method = "direct-edit" };
+                    return new { inserted = edited.Inserted, reason = edited.Reason };
                 }
                 uint stagedSequence = 0;
                 var result = VoicePaste.Execute(Valid, () => vault.Snapshot(), () => ClipboardVault.SequenceNumber,
@@ -400,7 +483,8 @@ internal sealed class VoiceHold(UiaSelectionProvider uia, ClipboardVault vault, 
                         ? Live() && Released() && VoiceTarget.Focus(s.App) == rich.Control &&
                             ClipboardVault.SequenceNumber == stagedSequence && rich.Paste() &&
                             rich.Applied(VoiceTarget.Capture(s.App, uia.Read(s.App, TimeSpan.FromMilliseconds(500), forVoice: true)), text)
-                        : s.Editor!.PasteAndVerify(text, Live, () => ClipboardVault.SequenceNumber == stagedSequence));
+                        : s.Editor!.PasteAndVerify(text, s.Input, () => Live() && Released(), () => ClipboardVault.SequenceNumber == stagedSequence));
+                if (s.Diagnostics) return new { inserted = result.Inserted, reason = result.Reason, method = "guarded-paste" };
                 return new { inserted = result.Inserted, reason = result.Reason };
             }
             finally { End(); }

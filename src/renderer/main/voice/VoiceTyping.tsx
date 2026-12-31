@@ -1,5 +1,6 @@
 import { ProcessingRoute } from "./ProcessingRoute";
 import { VoiceLanguageFields } from "./VoiceLanguageFields";
+import { VOICE_OUTPUT_LABELS, VOICE_SPOKEN_LABELS } from "../../../shared/voice-languages";
 /** Voice workspace: explicit consent and recording, separate original and optional writing review. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Mic } from "lucide-react";
@@ -9,6 +10,7 @@ import { Button } from "../../../shared/ui/Button";
 import { Input } from "../../../shared/ui/Input";
 import { Toggle } from "../../../shared/ui/Toggle";
 import { useSettingsStore } from "../stores/settingsStore";
+import { useStore } from "../stores/uiStore";
 import {
   VoiceModeSchema,
   voiceStartErrors,
@@ -40,8 +42,9 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 export function VoiceTyping() {
-  const [open, setOpen] = useState(false);
-  useEffect(() => window.electronAPI.voice.onOpen(() => setOpen(true)), []);
+  const open = useStore((s) => s.voiceOpen);
+  const setOpen = useStore((s) => s.setVoiceOpen);
+  useEffect(() => window.electronAPI.voice.onOpen(() => setOpen(true)), [setOpen]);
   return (
     <>
       <Button
@@ -58,7 +61,7 @@ export function VoiceTyping() {
         onClose={() => setOpen(false)}
         title="Voice typing"
         icon={<Mic />}
-        description="Speak, check the text, then copy it."
+        description="Choose how TypeEase handles your words."
         width={520}
       >
         {open && <VoiceWorkspace />}
@@ -343,6 +346,43 @@ function VoiceWorkspace() {
           disabled={busy}
         />
       </div>
+      <section aria-label="Dictation preferences" className="grid gap-3 rounded-xl border border-line p-4">
+        <p className="rounded-lg bg-surface-2 p-3 text-small font-semibold text-fg" aria-live="polite">
+          {VOICE_SPOKEN_LABELS[settings.language]} speech → {settings.output === "preserve" ? "Original language" : VOICE_OUTPUT_LABELS[settings.output] + " text"} → {settings.autoInsert ? "Automatic insertion" : "Review"}
+        </p>
+        <VoiceLanguageFields settings={settings} save={save} disabled={busy} />
+        <h3 className="text-small font-medium text-fg">Dictation mode</h3>
+        <div className="grid grid-cols-2 gap-2">
+          {(["original", "improve"] as const).map(mode => {
+            const active = settings.mode === mode;
+            return (
+              <Button key={mode} size="sm" aria-pressed={active} disabled={busy}
+                variant={active ? "primary" : "secondary"} onClick={() => save({mode})}>
+                {mode === "original" ? "Fast Dictation" : "Smart Dictation"}
+              </Button>
+            );
+          })}
+        </div>
+        <p className="text-small text-fg-muted">
+          {settings.output !== "preserve"
+            ? settings.mode === "original" ? "Fast translates without rewriting. Choose Keep original for transcription alone."
+              : `Translation and ${modes[settings.mode]} share one writing request.`
+            : settings.mode === "original" ? "Transcription only. No writing AI request."
+            : settings.mode === "improve" ? "Your writing AI cleans up speech. If it fails, TypeEase keeps your original words."
+            : `${modes[settings.mode]} is active. Choose Fast or Smart to turn off rewriting.`}
+        </p>
+        <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
+          <span className="text-body text-fg">Review Before Insert</span>
+          <Toggle aria-label="Review Before Insert" checked={!settings.autoInsert} disabled={busy}
+            onCheckedChange={review => save({autoInsert: !review})} />
+        </div>
+        <p className="text-small text-fg-muted">
+          {settings.autoInsert ? "TypeEase types the text at your cursor. Some apps briefly use the clipboard."
+            : "You review, edit and copy the text yourself. Turn this off to have it typed at your cursor. Some apps briefly use the clipboard."}
+          {" "}Recording from this panel always uses review.
+        </p>
+      </section>
+      <ProcessingRoute voice={settings} />
       <section aria-label="Recording" className="rounded-xl border border-line bg-surface-2 p-4">
         <div role="status" aria-live="polite" className="flex justify-between text-body font-medium text-fg">
           <span>
@@ -355,7 +395,7 @@ function VoiceWorkspace() {
                   : phase === "transcribing"
                     ? "Turning speech into text…"
                     : phase === "improving"
-                      ? "Formatting the text…"
+                      ? settings.output === "preserve" ? "Formatting the text…" : "Processing…"
                       : settings.enabled
                         ? "Ready to record"
                         : "Voice typing is off"}
@@ -452,9 +492,8 @@ function VoiceWorkspace() {
         </Button>
       )}
       <fieldset disabled={busy} className="grid gap-4 disabled:opacity-70">
-        <VoiceLanguageFields settings={settings} save={save} disabled={busy} />
         <Disclosure
-          title="Formatting"
+          title="Writing style"
           description={modes[settings.mode]}
           open={settings.mode === "custom"}
           className="space-y-4 divide-y-0 p-5"
@@ -473,8 +512,8 @@ function VoiceWorkspace() {
               ))}
             </select>
             <span className="text-caption text-fg-subtle">
-              Original Transcript keeps your words as spoken. Smart Clean adds punctuation and removes “um” and
-              “uh”. Every choice except Original Transcript sends one more request to your writing AI.
+              Fast keeps the wording. Smart cleans up speech. Neither changes your language choice. Formatting or changing the output
+              language sends your transcript to your writing AI and may cost extra.
             </span>
           </Field>
           {settings.mode === "custom" && (
@@ -583,7 +622,6 @@ function VoiceWorkspace() {
           </Field>
         </Disclosure>
       </fieldset>
-      <ProcessingRoute voice={settings} />
       <p className="text-caption text-fg-subtle">
         Recordings and voice text are not saved in your history. Copy places the text on the Windows clipboard, and
         you paste it yourself.

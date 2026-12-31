@@ -207,8 +207,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     keyHint: "gsk_…",
     discovery: "openai-list",
     curated: [
-      { id: "llama-3.1-8b-instant", name: "Llama 3.1 8B Instant", pricing: "unknown" },
-      { id: "llama-3.3-70b-versatile", name: "Llama 3.3 70B Versatile", pricing: "unknown" },
+      // Groq retired its Llama 3.1 8B and 3.3 70B models for standard accounts on 2026-08-16.
       { id: "openai/gpt-oss-20b", name: "GPT-OSS 20B", pricing: "unknown" },
       { id: "openai/gpt-oss-120b", name: "GPT-OSS 120B", pricing: "unknown" },
     ],

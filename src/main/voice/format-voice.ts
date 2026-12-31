@@ -1,3 +1,4 @@
+import { AIError } from "../ai/errors";
 import { writingCap, fitsVoiceBudget, prepareSpeech, validateSpeech } from "./smart-format";
 import type { AIProvider, GenerateRequest } from "../ai/types";
 import { checkScript } from "../language/script-guard";
@@ -59,12 +60,12 @@ export async function formatVoice(
   dispatch?.();
   for await (const event of ai.generate(request, signal)) {
     if (event.type !== "done") continue;
-    if (event.warning) throw new Error("Voice output validation failed.");
+    if (event.warning) throw new AIError("bad-response", "Voice output validation failed.", {code: "voice-validation"});
     text = event.text;
   }
   if (
     !text.trim() ||
-    !validateSpeech(request.text, text, writingStyle, p.output === "preserve", request.spokenCommands) ||
+    !validateSpeech(request.text, text, writingStyle, p.output === "preserve", request.spokenCommands, p.output === "en") ||
     !checkScript({
       voiceOutput: true,
       input: request.text,
@@ -76,6 +77,6 @@ export async function formatVoice(
       output: text,
     }).ok
   )
-    throw new Error("Voice output validation failed.");
+    throw new AIError("bad-response", "Voice output validation failed.", {code: "voice-validation"});
   return text;
 }

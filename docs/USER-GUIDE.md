@@ -1,6 +1,6 @@
 # TypeEase AI user guide
 
-This guide covers the Windows x64 v1.1.1 experimental prerelease. The [earlier 1.1.0 release](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.1.0) has a shorter recording path. Stop well before two minutes on that version.
+This guide covers the Windows x64 v1.1.2 experimental prerelease. Screenshots show v1.1.1, so the dashboard and voice controls may look different. The [earlier 1.1.0 release](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.1.0) has a shorter recording path. Stop well before two minutes on that version.
 
 ## Install and open the app
 
@@ -18,7 +18,7 @@ Start TypeEase AI and follow the setup guide. Configure providers in Settings. T
 
 ![Earlier v1.1 setup guide showing an offline grammar example](media/grammar.webp)
 
-Standard v1.1.1 uses API keys. Open **Settings → AI** to connect or change providers at any time.
+Standard v1.1.2 uses API keys. Open **Settings → AI** to connect or change providers at any time.
 
 ## Shortcuts
 
@@ -121,7 +121,7 @@ For read-only content, select accessible text and press your capture shortcut to
 
 ## Configure Voice Typing
 
-Open Voice typing in the main window and turn it on. Choose the spoken language and the language of the text. The provider, model, microphone and longest recording are under Recording and transcription. Smart Formatting is under Formatting. Output conversion or rewriting can use your writing provider and incur additional charges.
+Open Voice typing in the main window and turn it on. Choose the spoken language and the language of the text. The provider, model, microphone and longest recording are under Recording and transcription. Switching dictation modes preserves the output language. Use Fast Dictation with Keep original to skip the writing provider. Check translations for missing sentences. Output conversion or rewriting can use your writing provider and incur additional charges.
 
 - **Push-to-Talk** — Focus the editor, hold Ctrl + Space past the delay (300 ms by default), wait for Listening and speak. Release to finish. A short tap can cancel preparation.
 - **Hands-free** — Assign an available key such as Ctrl + F9. Press once to start and again to stop. You can also use Stop in the overlay.
@@ -136,6 +136,8 @@ Open Voice typing in the main window and turn it on. Choose the spoken language 
 Two minutes is the default. Change it with Longest recording. Five, ten and fifteen minutes are experimental. Stop before the limit. A full fifteen minutes can end in the middle of a sentence, so capped results require review. Extended audio is split into minute-sized pieces. Each can incur a separate transcription charge after Stop.
 
 Check names, numbers and punctuation against the original before using Smart Formatting. If pieces are missing, review what survived. Confirm Retry only if you want failed pieces sent again. Recovery is temporary, in memory, and can expire after five minutes. This applies to every length, including the two-minute default. If the service may already have processed the audio, TypeEase asks before it sends it again. Copy useful text before closing, discarding or leaving the app. Quitting, sleep and lock delete a kept recording. An interrupted recorder may have no recoverable result.
+
+The owner confirmed insertion in Notepad, Teams, Word 2010, WhatsApp Desktop and the ChatGPT desktop app. Try short single-line text in Word 2010. Other Word versions remain unverified. In Teams, wait for the caret in the message box and check the draft before sending. Multiple lines or over 500 characters may require Copy.
 
 Automatic insertion starts off. Only enable it for editors you trust. The original app, focus, identity, caret and content must still qualify. Partial results, limits, large text and unsupported editors may require Copy and manual paste. Check the destination before pasting. Never repeat an uncertain insertion without checking the document.
 
@@ -176,10 +178,10 @@ Closing the main window hides it to the tray. Use its tray menu to reopen or exi
 | A new installation has no connected provider | Expected for a fresh Windows user/profile. Enter your own provider key. Choosing a provider/model alone supplies no credential. |
 | Reinstalling kept earlier connections | Development and installed builds normally use the same `%APPDATA%\typeease-ai` folder. NSIS retains user data. This is the existing user's data, not evidence that a key was bundled. Stage 13B verified a fresh extracted-installer profile separately. |
 | A provider connection fails | Confirm the key belongs to that provider/account, the endpoint/region and model are correct, billing/quota is available and the network works. Save a corrected key and retry explicitly. Do not post the key in a bug report. |
-| “TypeEase cannot replace text here.” or a similar note about Copy | Transcription can succeed while target/caret verification fails. Review and Copy. Teams and browser composers vary by control. Automatic insertion has not been physically accepted for the current build. |
+| “TypeEase cannot replace text here.” or a similar note about Copy | Transcription can succeed while target/caret verification fails. Review and Copy. Teams and browser composers vary by control. Check the field before pasting to avoid duplicates. |
 | Automatic insertion never runs | It is off by default. Check Settings → Shortcuts, allowed-app rules and the supported target. A preference change cannot enable insertion in an unsupported editor. |
 | Push-to-Talk does not start | Enable voice, configure a transcription key/model, hide the main window, check app restrictions and hold an approved shortcut past its threshold. Another app/IME may own the shortcut. |
-| Voice output uses the wrong script | Check Spoken language separately from Language of the text and the writing provider used for conversion. Preserve/original makes no conversion. Review the returned text; known-invalid output should stay out of automatic insertion. |
+| Voice output uses the wrong script | Check Spoken language separately from Language of the text and the writing provider used for conversion. Fast Dictation with Keep original skips conversion. Review the returned text; known-invalid output should stay out of automatic insertion. |
 | Apply is unavailable | The selection may have changed or the action is Copy-only. Capture a fresh supported selection, or copy the reviewed result manually. |
 | No text is captured | Check selection length, app policy and accessibility. Verify the capture combination in Settings > Shortcuts. Password fields, scans and inaccessible editors remain unsupported. |
 | Installer warns about an unknown publisher | The prerelease installer is unsigned. Verify its source and checksum; there is no signed production release in this stage. |
@@ -191,4 +193,4 @@ See the [compatibility matrix](compatibility-matrix.md) for editor limitations.
 
 Exit TypeEase AI from its tray menu. Open Windows Settings → Apps → Installed apps, select TypeEase AI and choose Uninstall. Setup retains your TypeEase profile, including saved connections and history. If you want to remove your data, first disconnect connections and clear History inside TypeEase. Back up anything you want to keep before removing the remaining TypeEase profile.
 
-[Full media library](media) · [v1.1.1 release notes](RELEASE-NOTES-v1.1.1.md)
+[Full media library](media) · [v1.1.2 release notes](RELEASE-NOTES-v1.1.2.md)

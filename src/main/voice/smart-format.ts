@@ -1,3 +1,4 @@
+import { compareMorningClock } from "../language/voice-clock";
 import { estimateTokens, MODELS } from "../ai/config/models";
 import type { Settings } from "../../shared/settings/settings";
 
@@ -101,15 +102,24 @@ const sensitive = termPattern([
   "Sunday",
 ]);
 const amounts = /[₹$€£]?\s*\p{N}+(?:[.,:/-]\p{N}+)*(?:\s*(?:kg|km|cm|mm|ms|USD|INR|PM|AM)\b|%)?/giu;
+
 export function validateSpeech(
   source: string,
   result: string,
   style: Settings["writingStyle"],
   same: boolean,
   spokenCommands = false,
+  englishTarget = false,
 ) {
+  const clock = englishTarget && !same ? compareMorningClock(source, result) : undefined;
+  if (clock === null) return false;
+  if (clock) {
+    source = clock.source;
+    result = clock.output;
+  }
   if (result.length > voiceWritingLimit || (source.length > 400 && result.length < source.length * 0.45))
     return false;
+  if (same && source === result && result.trim()) return true;
   if (same && source.length > 400) {
     const tokens = (s: string) => s.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
     const tail = tokens(source).slice(-12);
@@ -152,6 +162,15 @@ export function validateSpeech(
         : source,
     );
     const after = parts(result);
+    if (pattern === sensitive) {
+      const unchanged = parts(source);
+      if (unchanged.length === after.length && unchanged.every((v, i) => v === after[i])) continue;
+      const corrected = parts(source.replace(
+        /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday),\s+sorry,\s+(?=(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)[.!?]?$)/i,
+        "",
+      ));
+      if (corrected.length === after.length && corrected.every((v, i) => v === after[i])) continue;
+    }
     // A short "Tuesday sorry Wednesday" is ambiguous in running speech.
     // Accept the replacement only immediately before a spoken sentence break.
     if (spokenCommands && pattern === sensitive && before.length === after.length + 1) {

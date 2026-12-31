@@ -95,6 +95,10 @@ app.whenReady().then(async () => {
       await key(" ","Space",32);
       await check(theme+" both versions","document.querySelectorAll('.voice-text p').length===2 && document.querySelector('.voice-text').tabIndex===0");
       await shot(theme+"-review");
+      await act("document.querySelector('.voice-text button').click()");
+      await check(theme+" editable review","document.activeElement===document.querySelector('.voice-text textarea') && document.activeElement.value.length>0");
+      await act("document.querySelector('.voice-text textarea').value='draft edit'; document.querySelectorAll('.voice-actions button')[1].click()");
+      await check(theme+" discard edits","!document.querySelector('textarea') && document.querySelectorAll('.voice-text p').length===2 && !document.body.innerText.includes('draft edit')");
       await act(toggle+".click()");
       await check(theme+" hide",hidden);
       await act(toggle+".click()");

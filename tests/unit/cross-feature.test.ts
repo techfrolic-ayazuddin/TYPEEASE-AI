@@ -464,21 +464,23 @@ const journeys: Array<[string, (w: App) => Promise<void>]> = [
     w.reply.chat = () => stream("Please check this short text.");
     await w.act({ type: "close" });
   }],
-  ["15 formatting fails after dictation", async (w) => {
+  ["15 optional formatting fails and original is inserted once", async (w) => {
     const good = w.reply.chat;
     w.patchVoice({ mode: "improve" });
     w.reply.chat = () => new Response("oops", { status: 500 });
     const before = w.inserted.length;
+    const asked = w.count("chat");
+    const clipboard = w.clipboard.text;
     const session = await w.listen();
     await advance(3000);
     await w.release();
     await w.deliver(session);
     await advance(30_000);
-    expect(w.ptt.state.phase).toBe("review");
-    expect(w.ptt.reveal()?.original).toBe(SPOKEN);
-    expect(w.inserted).toHaveLength(before);
-    expect(await w.ptt.copy()).toBe(true);
-    expect(w.clipboard.text).toBe(SPOKEN);
+    expect(w.ptt.state.phase).toBe("cancelled");
+    expect(w.ptt.reveal()).toBeNull();
+    expect(w.inserted.slice(before)).toEqual([SPOKEN]);
+    expect(w.count("chat")).toBe(asked + 1);
+    expect(w.clipboard.text).toBe(clipboard);
     w.reply.chat = good;
     w.patchVoice({ mode: "original" });
     w.ptt.cancel();

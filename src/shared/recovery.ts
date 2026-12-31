@@ -20,6 +20,7 @@ export interface RecoveryView {
   available: boolean;
   busy: boolean;
   format: boolean;
+  translation?: boolean;
   waitSeconds: number;
   /** Nothing has been sent yet: the recording stopped because the editor lost focus. */
   held?: boolean;

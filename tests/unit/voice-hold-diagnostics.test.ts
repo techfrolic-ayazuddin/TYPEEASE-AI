@@ -21,6 +21,20 @@ afterEach(() => {
 });
 
 describe("opt-in voice hold trace", () => {
+  it("identifies Slack and the verified typing path without arbitrary app labels", () => {
+    const trace = createVoiceDiagnostics(optIn, build, directory);
+    trace?.("target-host", "slack");
+    trace?.("delivery-method", "unicode-input");
+    for (const reason of ["input-not-applied", "input-interrupted", "insertion-mismatch", "readback-unavailable", "target-changed-after-input"])
+      trace?.("delivery", reason);
+    trace?.("target-host", "private-editor-name");
+    const data = readFileSync(path, "utf8");
+    expect(data).toContain("slack");
+    expect(data).toContain("unicode-input");
+    for (const reason of ["input-not-applied", "input-interrupted", "insertion-mismatch", "readback-unavailable", "target-changed-after-input"])
+      expect(data).toContain(reason);
+    expect(data).not.toContain("private-editor-name");
+  });
   it("records hold and media milestones without exposing the configured combination", () => {
     const trace = createVoiceDiagnostics(optIn, build, directory);
     const events = ["hold-claimed", "hold-retained", "hold-cleanup", "hold-rearmed", "stream-ready", "recorder-started"] as const;

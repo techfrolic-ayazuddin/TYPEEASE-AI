@@ -153,7 +153,7 @@ export function HistoryScreen() {
         description="Your edits, saved on this PC when you choose Copy or Apply."
       />
 
-      <div className="space-y-3">
+      {keepHistory && <div className="space-y-3">
         <Input
           ref={searchRef}
           type="search"
@@ -207,15 +207,15 @@ export function HistoryScreen() {
             </Button>
           )}
         </div>
-      </div>
+      </div>}
 
       <Card padding="none">
-        <div className="flex items-center justify-between border-b border-line-subtle px-5 py-3">
+        {keepHistory && <div className="flex items-center justify-between border-b border-line-subtle px-5 py-3">
           <p className="text-small text-fg-muted">
-            <span className="font-medium tabular-nums text-fg">{keepHistory && !error && !loading ? total + (total === 1 ? " entry" : " entries") : ""}</span>
+            <span className="font-medium tabular-nums text-fg">{!error && !loading ? total + (total === 1 ? " entry" : " entries") : ""}</span>
           </p>
           <p className="text-label text-fg-subtle">Newest first</p>
-        </div>
+        </div>}
 
         {!keepHistory ? (
           <EmptyState

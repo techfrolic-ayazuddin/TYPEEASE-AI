@@ -42,7 +42,7 @@ describe("Stage 13B.1 target and app picker regressions", () => {
     expect(voiceTargetMessage(reason)).not.toContain("Retry");
   });
   it("distinguishes unverified editor ownership from a focus change or release", () => {
-    expect(voiceTargetMessage("target-changed")).toContain("could not confirm which text field");
+    expect(voiceTargetMessage("target-changed")).toContain("which window is active");
     expect(voiceTargetMessage("released-or-target-changed")).toContain("released too early, or you moved to another field");
   });
   it("distinguishes an unreadable password flag from an explicit password field", () => {

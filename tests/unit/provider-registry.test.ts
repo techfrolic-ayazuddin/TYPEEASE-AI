@@ -48,7 +48,8 @@ describe("provider registry", () => {
 
   it("pins only confirmed curated model ids and never invents prices", () => {
     expect(PROVIDERS.anthropic.curated.map((m) => m.id)).toContain("claude-sonnet-5-5");
-    expect(PROVIDERS.groq.curated.map((m) => m.id)).toContain("llama-3.3-70b-versatile");
+    // The first entry is the default. Groq retired its Llama 3.1 8B and 3.3 70B models on 2026-08-16.
+    expect(PROVIDERS.groq.curated.map((m) => m.id)).toEqual(["openai/gpt-oss-20b", "openai/gpt-oss-120b"]);
     expect(PROVIDERS.deepseek.curated.map((m) => m.id)).toContain("deepseek-flash");
     for (const def of PROVIDER_LIST) {
       for (const m of def.curated) expect(["free", "paid", "unknown"]).toContain(m.pricing);

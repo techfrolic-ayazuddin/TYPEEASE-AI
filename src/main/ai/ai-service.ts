@@ -317,6 +317,9 @@ export class AIService implements AIProvider {
         ...meta,
         cache: "miss",
         result: warning ? "language-warning" : "ok",
+        ...(request.voiceTransform && process.env.TYPEEASE_VOICE_DIAGNOSTICS === "1" && warning
+          ? { guardReason: guard.reason, expectedScript: guard.expectedScript, outputScript: guard.outputScript }
+          : {}),
         modelLanguage: result.language ?? null,
         outputLength: result.text.length,
         attempts,

@@ -33,12 +33,18 @@ export function voiceTargetMessage(reason: string): string {
       return "TypeEase is still busy. Finish or cancel that first.";
     case "app-policy":
       return "TypeEase is turned off for this app. You can change this in Settings → Apps.";
+    case "app-protected":
+      return "TypeEase does not work in terminals and password managers, to protect your information.";
+    case "app-elevated":
+      return "This app runs as administrator, so Windows keeps TypeEase out of it. Open it normally and try again.";
+    case "own-window":
+      return "This is TypeEase’s own window. Click inside another app and try again.";
     case "target-or-monitor-unavailable":
       return "TypeEase could not follow your shortcut safely. Release the keys, click your text field and try again.";
     case "word-protected-read-only-or-inactive":
       return "Word has no open document that can be edited. Click inside your document and try again.";
     case "target-changed":
-      return "TypeEase could not confirm which text field you are using. Click inside it, then hold your shortcut again.";
+      return "We couldn’t tell which window is active. Click in a text field and use your shortcut again.";
     case "released-or-target-changed":
       return "The shortcut was released too early, or you moved to another field. Click your text field, then hold the shortcut again.";
     default:

@@ -1,3 +1,5 @@
+import type { VoiceDiagnosticTrace } from "./hold-diagnostics";
+import { issueOf } from "./translation-feedback";
 import { writingCap } from "./smart-format";
 import { formatVoice } from "./format-voice";
 import type { AIProvider } from "../ai/types";
@@ -8,7 +10,8 @@ import { randomUUID } from "node:crypto";
 import type { Settings } from "../../shared/settings/settings";
 import { budgets, SegmentJob } from "./segment-job";
 import { FileTranscriber, type Transcriber } from "./transcription";
-import type { VoiceAudio, VoiceImprove, VoiceRecovery, VoiceResult } from "../../shared/voice";
+import { optionalFormatting, type VoiceAudio, type VoiceImprove, type VoiceRecovery, type VoiceResult } from "../../shared/voice";
+import { AIError } from "../ai/errors";
 
 /** One finished recording, bounded to a single clip of at most 8 MB and five minutes. */
 interface Clip {
@@ -60,17 +63,17 @@ export class VoiceSession {
   }
   private formatIdentity?: string;
   private route = "";
-  extended(session: string, show: NonNullable<ConstructorParameters<typeof SegmentJob>[3]>["show"]) {
+  extended(session: string, show: NonNullable<ConstructorParameters<typeof SegmentJob>[3]>["show"], trace?: VoiceDiagnosticTrace) {
     const pref = this.pinned;
     if (!pref || pref.minutes <= 2 || this.id !== session || this.submitted ||
         !(this.transcriber instanceof FileTranscriber)) throw new Error("Invalid recording session");
     this.submitted = true;
     return new SegmentJob(session, pref, this.transcriber, {
       writingLimit: () => this.writingLimit,
-      workers: 2, show, copyText: this.copyText,
+      workers: 2, show, trace, copyText: this.copyText,
       format: (text, settings, signal, dispatch) => {
         if (this.id !== session || this.formatIdentity !== this.ai.routeIdentity || this.route !== JSON.stringify(this.settings().ai))
-          throw new Error("Writing provider changed");
+          throw new AIError("bad-request", "Writing provider changed.", { code: "voice-route" });
         return formatVoice(text, settings, signal, this.ai, this.settings().writingStyle, dispatch, pref.spokenCommands);
       },
     });
@@ -244,11 +247,12 @@ export class VoiceSession {
     return this.run(
       p.session,
       async (signal) => {
-        if (this.formatIdentity !== this.ai.routeIdentity && !(p.mode === "original" && p.output === "preserve"))
-          throw new Error("Writing provider changed. Keep the original transcript.");
+        if ((this.formatIdentity !== this.ai.routeIdentity || this.route !== JSON.stringify(this.settings().ai)) && !(p.mode === "original" && p.output === "preserve"))
+          throw new AIError("bad-request", "Writing provider changed. Keep the original transcript.", {code:"voice-route"});
         return formatVoice(this.original, p, signal, this.ai, this.settings().writingStyle, undefined, this.pinned?.spokenCommands);
       },
       false,
+      optionalFormatting(p) ? 10_000 : 60_000,
     );
   }
   async copy(which: "original" | "result"): Promise<boolean> {
@@ -265,6 +269,7 @@ export class VoiceSession {
     id: string,
     work: (signal: AbortSignal) => Promise<string>,
     original: boolean,
+    timeout = 60_000,
   ): Promise<VoiceResult> {
     if (!this.usable(id)) return { ok: false, error: unavailable };
     this.busy = true;
@@ -274,7 +279,7 @@ export class VoiceSession {
     const timer = setTimeout(() => {
       expired = true;
       controller.abort();
-    }, 60_000);
+    }, timeout);
     let abort!: () => void;
     const cancelled = new Promise<never>((_, reject) => {
       abort = () =>
@@ -293,8 +298,10 @@ export class VoiceSession {
       return { ok: true, text };
     } catch (error) {
       // Adapter errors are sanitized; AI errors may carry provider detail, so use fixed copy for writing.
+      const issue = issueOf(error);
       return {
         ok: false,
+        formatIssue: original ? undefined : expired ? "timeout" : issue,
         error:
           original && error instanceof Error
             ? error.message

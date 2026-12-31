@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.2 — Experimental prerelease
+
+- Keep the selected output language when switching dictation modes. Review the original if translation fails.
+- Check focus between typing steps and offer Copy when recording is allowed but the insertion point is uncertain.
+- Improve insertion in Chromium editors, Word 2010, Notepad and WhatsApp Desktop.
+- Show voice setup on the dashboard and hide History filters when history is off.
+- Default new Groq writing setups to openai/gpt-oss-20b. Keep existing model choices.
+
+See the [release notes](docs/RELEASE-NOTES-v1.1.2.md) for installer verification and open recording and memory issues.
+
 ## 1.1.1 — Experimental prerelease
 
 **Experimental prerelease for Windows x64. The installer is unsigned.** Windows may warn or block it. Check the file before opening it, and stop if the hash differs or Windows blocks setup.

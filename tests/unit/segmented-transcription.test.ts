@@ -51,6 +51,13 @@ afterEach(() => {
 });
 
 describe("post-stop file routing", () => {
+  it("allows a complete first Smart transcript after optional provider failure", async () => {
+    const { job, run } = setup(async () => ok("one"), {
+      format: async (_text, _prefs, _signal, dispatch) => { dispatch(); throw Error(); },
+    }, { ...settings, mode: "improve" });
+    await run();
+    expect(job.firstDelivery()).toBe("one");
+  });
   it.each([settings, groq])("constructs one pinned $provider WAV file", async (prefs) => {
     const original = { ...prefs };
     const { job, run, request } = setup(undefined, {}, original);

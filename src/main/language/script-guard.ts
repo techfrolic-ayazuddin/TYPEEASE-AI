@@ -9,6 +9,7 @@
  * A failure makes the AI service retry once with stronger instructions, then show a warning. Pure.
  */
 import { LANGUAGE_SCRIPT, type Language, type Script } from "../../shared/ai/types";
+import { compareMorningClock } from "./voice-clock";
 import { detectLanguage } from "./detector";
 import { countScripts, scriptShare } from "./scripts";
 import { latinWords, scoreHinglish } from "./hinglish-lexicon";
@@ -106,11 +107,14 @@ export function checkScript(input: GuardInput): GuardResult {
       const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       return input.input.match(new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "giu")) ?? [];
     });
+    const clock = input.explicitTarget && input.target === "en"
+      ? compareMorningClock(input.input, input.output) : undefined;
+    if (clock === null) return fail("source-changed", expected);
     const tokens =
-      input.input.match(
+      (clock?.source ?? input.input).match(
         /```[\s\S]*?```|`[^`]+`|https?:\/\/[^\s]+|[\w.+-]+@[\w.-]+\.[a-z]+|\{\{[^}]+\}\}|\d+(?:[.,:/-]\d+)*/gi,
       ) ?? [];
-    if (tokens.some((token) => !input.output.includes(token))) return fail("source-changed", expected);
+    if (tokens.some((token) => !(clock?.output ?? input.output).includes(token))) return fail("source-changed", expected);
     if (terms.some((term) => !input.output.includes(term))) return fail("terms-translated", expected);
     if (!input.explicitTarget) return checkScript({ ...input, voiceOutput: false });
     let prose = input.output;

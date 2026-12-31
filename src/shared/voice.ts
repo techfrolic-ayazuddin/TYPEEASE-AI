@@ -90,9 +90,14 @@ export const voiceStartErrors = [
   "Open voice typing before recording.",
   "Voice overlay unavailable.",
 ] as const;
+export function optionalFormatting({ mode, output }: Pick<VoiceSettings, "mode" | "output">) {
+  return mode === "improve" && output === "preserve";
+}
+export const voiceResponseCodes = ["voice-length", "voice-empty", "voice-refusal", "voice-upstream", "voice-incomplete", "voice-envelope", "voice-validation", "voice-route"] as const;
+export type VoiceIssue = (typeof voiceResponseCodes)[number] | import("./ai/errors").AIErrorKind;
 export type VoiceResult =
   | { ok: true; text: string; warning?: string }
-  | { ok: false; error: string; recovery?: VoiceRecovery };
+  | { ok: false; error: string; recovery?: VoiceRecovery; formatIssue?: VoiceIssue };
 export interface VoiceAPI {
   arm(): Promise<{ session: string; overlay?: boolean }>;
   transcribe(payload: VoiceAudio): Promise<VoiceResult>;

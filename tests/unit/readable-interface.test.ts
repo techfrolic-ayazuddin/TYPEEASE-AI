@@ -93,7 +93,15 @@ describe("wording on screen", () => {
   });
 
   it("explains a refused recording without internal codes", () => {
-    for (const reason of ["target-changed", "password-field", "other-input", "busy", "elevated-target", "x"])
+    for (const reason of ["target-changed", "password-field", "other-input", "busy", "elevated-target", "x",
+      "app-policy", "app-protected", "app-elevated", "own-window"])
       expect(voiceTargetMessage(reason)).not.toMatch(/native|validat|verif|UIA|session/i);
+  });
+
+  it("names the cause when an app does not allow voice typing", () => {
+    expect(voiceTargetMessage("app-policy")).toContain("Settings → Apps");
+    expect(voiceTargetMessage("app-protected")).toContain("password managers");
+    expect(voiceTargetMessage("app-elevated")).toContain("administrator");
+    expect(voiceTargetMessage("own-window")).toContain("another app");
   });
 });

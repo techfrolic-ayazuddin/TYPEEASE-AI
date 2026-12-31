@@ -2,7 +2,11 @@
 
 Select a sentence in a Windows app, review a suggested edit, then **Apply** it in place or **Copy** it back. TypeEase AI can also translate a selection, draft a reply or turn speech into text using your own AI provider.
 
-**[Download for Windows x64](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.1.1/TypeEase-AI-Setup-1.1.1.exe)** · [v1.1.1 prerelease](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.1.1) · [Website](https://typeeaseai.netlify.app/) · [Install and set up](#install-and-set-up) · [Build from source](#build-from-source)
+If TypeEase can record in a field but cannot verify the insertion point, review the transcript and choose **Copy**.
+
+Under **Voice typing**, choose the language you speak and the language you want. **Fast Dictation** translates without rewriting. Choose **Keep original** with Fast to skip the writing provider. **Smart Dictation** can format and translate together. Smart can use the original words if optional formatting fails with Keep original. Changing modes preserves your language choice. Leave **Review Before Insert** off for automatic delivery at a verified caret. With review on, choose **Show text** to read, edit or copy. Edits disappear when the panel loses focus. Explicit translation or rewrite failures stay in review.
+
+**[Download for Windows x64](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.1.2/TypeEase-AI-Setup-1.1.2.exe)** · [v1.1.2 prerelease](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.1.2) · [Website](https://typeeaseai.netlify.app/) · [Install and set up](#install-and-set-up) · [Build from source](#build-from-source)
 
 [![Watch the 55-second TypeEase AI walkthrough, from the first grammar check to editing a selection and setting up voice typing](docs/media/walkthrough.gif)](https://raw.githubusercontent.com/techfrolic-ayazuddin/TYPEEASE-AI/main/docs/media/walkthrough.mp4)
 
@@ -10,11 +14,11 @@ Select a sentence in a Windows app, review a suggested edit, then **Apply** it i
 
 The walkthrough opens with the v1.1 setup guide. At **0:20**, the website recording shows an earlier popup translating a Hindi–English sentence and applying the edit. At **0:46**, the video returns to v1.1 for voice settings.
 
-## What's new in v1.1.1
+## What's new in v1.1.2
 
 **Experimental prerelease.** ChatGPT sign-in is disabled in the installer. A previous recording stopped just after Listening began. Generated audio checks passed, but the original failure remains unexplained. Long sessions can increase memory use. Windows installation and upgrade checks are pending.
 
-Version 1.1.1 adds a three-step setup guide with an offline example, a keyboard-accessible writing popup, and explicit spelling or translation for short selections. Voice Typing adds Lock, experimental extended dictation up to 15 minutes, Smart Formatting and review of recoverable recordings or partial transcripts. See the [changelog](CHANGELOG.md) and [release notes](docs/RELEASE-NOTES-v1.1.1.md).
+Version 1.1.2 keeps your output language when you switch dictation modes and shows your voice setup on the dashboard. It checks focus between short typing steps and gives more specific guidance if text cannot be verified. See the [changelog](CHANGELOG.md) and [release notes](docs/RELEASE-NOTES-v1.1.2.md).
 
 ## Key features
 
@@ -43,11 +47,11 @@ These clips open on the product website. The older popup calls **Actions** *More
 
 ## Install and set up
 
-1. Download the Windows x64 installer and [SHA-256 checksums](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.1.1/SHA256SUMS-v1.1.1.txt) from the [v1.1.1 prerelease](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.1.1). The installer is unsigned, so Windows may show a publisher warning. Updates are manual. Before upgrading, back up important settings and exit TypeEase from the tray. Use the same Windows account and check provider settings after restarting.
-2. Open PowerShell in the download folder. Compare the hash below with the installer entry in `SHA256SUMS-v1.1.1.txt` before running the file.
+1. Download the Windows x64 installer and [SHA-256 checksums](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/download/v1.1.2/SHA256SUMS-v1.1.2.txt) from the [v1.1.2 prerelease](https://github.com/techfrolic-ayazuddin/TYPEEASE-AI/releases/tag/v1.1.2). The installer is unsigned, so Windows may show a publisher warning. Updates are manual. Before upgrading, back up important settings and exit TypeEase from the tray. Use the same Windows account and check provider settings after restarting.
+2. Open PowerShell in the download folder. Compare the hash below with the installer entry in `SHA256SUMS-v1.1.2.txt` before running the file.
 
    ```powershell
-   Get-FileHash .\TypeEase-AI-Setup-1.1.1.exe -Algorithm SHA256
+   Get-FileHash .\TypeEase-AI-Setup-1.1.2.exe -Algorithm SHA256
    ```
 
 3. Run the installer and open **TypeEase AI** from the Start menu. On the Dashboard, choose **Try a sample** and then **Fix Grammar**. This prepared example works offline without an API key.
@@ -87,7 +91,7 @@ Outside TypeEase, hold <kbd>Ctrl</kbd> + <kbd>Space</kbd> for Push-to-Talk, wait
 
 Review the original transcript before using Smart Formatting. Recovery and selective retry are available for eligible interrupted sessions.
 
-Automatic insertion is off by default. Editor support varies, and insertion in Teams and Word still needs verification. See the [compatibility matrix](docs/compatibility-matrix.md) for earlier editor tests.
+Automatic insertion is off by default. The owner confirmed insertion in Notepad, Teams, Word 2010, WhatsApp Desktop and the ChatGPT desktop app. Other fields and versions can behave differently. Firefox support is partial. Check the field before pasting if insertion is uncertain. See the [compatibility matrix](docs/compatibility-matrix.md) for earlier editor tests.
 
 ## Build from source
 

@@ -62,6 +62,12 @@ function create() {
   return { overlay, controller, url };
 }
 describe("nonactivating voice capture window", () => {
+  it("keeps a single error surface and permission handler across repeated setup", () => {
+    const { overlay, controller } = create();
+    overlay.create(controller as unknown as PttController);
+    expect(fixture.construct).toHaveBeenCalledTimes(1);
+    expect(fixture.wc.session.setPermissionRequestHandler).toHaveBeenCalledTimes(1);
+  });
   it("isolates media and preload, stays out of taskbar and uses showInactive", () => {
     const f = create();
     expect(fixture.construct).toHaveBeenCalledWith(

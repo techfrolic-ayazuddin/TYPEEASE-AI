@@ -29,7 +29,7 @@ export function VoiceLanguageFields({
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="min-w-0 space-y-1.5">
           <label htmlFor={`${id}-spoken`} className="text-small text-fg-muted">
-            Spoken language
+            Language I speak
           </label>
           <select
             id={`${id}-spoken`}
@@ -59,7 +59,7 @@ export function VoiceLanguageFields({
         </div>
         <div className="min-w-0 space-y-1.5">
           <label htmlFor={`${id}-output`} className="text-small text-fg-muted">
-            Language of the text
+            Language I want
           </label>
           <select
             id={`${id}-output`}
@@ -84,7 +84,7 @@ export function VoiceLanguageFields({
             </optgroup>
           </select>
           <p id={`${id}-output-help`} className="text-caption text-fg-subtle">
-            Any choice other than Keep original sends the text to your writing AI, which may cost extra.
+            Choose Keep original to skip translation.
           </p>
         </div>
       </div>

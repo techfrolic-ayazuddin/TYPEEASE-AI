@@ -107,6 +107,23 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("records only a bounded voice rejection reason and script metadata in diagnostics", async () => {
+  vi.stubEnv("TYPEEASE_VOICE_DIAGNOSTICS", "1");
+  try {
+    const provider = new ScriptedProvider([{ text: "The private meeting is at 11 AM." }]);
+    const { svc, logger } = service(provider);
+    await collect(svc.generate(request({
+      voiceTransform: "original", text: "कल सुबह 10 बजे मीटिंग है।",
+      inputLanguage: "hi", inputScript: "devanagari", outputLanguage: "en",
+    }), new AbortController().signal));
+    expect(provider.calls).toHaveLength(1);
+    expect(logger.lines.join(" ")).toContain('"guardReason":"source-changed"');
+    expect(logger.lines.join(" ")).not.toMatch(/मीटिंग|private meeting/);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("isolates custom instruction and preference cache entries without logging their values", async () => {
   const provider = new ScriptedProvider([{ text: RESULT }]);
   const { svc, logger } = service(provider);

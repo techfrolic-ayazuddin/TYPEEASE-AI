@@ -1,3 +1,5 @@
+import { voiceResponseCodes } from "../../shared/voice";
+import { AI_ERROR_KINDS } from "../../shared/ai/errors";
 import { failures, knownModel } from "./speech-policy";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
@@ -24,7 +26,8 @@ const steps = [
   "policy-acknowledged", "target-request", "target-returned", "native-hold", "target-host", "hold-threshold",
   "overlay-preparing", "overlay-shown", "overlay-renderer", "microphone-request", "microphone-ready",
   "native-cancelled", "session-cancelled", "released", "listening", "failed",
-  "target-adapter", "delivery", "audio-received", "transcript-available", "inserted", "copy-available",
+  "target-adapter", "delivery-method", "delivery", "audio-received", "transcript-available", "inserted", "copy-available",
+  "format-start", "format-end", "original-fallback",
   "capture-fault",
   "released-before-listening", "processing", "copied", "copy-failed", "overlay-dismissed",
 ] as const;
@@ -59,11 +62,14 @@ export type VoiceDiagnosticTrace = (
 // Keep the disk format independent of electron-log formatting and rotation. The vocabulary is closed
 // even when diagnostics receive a code from an IPC result.
 const codes = new Set<string>([
+  ...voiceResponseCodes, ...AI_ERROR_KINDS,
   ...failures,
   ...captureFaults,
   "clock-restarted", "microphone-muted", "microphone-ended",
   "none", "native-edit", "notepad-rich-edit", "uia-text", "hosted-uia-text", "word-nativeom",
-  "editor-limits", "target-changed", "copy-only", "clipboard-or-target-changed", "helper-unavailable", "insertion-unverified-check-target", "clipboard-restore-failed", "inserted", "review-only",
+  "direct-edit", "unicode-input", "guarded-paste", "clipboard-not-restorable", "clipboard-changed", "clipboard-busy",
+  "editor-limits", "target-changed", "copy-only", "clipboard-or-target-changed", "helper-unavailable", "insertion-unverified-check-target",
+  "input-not-applied", "input-interrupted", "insertion-mismatch", "readback-unavailable", "target-changed-after-input", "clipboard-restore-failed", "inserted", "review-only",
   "partial",
   "complete",
   "failed",
@@ -91,13 +97,15 @@ const codes = new Set<string>([
   "target-timeout", "target-busy", "target-failed", "overlay-timeout", "overlay-busy", "overlay-failed",
   "microphone-timeout", "microphone-permission", "microphone-device", "microphone-recording", "microphone-empty",
   "native-session-invalidated", "released-before-listening", "transcription-failed", "output-failed",
-  "keys-not-held", "extra-modifier", "no-foreground", "app-policy", "focus-monitor-init", "key-monitor-init",
+  "plan-login", "plan-model", "timeout",
+  "keys-not-held", "extra-modifier", "no-foreground", "app-policy", "app-protected", "app-elevated", "own-window", "focus-monitor-init", "key-monitor-init",
   "target-check-failed", "monitor-ready", "focus-monitor-veto", "key-monitor-veto", "key-released",
   "foreground-check-failed", "lifetime-expired", "detail-unavailable", "controller-cancel-requested",
   "editor-anchor-missing", "editor-anchor-outside-host", "editor-anchor-process-mismatch",
+  "editor-anchor-recovered", "editor-review-only",
   "editor-process-unverified", "native-focus-changed", "editor-focus-recovered", "editor-focus-unverified",
   "editor-writeability-unverified", "editor-recheck-failed", "editor-changed-during-setup",
-  "chatgpt-desktop", "chrome", "edge", "firefox", "brave", "teams", "word", "notepad", "other",
+  "chatgpt-desktop", "chrome", "edge", "firefox", "brave", "teams", "slack", "word", "notepad", "other",
 ]);
 const phases = new Set<PttPhase>([
   "idle", "preparing", "listening", "stopping", "transcribing", "improving",

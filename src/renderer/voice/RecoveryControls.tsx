@@ -106,7 +106,7 @@ export function RecoveryControls({ session, view }: { session: string; view: Rec
                         })
                   }
                 >
-                  {view.format ? "Retry formatting" : view.held ? "Transcribe" : whole ? "Retry transcription" :
+                  {view.format ? (view.translation ? "Retry translation" : "Retry formatting") : view.held ? "Transcribe" : whole ? "Retry transcription" :
                     selection ? "Retry section" : "Retry missing sections"}
                 </Button>
               )}
@@ -115,7 +115,7 @@ export function RecoveryControls({ session, view }: { session: string; view: Rec
         </>
       )}
       <Button size="sm" variant="secondary" onClick={() => void send({ ...id, action: "discard" })}>
-        Discard recording
+        {view.translation ? "Discard" : "Discard recording"}
       </Button>
       {left > 0 && <p className="voice-private" aria-hidden="true">Deleted in {minutesAndSeconds(left)}.</p>}
       {error && <p role="alert">This is not possible right now. Try again.</p>}

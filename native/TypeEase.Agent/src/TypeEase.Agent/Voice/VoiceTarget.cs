@@ -119,15 +119,20 @@ internal sealed record VoiceTarget(AppIdentity App, string RuntimeId, nint Contr
         return GetGUIThreadInfo(thread, ref info) && info.Active == app.Hwnd ? info.Focus : 0;
     }
 
-    // RichEdit can split even a single multilingual line across undo records.
-    internal bool Direct => Kind == VoiceEditKind.Edit;
+    // Capture admits RichEdit only for Notepad's RichEditD2DPT. Multiple script runs
+    // or paragraphs can split Undo. Keep those on guarded paste, decided before dispatch.
+    internal bool CanReplaceDirectly(string text) => Kind == VoiceEditKind.Edit ||
+        Kind == VoiceEditKind.NotepadRichEdit && Start == End &&
+        App.ProcessName.Equals("notepad.exe", StringComparison.OrdinalIgnoreCase) &&
+        text.Length is > 0 and <= 12000 &&
+        text.All(c => c is >= ' ' and <= '~' or '’' or '“' or '”' or '—' or '…');
     internal bool Paste() => Message(Control, 0x0302, 0, 0, out _);
 
     // EM_REPLACESEL is marshalled by Windows below WM_USER. A timeout is ambiguous.
     // Do not switch to paste, retry, or undo on behalf of the user after dispatch.
     internal VoiceInsertResult Replace(string text, Func<bool> valid, Func<bool> live, Func<VoiceTarget?> capture)
     {
-        if (!Direct || text.Length is < 1 or > 12000 || text.Contains('\0') || !IsWindowUnicode(Control) || !CanAccept(text))
+        if (!CanReplaceDirectly(text) || text.Length is < 1 or > 12000 || text.Contains('\0') || !IsWindowUnicode(Control) || !CanAccept(text))
             return new(false, "editor-limits");
         if (!valid() || !Matches(ReadControl(App, RuntimeId, Control, Kind)) || !CanAccept(text))
             return new(false, "target-changed");

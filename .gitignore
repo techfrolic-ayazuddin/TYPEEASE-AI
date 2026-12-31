@@ -13,6 +13,7 @@ node_modules
 !/docs/compatibility-matrix.md
 !/docs/USER-GUIDE.md
 !/docs/RELEASE-NOTES-v1.1.1.md
+!/docs/RELEASE-NOTES-v1.1.2.md
 !/docs/STAGE-13B-MEDIA-INVENTORY.md
 !/docs/MEDIA-RECORDING-PLAN.md
 !/docs/media-manifest.json

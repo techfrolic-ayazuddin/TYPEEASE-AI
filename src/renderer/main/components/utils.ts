@@ -18,3 +18,7 @@ export function greetingFor(date: Date): string {
   if (hour < 17) return "Good afternoon";
   return "Good evening";
 }
+
+/** "Control+Space" as the key names printed on a keyboard. */
+export const shortcutKeys = (shortcut: string): string[] =>
+  shortcut.replace("Control", "Ctrl").split("+").filter(Boolean);

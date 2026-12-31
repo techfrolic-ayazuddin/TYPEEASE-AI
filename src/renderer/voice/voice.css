@@ -151,11 +151,41 @@ body,
   white-space: pre-wrap;
   margin-top: 4px;
 }
-.voice-text strong { font-size: 12px; }
+.voice-text textarea {
+  width: 100%;
+  min-height: 5em;
+  color: var(--color-fg);
+  background: var(--color-surface-2);
+  padding: 6px;
+  border-radius: 6px;
+  resize: vertical;
+}
+.voice-text strong { display: block; font-size: 12px; }
 .voice-text p + strong { display: block; margin-top: 10px; }
 .voice-close {
   grid-area: 1 / 3;
   cursor: pointer;
+}
+.voice-private summary { cursor: pointer; }
+.voice-private[open] p { margin-top: 5px; }
+.voice-pill[data-expanded="false"] .voice-symbol {
+  transition: color 180ms, background-color 180ms, box-shadow 180ms;
+}
+.voice-pill[data-phase="listening"] .voice-symbol {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent-fg) 9%, transparent);
+}
+.voice-pill[data-phase="listening"] .voice-wave i {
+  background: linear-gradient(var(--color-accent-fg), color-mix(in srgb, var(--color-accent-fg) 65%, var(--color-fg)));
+}
+.voice-pill[data-phase="completed"] {
+  border-color: color-mix(in srgb, var(--color-success) 34%, var(--color-border));
+}
+.voice-pill[data-phase="improving"] .voice-symbol,
+.voice-pill[data-phase="transcribing"] .voice-symbol {
+  animation: voice-glow 1.4s ease-in-out infinite alternate;
+}
+@keyframes voice-glow {
+  to { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent-fg) 12%, transparent); }
 }
 .voice-spinner {
   animation: voice-spin 1s linear infinite;

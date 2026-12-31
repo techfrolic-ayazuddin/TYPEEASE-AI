@@ -1,4 +1,5 @@
-// Read-only Office NativeOM access to the already focused _WwG document; never creates Word or edits through COM.
+// Office NativeOM access to the already focused _WwG document. Never creates Word. The only edit is one
+// Range.InsertAfter at the verified caret, inside the same call that proved the document, pane and text.
 using System.Runtime.InteropServices;
 using System.Text;
 using TypeEase.Agent.Apps;
@@ -18,6 +19,11 @@ internal sealed class WordVoiceEditor(AppIdentity app, string runtimeId, bool me
     internal static bool WritableDocument(bool readOnly, int protection, int protectedViews, bool activeSelection,
         bool sameWindow, bool sameDocument, int panes) => !readOnly && protection == -1 && protectedViews == 0 &&
         activeSelection && sameWindow && sameDocument && panes == 1;
+
+    // Window.Hwnd exists from Word 2013 (15.0). Word 2010 has no such member. There the ownership proof is
+    // FocusedDocumentWindow: this object came from the focused _WwG, whose root is the target window.
+    internal static bool OwnsWindow(string? version, Func<nint> hwnd, nint target) =>
+        int.TryParse(version?.Split('.')[0], out var major) && major is > 0 and < 15 || hwnd() == target;
 
     internal static bool FocusedDocumentWindow(AppIdentity app, nint focus) =>
         app.ProcessName.Equals("winword.exe", StringComparison.OrdinalIgnoreCase) && focus != 0 &&
@@ -58,7 +64,14 @@ internal sealed class WordVoiceEditor(AppIdentity app, string runtimeId, bool me
     }
 
     public EditorSnapshot? Read() => Read(metadataOnly);
-    internal EditorSnapshot? Read(bool metadataOnly)
+    public void Insert(string text, Func<EditorSnapshot, bool> claim)
+    {
+        if (!metadataOnly) Read(false, text, claim);
+    }
+    // Plain single-line text only. Word gives control, separator and soft-hyphen characters their own meaning.
+    internal static bool CanInsert(string text) => !string.IsNullOrWhiteSpace(text) &&
+        !text.Any(ch => char.IsControl(ch) || ch is '\u2028' or '\u2029' or '\u00AD' or '\uFFFC');
+    internal EditorSnapshot? Read(bool metadataOnly, string? insert = null, Func<EditorSnapshot, bool>? claim = null)
     {
         Writable = false;
         var focus = VoiceTarget.Focus(app);
@@ -78,7 +91,8 @@ internal sealed class WordVoiceEditor(AppIdentity app, string runtimeId, bool me
         dynamic selectionDocument = objects.Own(selection.Document);
         dynamic panes = objects.Own(window.Panes);
         dynamic protectedViews = objects.Own(application.ProtectedViewWindows);
-        var sameWindow = SameCom(window, activeWindow) && (nint)(int)window.Hwnd == app.Hwnd;
+        var sameWindow = SameCom(window, activeWindow) &&
+            OwnsWindow((string?)application.Version, () => (nint)(int)window.Hwnd, app.Hwnd);
         var sameDocument = SameCom(document, activeDocument) && SameCom(document, selectionDocument);
         if (!WritableDocument((bool)document.ReadOnly, (int)document.ProtectionType, (int)protectedViews.Count,
             (bool)selection.Active, sameWindow, sameDocument, (int)panes.Count))
@@ -110,8 +124,16 @@ internal sealed class WordVoiceEditor(AppIdentity app, string runtimeId, bool me
         var prefix = (string?)before.Text ?? ""; // Empty collapsed ranges can marshal as null.
         // Word positions need not match UTF-16 for all content. Reject ambiguity instead of guessing offsets.
         if (text.Length != (int)content.End || prefix.Length != start || !text.StartsWith(prefix, StringComparison.Ordinal)) return null;
-        return new($"{runtimeId}:{_documentIdentity}:{_paneIdentity}", focus, app.ProcessId,
+        var snapshot = new EditorSnapshot($"{runtimeId}:{_documentIdentity}:{_paneIdentity}", focus, app.ProcessId,
             EditorSnapshot.Canonical(prefix), EditorSnapshot.Canonical(text[start..]));
+        if (insert is null) return snapshot;
+        dynamic caret = objects.Own(document.Range(start, start));
+        // Claim last. After it, this call writes once and nothing is ever repeated.
+        if (!CanInsert(insert) || claim?.Invoke(snapshot) != true) return null;
+        caret.InsertAfter(insert);
+        var next = (int)caret.End;
+        selection.SetRange(next, next);
+        return snapshot;
     }
 
     public bool RangeUnchanged() => true; // Immutable prefix/suffix plus document/pane identity checks cover Word's numeric caret.

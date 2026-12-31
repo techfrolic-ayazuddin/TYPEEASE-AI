@@ -71,7 +71,7 @@ internal static class KeyboardInput
     }
 
     /// <summary>Send Ctrl+V to the foreground window. Returns false if input was blocked.</summary>
-    public static unsafe bool SendPaste()
+    public static unsafe bool SendPaste(nuint tag = 0)
     {
         Span<INPUT> inputs =
         [
@@ -81,28 +81,50 @@ internal static class KeyboardInput
             Key(VIRTUAL_KEY.VK_CONTROL, up: true),
         ];
 
+        foreach (ref var input in inputs) input.Anonymous.ki.dwExtraInfo = tag;
         fixed (INPUT* ptr = inputs)
         {
             return PInvoke.SendInput((uint)inputs.Length, ptr, sizeof(INPUT)) == inputs.Length;
         }
     }
 
+    /// <summary>UTF-16 units per guarded step. Windows delivers a long batch over seconds, and each remaining
+    /// key goes to whichever window has focus at that moment.</summary>
+    internal const int GuardedUnits = 16;
+
     /// <summary>
     /// Type text as Unicode input (KEYEVENTF_UNICODE), one UTF-16 code unit per key event so surrogate
-    /// pairs (emoji, rare scripts) are sent correctly. Control characters are refused. Returns false if any batch
-    /// was blocked. Used only as a bounded fallback when paste is refused (see TextReplacer).
+    /// pairs (emoji, rare scripts) are sent correctly. Control characters are refused before any input. Returns
+    /// false if input was blocked. With <paramref name="ready"/>, the target is checked before every short step
+    /// and typing stops at the first failed check.
     /// </summary>
-    public static unsafe bool TypeUnicode(string text)
+    public static bool TypeUnicode(string text, nuint tag = 0, Func<bool>? ready = null) =>
+        TypeSteps(text, ready, step => SendUnicode(step, tag));
+
+    internal static bool TypeSteps(string text, Func<bool>? ready, Func<string, bool> send)
     {
-        var inputs = new List<INPUT>(text.Length * 2);
-        foreach (var ch in text)
+        if (text.Any(char.IsControl)) return false;
+        if (ready is null) return send(text);
+        for (var start = 0; start < text.Length;)
         {
-            if (char.IsControl(ch)) return false;
-            inputs.Add(UnicodeKey(ch, up: false));
-            inputs.Add(UnicodeKey(ch, up: true));
+            var end = Math.Min(text.Length, start + GuardedUnits);
+            if (end < text.Length && char.IsHighSurrogate(text[end - 1])) end--;
+            if (!ready() || !send(text[start..end])) return false;
+            start = end;
+        }
+        return true;
+    }
+
+    private static unsafe bool SendUnicode(string text, nuint tag)
+    {
+        var array = new INPUT[text.Length * 2];
+        for (var i = 0; i < text.Length; i++)
+        {
+            array[i * 2] = UnicodeKey(text[i], up: false);
+            array[i * 2 + 1] = UnicodeKey(text[i], up: true);
         }
 
-        var array = inputs.ToArray();
+        foreach (ref var input in array.AsSpan()) input.Anonymous.ki.dwExtraInfo = tag;
         fixed (INPUT* ptr = array)
         {
             return PInvoke.SendInput((uint)array.Length, ptr, sizeof(INPUT)) == array.Length;

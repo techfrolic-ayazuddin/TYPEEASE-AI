@@ -269,7 +269,7 @@ export function VoiceIndicator() {
         <Button key="lock" type="button" size="sm" variant="secondary"
           title="Keep recording after you release the keys"
           onClick={() => void window.typeEaseVoice.lock(state.session)}><LockKeyhole aria-hidden="true" />Lock</Button>)}
-      {controls && <IconButton label={phase === "improving" ? "Skip formatting and keep your words" : "Cancel recording"}
+      {controls && <IconButton label={phase === "improving" ? "Stop processing and keep your words" : "Cancel recording"}
         size="icon-sm" onClick={() => void window.typeEaseVoice.cancel(state.session)}>
         <X aria-hidden="true" />
       </IconButton>}
@@ -291,4 +291,10 @@ export function VoiceIndicator() {
     </main>
   );
 }
-createRoot(document.getElementById("root")!).render(<VoiceIndicator />);
+// A refreshed entry can run again while the original root still owns the
+// recorder and IPC subscription. Keep one owner for the document's lifetime.
+const host = document.getElementById("root")!;
+if (!host.hasAttribute("data-voice-mounted")) {
+  host.setAttribute("data-voice-mounted", "");
+  createRoot(host).render(<VoiceIndicator />);
+}

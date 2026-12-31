@@ -14,6 +14,7 @@ const reasons = {
   reading: ["read-only-action", "Your original text stays as it is. You can copy this result."],
   review: ["replace-recheck", "Check the result. Apply replaces your selected text."],
   recording: ["record-eligible", "Text field found. Starting the microphone…"],
+  reviewing: ["copy-only", "Starting the microphone… You can copy the text when it is ready."],
   inserting: ["insert-recheck", "Checking the text field…"],
   disabled: ["copy-only", "Automatic insert is off. Check your text, then copy it."],
   handsFree: ["copy-only", "Hands-free recordings are not inserted automatically. Check your text, then copy it."],

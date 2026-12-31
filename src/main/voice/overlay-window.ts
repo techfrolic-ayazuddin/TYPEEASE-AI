@@ -26,6 +26,7 @@ export class VoiceOverlay implements PttView {
   private scale = 1;
   private target?: Electron.Rectangle;
   create(controller: PttController, trace?: VoiceDiagnosticTrace): void {
+    if (this.window && !this.window.isDestroyed()) return;
     const window = new BrowserWindow({
       width: 300,
       height: 72,

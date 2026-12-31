@@ -284,7 +284,7 @@ export class HelperSupervisor extends EventEmitter<HelperSupervisorEvents> {
   }
   async insertVoice(session: string, text: string) {
     if (this.stopping || !this.rpc || this.current.state !== "connected") return { inserted: false, reason: "helper-unavailable" };
-    return this.writes.track(this.rpc.request("voice.insert", { session, text }, NativeVoiceInsertSchema, 5000));
+    return this.writes.track(this.rpc.request("voice.insert", { session, text }, NativeVoiceInsertSchema, 15_000));
   }
 
   /** Give keyboard focus to `to`. The helper refuses unless `from` has it now and one of the two is our own window. */
